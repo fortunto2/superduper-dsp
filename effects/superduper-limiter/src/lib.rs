@@ -339,6 +339,29 @@ fn apply_param_events(shared: &PluginShared, events: &InputEvents) {
 }
 
 impl PluginAudioProcessor<'_> {
+    /// Bypass: dry out, LIM_DELAY late like the active path, every stage
+    /// fed so nothing is stale on un-bypass.
+    fn bypass_block(&mut self, l_read: &[f32], l_write: &mut [f32], r: Option<(&[f32], &mut [f32])>) {
+        for (i, o) in l_read.iter().zip(l_write.iter_mut()) {
+            let x = if i.is_finite() { *i } else { 0.0 };
+            self.upsampler_l.peak(x);
+            self.look_l.write(x);
+            *o = self.look_l.read_int(LIM_DELAY);
+        }
+        if let Some((r_read, r_write)) = r {
+            for (i, o) in r_read.iter().zip(r_write.iter_mut()) {
+                let x = if i.is_finite() { *i } else { 0.0 };
+                self.upsampler_r.peak(x);
+                self.look_r.write(x);
+                *o = self.look_r.read_int(LIM_DELAY);
+            }
+        }
+        for _ in 0..l_read.len() {
+            self.smooth_gain.step(1.0);
+        }
+        self.gain_env = 1.0;
+    }
+
     /// One TPDF dither sample: two independent xorshift32 uniforms summed.
     #[inline]
     fn tpdf(&mut self) -> f32 {
@@ -425,11 +448,17 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         }
         let mut meter_rolled = false;
 
-        // Bypassed: run_ports passes the dry signal through; the meter says so.
+        // Bypassed: the dry signal still goes through the LIM_DELAY lines so
+        // bypass never moves PDC, and the detector / window are fed unity so
+        // un-bypass starts clean (review 2026-12-02); the meter reads 0.
         if bypassed {
             shared.gain_reduction_db.store(0.0, Ordering::Relaxed);
         }
-        superduper_synth_core::effect::run_ports(&**shared, &mut audio, |l_read, l_write, r| {
+        superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |bypassed, l_read, l_write, r| {
+            if bypassed {
+                self.bypass_block(l_read, l_write, r);
+                return;
+            }
             let Some((r_read, r_write)) = r else {
                 // Mono — same engine, single-channel meters (process_mono
                 // exists because feeding x,x paid two identical convolutions).

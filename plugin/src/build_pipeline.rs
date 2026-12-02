@@ -160,11 +160,30 @@ pub fn build(name: &str, code: &str) -> BuildOutput {
 
 /// Copy a built dylib into the live instance directory so the watcher /
 /// Reload toggle picks it up.
+///
+/// Never rewrites `dest` in place: `dest` is the file the live effect was
+/// dlopen'ed from, and truncating a mapped image under the audio thread is a
+/// SIGBUS (or a code-signature kill on macOS). The bytes go to a temp file
+/// next to it, then `rename` swaps the directory entry atomically: the old
+/// inode stays mapped until its grace period ends, and the watcher never sees
+/// a half-written Mach-O.
 pub fn install_dylib(built: &Path, dest: &Path) -> std::io::Result<()> {
-    std::fs::copy(built, dest)?;
-    // Bump mtime so notify reliably fires Modify even when the bytes match.
-    let _ = std::fs::File::open(dest).and_then(|f| f.sync_all());
-    Ok(())
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let file_name = dest
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "effect.dylib".into());
+    let tmp = dest.with_file_name(format!(".{file_name}.{}.{n}.tmp", std::process::id()));
+    if let Err(e) = std::fs::copy(built, &tmp).and_then(|_| {
+        std::fs::File::open(&tmp).and_then(|f| f.sync_all())
+    }) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    std::fs::rename(&tmp, dest).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 fn sanitize(s: &str) -> String {
@@ -207,4 +226,38 @@ strip = false
         name = crate_name,
         sdk = sdk_path.display(),
     )
+}
+
+#[cfg(test)]
+mod install_tests {
+    use super::install_dylib;
+
+    /// The destination must be replaced by a new inode, never truncated in
+    /// place: a mapping of the old file (the live effect) has to stay intact.
+    #[test]
+    #[cfg(unix)]
+    fn install_replaces_inode_instead_of_rewriting() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = std::env::temp_dir().join(format!("sdsp-install-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let built = dir.join("built.dylib");
+        let dest = dir.join("effect.dylib");
+        std::fs::write(&built, b"new image bytes").unwrap();
+        std::fs::write(&dest, b"old image").unwrap();
+        // Hold the old file open, like a dlopen mapping would.
+        let old = std::fs::File::open(&dest).unwrap();
+        let old_ino = old.metadata().unwrap().ino();
+        install_dylib(&built, &dest).unwrap();
+        assert_ne!(std::fs::metadata(&dest).unwrap().ino(), old_ino);
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new image bytes");
+        // The old inode still holds its old bytes.
+        assert_eq!(old.metadata().unwrap().len(), b"old image".len() as u64);
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

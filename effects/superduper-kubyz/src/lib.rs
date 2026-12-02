@@ -718,11 +718,13 @@ impl<'a> PluginAudioProcessor<'a> {
                 }
                 let tongue_st = self.shared.params[P_TONGUE_ST].load(Ordering::Relaxed);
                 let bend_st = self.shared.pitch_bend_st.load(Ordering::Relaxed);
-                let root = midi_note_to_hz(v.key as f32 + tongue_st + bend_st);
+                let root = midi_note_to_hz(v.key as f32 + tongue_st + bend_st)
+                    .clamp(1.0, 0.45 * sr);
+                let h_voice = band_limit_harmonics(&h_scaled, root, sr);
                 let params = KubyzParams {
                     sr,
                     root_hz: root,
-                    harmonics: &h_scaled,
+                    harmonics: &h_voice,
                     formants: formant_bands,
                     formant_mix: vox,
                     velocity_formant_shift: vel_shift,
@@ -1360,5 +1362,43 @@ mod state_tests {
         }
         formants::restore_free(&fresh.inner, back.formant_count, &back.formant_free);
         assert_eq!(formants::load(&fresh.inner), set);
+    }
+}
+
+/// Fade every harmonic out as it approaches Nyquist so a high note (key,
+/// Tongue ST, bend) never folds back as inharmonic alias. Linear taper from
+/// 0.40·sr to 0.50·sr so a pitch bend does not step a partial's level; above
+/// that the slot is 0, which the voice skips (its phase stops advancing, so
+/// it cannot run away when the per-sample increment exceeds 1).
+pub fn band_limit_harmonics(
+    h: &[f32; N_HARMONICS],
+    root_hz: f32,
+    sr: f32,
+) -> [f32; N_HARMONICS] {
+    let lo = 0.40 * sr;
+    let hi = 0.50 * sr;
+    let mut out = [0.0_f32; N_HARMONICS];
+    for (n, slot) in out.iter_mut().enumerate() {
+        let f = root_hz * (n + 1) as f32;
+        let g = ((hi - f) / (hi - lo)).clamp(0.0, 1.0);
+        *slot = h[n] * g;
+    }
+    out
+}
+
+#[cfg(test)]
+mod band_limit_tests {
+    use super::*;
+
+    #[test]
+    fn band_limit_zeroes_partials_above_nyquist() {
+        let h = [1.0_f32; N_HARMONICS];
+        let out = band_limit_harmonics(&h, 4186.0, 48_000.0);
+        assert_eq!(out[0], 1.0);
+        for (n, a) in out.iter().enumerate() {
+            if 4186.0 * (n + 1) as f32 >= 24_000.0 {
+                assert_eq!(*a, 0.0, "harmonic {} not muted", n + 1);
+            }
+        }
     }
 }

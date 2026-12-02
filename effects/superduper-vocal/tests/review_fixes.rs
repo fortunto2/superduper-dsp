@@ -58,3 +58,24 @@ fn ess_cut_follows_frequency_while_clamped() {
     assert!(cut < -4.0, "the cut must follow Ess Freq to 7 kHz while clamped ({cut:.2} dB)");
 }
 
+/// One NaN and one Inf sample: the output stays finite and the plugin still
+/// passes audio afterwards (it used to output NaN until reactivated).
+#[test]
+fn nan_input_recovers() {
+    let n = (SR * 1.0) as usize;
+    let mut x = sine(440.0, 0.3, n);
+    x[1000] = f32::NAN;
+    x[1001] = f32::INFINITY;
+    let (l, r) = render_with::<Target>(SR, BLOCK, &x, &x, |pos, buf| {
+        if pos == 0 {
+            set(buf, voc::P_HUM_ON, 1.0);
+            set(buf, voc::P_PLOS_ON, 1.0);
+            set(buf, voc::P_LO_AMT, 6.0);
+            set(buf, voc::P_RIDER, 1.0);
+        }
+    });
+    assert!(l.iter().chain(&r).all(|v| v.is_finite()), "NaN reached the output");
+    let level = db(rms(&l[n / 2..]));
+    println!("after NaN: {level:.1} dBFS");
+    assert!(level > -30.0, "plugin went silent after a NaN ({level:.1} dBFS)");
+}

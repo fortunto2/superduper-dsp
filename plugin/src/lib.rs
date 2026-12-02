@@ -683,7 +683,8 @@ impl Plugin for SuperDuperDsp {
     ) {
         builder
             .register::<PluginAudioPorts>()
-            .register::<PluginParams>();
+            .register::<PluginParams>()
+            .register::<clack_extensions::state::PluginState>();
     }
 }
 
@@ -905,6 +906,88 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
     }
 }
 
+/// What a project saves for this plugin. The effect is stored by catalog
+/// NAME (indices shift when effects are added). Fields default so a future
+/// version can add more without breaking old projects.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Default, PartialEq)]
+pub struct SavedState {
+    #[serde(default)]
+    pub version: u32,
+    #[serde(default)]
+    pub gain_db: f32,
+    #[serde(default)]
+    pub bypass: bool,
+    #[serde(default)]
+    pub effect: Option<String>,
+    #[serde(default)]
+    pub effect_params: Vec<f32>,
+}
+
+impl SavedState {
+    pub const VERSION: u32 = 1;
+
+    pub fn capture(shared: &PluginShared) -> Self {
+        let idx = shared.effect_select_index.load(Ordering::Acquire);
+        let effect = (idx >= 0)
+            .then(|| shared.catalog.load().get(idx as usize).map(|e| e.name.clone()))
+            .flatten();
+        Self {
+            version: Self::VERSION,
+            gain_db: shared.gain_db.load(Ordering::Relaxed),
+            bypass: shared.bypass.load(Ordering::Relaxed),
+            effect,
+            effect_params: shared
+                .effect_params
+                .iter()
+                .map(|a| a.load(Ordering::Relaxed))
+                .collect(),
+        }
+    }
+
+    /// Store gain, bypass and effect params (the effect itself is switched by
+    /// the caller first, because a switch resets params to defaults).
+    pub fn apply_values(&self, shared: &PluginShared) {
+        let g = if self.gain_db.is_finite() {
+            self.gain_db.clamp(PARAM_GAIN_MIN_DB as f32, PARAM_GAIN_MAX_DB as f32)
+        } else {
+            PARAM_GAIN_DEFAULT_DB as f32
+        };
+        shared.gain_db.store(g, Ordering::Relaxed);
+        shared.bypass.store(self.bypass, Ordering::Relaxed);
+        for (atom, v) in shared.effect_params.iter().zip(&self.effect_params) {
+            if v.is_finite() {
+                atom.store(*v, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+impl clack_extensions::state::PluginStateImpl for PluginMainThread<'_> {
+    fn save(&mut self, output: &mut clack_common::stream::OutputStream) -> Result<(), PluginError> {
+        serde_json::to_writer(output, &SavedState::capture(self.shared))
+            .map_err(|_| PluginError::Message("state JSON write error"))
+    }
+
+    fn load(&mut self, input: &mut clack_common::stream::InputStream) -> Result<(), PluginError> {
+        let state: SavedState = serde_json::from_reader(input)
+            .map_err(|_| PluginError::Message("state JSON read error"))?;
+        if let Some(name) = &state.effect {
+            let catalog = effect_catalog::scan();
+            match catalog.iter().position(|e| &e.name == name) {
+                Some(pos) => {
+                    self.shared
+                        .effect_load_pending
+                        .store(pos as i32, Ordering::Release);
+                    self.maybe_load_selected_effect();
+                }
+                None => dlog!("state load: effect {:?} not in catalog", name),
+            }
+        }
+        state.apply_values(self.shared);
+        Ok(())
+    }
+}
+
 impl PluginAudioPortsImpl for PluginMainThread<'_> {
     fn count(&mut self, _is_input: bool) -> u32 {
         // One stereo port on each side.
@@ -1007,6 +1090,24 @@ mod tests {
         // audio path resets it any more.
         s.effect_params[0].store(0.123, Ordering::Relaxed);
         assert_eq!(s.effect_params[0].load(Ordering::Relaxed), 0.123);
+    }
+
+    #[test]
+    fn state_round_trips_gain_bypass_and_params() {
+        let a = PluginShared::new();
+        a.gain_db.store(-7.5, Ordering::Relaxed);
+        a.bypass.store(true, Ordering::Relaxed);
+        a.effect_params[3].store(0.42, Ordering::Relaxed);
+        let json = serde_json::to_string(&SavedState::capture(&a)).unwrap();
+        let b = PluginShared::new();
+        let st: SavedState = serde_json::from_str(&json).unwrap();
+        st.apply_values(&b);
+        assert_eq!(b.gain_db.load(Ordering::Relaxed), -7.5);
+        assert!(b.bypass.load(Ordering::Relaxed));
+        assert_eq!(b.effect_params[3].load(Ordering::Relaxed), 0.42);
+        // Unknown/missing fields: an empty object loads as defaults.
+        let empty: SavedState = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty.effect, None);
     }
 
     #[test]

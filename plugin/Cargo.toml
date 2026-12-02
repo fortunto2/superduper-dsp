@@ -13,7 +13,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 superduper-dsp-protocol = { path = "../protocol" }
 clack-plugin.workspace = true
-clack-extensions = { workspace = true, features = ["params", "audio-ports", "clack-plugin"] }
+clack-extensions = { workspace = true, features = ["params", "audio-ports", "state", "clack-plugin"] }
 clack-common = "0.1"
 libloading.workspace = true
 ringbuf.workspace = true

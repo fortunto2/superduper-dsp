@@ -343,8 +343,9 @@ impl PluginAudioProcessor<'_> {
             self.engine.model = sh.model.load();
         }
         if sh.capture_request.swap(false, Ordering::AcqRel) && self.engine.capture() {
+            // No slog here: it takes a process-wide mutex and writes a file,
+            // on the audio thread. The result is visible through `captured`.
             sh.captured.store(&self.engine.captured);
-            slog!("captured f0={:.1} voiced={}", self.engine.captured.f0, self.engine.captured.harm_valid);
         }
         let g = sh.captured.gen.load(Ordering::Acquire);
         if g != self.captured_gen {

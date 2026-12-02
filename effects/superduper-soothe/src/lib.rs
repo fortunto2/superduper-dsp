@@ -455,8 +455,11 @@ impl Engine {
         let q = *last_q;
 
         for i in 0..n {
-            let xl = read_l[i];
-            let xr = if read_r.len() == n { read_r[i] } else { xl };
+            // A non-finite input sample is treated as silence: fed to the
+            // 72 recursive biquads it would latch NaN in them for good.
+            let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+            let xl = finite(read_l[i]);
+            let xr = if read_r.len() == n { finite(read_r[i]) } else { xl };
             let mid = (xl + xr) * 0.5;
 
             let amount = glide(smooth_amount, p.amount);

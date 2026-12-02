@@ -84,3 +84,16 @@ fn output_trim_applies_at_mix_zero() {
     let g = 20.0 * (rms(&y) / rms(&x)).log10();
     assert!((g + 6.0).abs() < 0.1, "Mix 0, Output -6 dB measured {g:+.2} dB");
 }
+
+/// One NaN/Inf input sample does not kill the plugin (review minor,
+/// soothe lib.rs:504).
+#[test]
+fn a_nan_sample_does_not_latch() {
+    let (mut e, p) = defaults();
+    let mut x = noise(SR as usize / 2, 0.3);
+    x[1000] = f32::NAN;
+    x[2000] = f32::INFINITY;
+    let y = render(&mut e, &p, &x);
+    assert!(y[3000..].iter().all(|v| v.is_finite()), "output went non-finite after the glitch");
+    assert!(rms(&y[10_000..]) > 0.05);
+}

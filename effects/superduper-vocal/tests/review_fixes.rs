@@ -58,6 +58,33 @@ fn ess_cut_follows_frequency_while_clamped() {
     assert!(cut < -4.0, "the cut must follow Ess Freq to 7 kHz while clamped ({cut:.2} dB)");
 }
 
+/// Dragging Hum Str on a hum-only input must not let the hum back in. The
+/// bank used to be rebuilt from zeroed filters on every step.
+#[test]
+fn hum_drag_keeps_the_notch() {
+    let n = (SR * 1.5) as usize;
+    let x = sine(50.0, 0.5, n);
+    let render = |drag: bool| {
+        render_with::<Target>(SR, BLOCK, &x, &x, move |pos, buf| {
+            if pos == 0 {
+                set(buf, voc::P_HUM_ON, 1.0);
+                set(buf, voc::P_HUM_FREQ, 50.0);
+                set(buf, voc::P_HUM_STR, 0.5);
+            }
+            if drag && pos > 0 {
+                let k = pos / BLOCK;
+                set(buf, voc::P_HUM_STR, if k % 2 == 0 { 0.5 } else { 0.55 });
+            }
+        })
+        .0
+    };
+    let (still, dragged) = (render(false), render(true));
+    let from = n / 2;
+    let (a, b) = (db(rms(&still[from..])), db(rms(&dragged[from..])));
+    println!("hum residual: still {a:.1} dBFS, dragging Hum Str {b:.1} dBFS");
+    assert!(b < a + 6.0, "dragging Hum Str lets the hum back in ({b:.1} vs {a:.1} dBFS)");
+}
+
 /// One NaN and one Inf sample: the output stays finite and the plugin still
 /// passes audio afterwards (it used to output NaN until reactivated).
 #[test]

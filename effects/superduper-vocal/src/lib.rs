@@ -615,15 +615,25 @@ pub(crate) fn finite_or_zero(x: f32) -> f32 {
 }
 
 fn build_hum_bank(sr: f32, fundamental: f32, strength: f32) -> [Biquad; 6] {
-    let q = (5.0 + strength.clamp(0.0, 1.0) * 25.0).max(0.5);
     let mut bank = [Biquad::default(); 6];
-    for i in 0..6 {
+    retune_hum_bank(&mut bank, sr, fundamental, strength);
+    bank
+}
+
+/// Re-coefficient the notch bank IN PLACE. Rebuilding it from `Biquad::default()`
+/// zeroed every filter's state, so each Hum Freq / Hum Str step let the hum
+/// back in for one pass and decayed it out again — a thump per drag step.
+fn retune_hum_bank(bank: &mut [Biquad; 6], sr: f32, fundamental: f32, strength: f32) {
+    let q = (5.0 + strength.clamp(0.0, 1.0) * 25.0).max(0.5);
+    for (i, b) in bank.iter_mut().enumerate() {
         let f = fundamental * (i as f32 + 1.0);
         if f < sr * 0.49 {
-            bank[i].set_notch(sr, f, q);
+            b.set_notch(sr, f, q);
+        } else {
+            // Unity (0 dB peaking), state kept.
+            b.set_peaking(sr, sr * 0.25, 1.0, 0.0);
         }
     }
-    bank
 }
 
 /// Per-sample DSP for one (L, R) sample pair. Returns the GR values so the
@@ -660,8 +670,8 @@ fn step_sample(
         if (hum_freq_t - p.hum_freq_state).abs() > 0.1
             || (hum_str_t - p.hum_str_state).abs() > 0.02
         {
-            p.hum_notches_l = build_hum_bank(sr, hum_freq_t, hum_str_t);
-            p.hum_notches_r = build_hum_bank(sr, hum_freq_t, hum_str_t);
+            retune_hum_bank(&mut p.hum_notches_l, sr, hum_freq_t, hum_str_t);
+            retune_hum_bank(&mut p.hum_notches_r, sr, hum_freq_t, hum_str_t);
             p.hum_freq_state = hum_freq_t;
             p.hum_str_state = hum_str_t;
         }

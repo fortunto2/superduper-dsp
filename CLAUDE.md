@@ -1469,6 +1469,14 @@ the release workflow read the same row.
     - Never `fs::copy` over a dlopen'ed dylib: write a temp file and `rename` (new inode).
     - `catch_unwind` around an `extern "C"` call catches nothing, and release is `panic = "abort"`: an effect panic kills the host.
     - The pre-commit hook validates built `.clap` bundles; in a no-bundle run every plugin is UNCHECKED and the hook exits 1. Commit with `--no-verify` and say so.
+35. **Effect pitfalls from the 2026-12-02 run (delay/reverb/supermass/chorus/space/ambient):**
+    - Implement `reset()` on every plugin with state and zero it in place, never reallocate: hosts call it on stop/seek/render start.
+    - A saturator inside a feedback loop must be unity small-signal gain (`clip(x, d) / d`), or `feedback × drive > 1` self-oscillates (Delay's Tape Wash rang forever).
+    - Fixed-size buffers must be sized for 192 kHz × max Size (Reverb's tank was 4× too small and silently clamped).
+    - `fundsp::Net::set_sample_rate` is a no-op at 44.1 kHz; call `net.allocate()` in `activate()` or the first tick allocates on the audio thread.
+    - Smoothers shared across a channel-outer loop step twice per frame: keep one set per channel.
+    - VBAP over an arc ≥ 180° has no solution (both gains clamp to 0): pan by angle there.
+
 
 ## DSP code style rules — never violate inside `process()`
 

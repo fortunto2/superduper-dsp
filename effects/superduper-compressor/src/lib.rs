@@ -766,37 +766,37 @@ fn process_stereo_block(
 }
 
 /// Hold stage on the per-sample GR. Returns the GR to apply.
+///
+/// A peak hold on the reduction: whenever the detector asks for at least as
+/// much GR as the latch (within a 0.05 dB deadband) the latch takes the
+/// deeper value and the timer re-arms; while the timer runs the latched GR
+/// is applied; once it expires the latch glides (5 ms one-pole) up to the
+/// detector's already-released GR instead of stepping there.
+///
+/// AI-NOTE: the old version cleared the timer whenever GR sat within the
+/// deadband of the latch, i.e. on the sample after arming — Hold never held
+/// (review 2026-12-02). Pinned by tests/review_fixes.rs::hold_*.
 #[inline]
-fn apply_hold(p: &mut PluginAudioProcessor<'_>, mut gr_db: f32, hold_target: f32, sr: f32) -> f32 {
-    // Hold — when the static curve has stopped asking for more GR
-    // (compressing → released stage), keep the previous GR latched
-    // for hold_target ms. The detector's own release still ticks down
-    // behind the scenes; we just delay the moment the GR follows it.
-    // Active hold extends only when the GR is currently below the
-    // latched value (i.e. the detector is recovering, not still
-    // attacking deeper).
-    if hold_target > 0.05 {
-        let hold_samples = hold_target * 0.001 * sr;
-        if gr_db < p.hold_gr_db - 0.05 {
-            // Going deeper — restart hold window with the new lower
-            // GR. (gr_db is negative; "lower" means more reduction.)
-            p.hold_gr_db = gr_db;
-            p.hold_remaining_samples = hold_samples;
-        } else if gr_db > p.hold_gr_db + 0.05 && p.hold_remaining_samples > 0.0 {
-            // Recovery requested but hold timer still running — latch
-            // GR at the held value.
-            gr_db = p.hold_gr_db;
-            p.hold_remaining_samples -= 1.0;
-        } else {
-            // Either GR matches the held value (stable compression) or
-            // the hold timer expired. Either way the latch follows the
-            // detector again; clear the countdown so it doesn't tick
-            // past zero pointlessly.
-            p.hold_gr_db = gr_db;
-            p.hold_remaining_samples = 0.0;
-        }
+fn apply_hold(p: &mut PluginAudioProcessor<'_>, gr_db: f32, hold_target: f32, sr: f32) -> f32 {
+    if hold_target <= 0.05 {
+        p.hold_gr_db = gr_db;
+        p.hold_remaining_samples = 0.0;
+        return gr_db;
     }
-    gr_db
+    let hold_samples = hold_target * 0.001 * sr;
+    if gr_db <= p.hold_gr_db + 0.05 {
+        // As deep as the latch or deeper: (re)start the hold window.
+        p.hold_gr_db = p.hold_gr_db.min(gr_db);
+        p.hold_remaining_samples = hold_samples;
+    } else if p.hold_remaining_samples > 0.0 {
+        // Recovering, timer running: keep the latched GR.
+        p.hold_remaining_samples -= 1.0;
+    } else {
+        // Timer expired: glide the latch up to the detector.
+        let coef = (-1.0 / (0.005 * sr)).exp();
+        p.hold_gr_db = gr_db + (p.hold_gr_db - gr_db) * coef;
+    }
+    gr_db.min(p.hold_gr_db)
 }
 
 /// The detector's input for sample `i`: sidechain port (when routed) or the

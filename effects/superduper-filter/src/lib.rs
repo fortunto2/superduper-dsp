@@ -27,6 +27,8 @@ pub mod presets;
 mod key_tests;
 #[cfg(test)]
 mod drive_tests;
+#[cfg(test)]
+mod tempo_tests;
 
 use atomic_float::AtomicF32;
 use clack_common::utils::ClapId;
@@ -41,6 +43,7 @@ use clack_extensions::params::{
 use clack_common::stream::{InputStream, OutputStream};
 use clack_extensions::state::{PluginState, PluginStateImpl};
 
+use clack_plugin::events::event_types::{TransportEvent, TransportFlags};
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::plugin::features::*;
 use clack_plugin::prelude::*;
@@ -208,6 +211,13 @@ fn lfo_shape(shape_idx: u32, phase: f32) -> f32 {
     }
 }
 
+/// The host tempo from a transport block, if it has one (HAS_TEMPO, > 0).
+fn transport_bpm(t: Option<&TransportEvent>) -> Option<f32> {
+    t.filter(|t| t.flags.contains(TransportFlags::HAS_TEMPO))
+        .map(|t| t.tempo as f32)
+        .filter(|&bpm| bpm.is_finite() && bpm > 0.0)
+}
+
 /// Drive knob range: 0..1 maps to 0..+24 dB of pre-clip gain.
 const DRIVE_MAX_DB: f32 = 24.0;
 
@@ -336,11 +346,18 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let shared = self.shared;
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
 
-        // Catch host BPM updates for Sync mode.
+        // Host BPM for Sync mode: CLAP hands it in `process.transport`; the
+        // rare Transport event in the list is honoured too. Either only when
+        // it carries HAS_TEMPO — without the flag `tempo` is 0.
+        if let Some(bpm) = transport_bpm(process.transport) {
+            shared.host_bpm.store(bpm, Ordering::Relaxed);
+        }
         for batch in events.input.batch() {
             for ev in batch.events() {
                 if let Some(CoreEventSpace::Transport(t)) = ev.as_core_event() {
-                    shared.host_bpm.store(t.tempo as f32, Ordering::Relaxed);
+                    if let Some(bpm) = transport_bpm(Some(t)) {
+                        shared.host_bpm.store(bpm, Ordering::Relaxed);
+                    }
                 }
             }
         }

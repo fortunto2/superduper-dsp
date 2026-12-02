@@ -288,3 +288,32 @@ fn silence_stays_silent_and_everything_is_finite() {
     assert!(l.iter().chain(&r).all(|v| v.is_finite() && v.abs() < 8.0));
 }
 
+
+/// Plugin bypass keeps the reported latency: after the toggle the output is
+/// the input delayed by `latency_samples()` (the engine's own bypass copied
+/// with no delay, so a bypassed track played ~57 ms early against PDC).
+#[test]
+fn plugin_bypass_is_latency_delayed_dry() {
+    let l = signals::voiced(2.0);
+    let lat = Doubler::new(SR, BLOCK).latency_samples() as usize;
+    let on = DoublerParams { mode: DoubleMode::TunedLead, mix: 1.0, dry: 0.5, output: 0.5, ..Default::default() };
+    let off = superduper_double::bypass_as_dry(DoublerParams { bypassed: true, ..on });
+    assert!(!off.bypassed);
+    let mut d = Doubler::new(SR, BLOCK);
+    d.prime(&on);
+    let mut ol = vec![0.0; l.len()];
+    let mut or = vec![0.0; l.len()];
+    let half = l.len() / 2 / BLOCK * BLOCK;
+    let mut pos = 0;
+    while pos < l.len() {
+        let e = (pos + BLOCK).min(l.len());
+        let p = if pos < half { &on } else { &off };
+        d.process(&l[pos..e], &l[pos..e], &mut ol[pos..e], &mut or[pos..e], p);
+        pos = e;
+    }
+    let mut worst = 0.0f32;
+    for i in half + 4800..l.len() {
+        worst = worst.max((ol[i] - l[i - lat]).abs()).max((or[i] - l[i - lat]).abs());
+    }
+    assert!(worst < 1e-3, "bypass must be the dry delayed by {lat} samples (worst err {worst})");
+}

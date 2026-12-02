@@ -212,7 +212,7 @@ pub struct PluginAudioProcessor<'a> {
     shared: &'a PluginShared,
     tx: capture::Tx,
     player: player::Player,
-    retire_slot: Option<Arc<NoteSet>>,
+    retirer: Retirer,
     sample_rate: f64,
     thru_gain: f32,
 }
@@ -234,7 +234,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             shared,
             tx,
             player: player::Player::new(),
-            retire_slot: None,
+            retirer: Retirer::default(),
             sample_rate: cfg.sample_rate,
             thru_gain: shared.params[P_THRU].load(Ordering::Relaxed),
         })
@@ -274,10 +274,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
     }
 }
 
-impl PluginAudioProcessor<'_> {
-    /// Take a finished note set from the worker; the old one goes back to be dropped there.
-    fn swap_in_pending(&mut self, events: &mut Events) {
-        if let Some(old) = self.retire_slot.take() {
 /// One block of the audio path: capture first, then the Thru gain. In-place hosts hand `l_in` and
 /// `l_out` over the same buffer, so the capture must read the input before the gain overwrites it
 /// (writing first recorded the audio scaled by Thru, and silence at Thru 0).
@@ -312,19 +308,60 @@ pub fn capture_then_thru(
     edge
 }
 
-            self.retire(old);
+impl PluginAudioProcessor<'_> {
+    /// Take a finished note set from the worker; the old one goes back to be dropped there.
+    fn swap_in_pending(&mut self, events: &mut Events) {
+        let retired = &self.shared.retired;
+        self.retirer.flush(retired);
+        if !self.retirer.has_room() {
+            // Nowhere to park the outgoing set without dropping it here: keep the
+            // current notes one more block.
+            return;
         }
         let fresh = self.shared.pending.try_lock().and_then(|mut g| g.take());
         if let Some(new) = fresh {
             let old = self.player.swap(new, &mut events.output);
-            self.retire(old);
+            self.retirer.park(old);
+            self.retirer.flush(retired);
+        }
+    }
+}
+
+/// Outgoing note sets on their way back to the worker. The audio thread must never drop the
+/// last reference to one (that frees its Vec there), so each waits in a fixed slot until the
+/// `retired` list can be locked and has room; a new set is only taken while a slot is free.
+#[derive(Default)]
+pub struct Retirer {
+    slots: [Option<Arc<NoteSet>>; 4],
+}
+
+impl Retirer {
+    pub fn has_room(&self) -> bool {
+        self.slots.iter().any(Option::is_none)
+    }
+
+    /// Park a set. Callers check `has_room` first; with no room it is leaked, never dropped.
+    pub fn park(&mut self, old: Arc<NoteSet>) {
+        match self.slots.iter_mut().find(|s| s.is_none()) {
+            Some(slot) => *slot = Some(old),
+            None => std::mem::forget(old),
         }
     }
 
-    fn retire(&mut self, old: Arc<NoteSet>) {
-        match self.shared.retired.try_lock() {
-            Some(mut list) if list.len() < list.capacity() => list.push(old),
-            _ => self.retire_slot = Some(old),
+    /// Move parked sets into the worker's list (try_lock, never past its capacity, so the
+    /// push does not allocate).
+    pub fn flush(&mut self, retired: &Mutex<Vec<Arc<NoteSet>>>) {
+        if self.slots.iter().all(Option::is_none) {
+            return;
+        }
+        let Some(mut list) = retired.try_lock() else { return };
+        for slot in &mut self.slots {
+            if list.len() >= list.capacity() {
+                break;
+            }
+            if let Some(set) = slot.take() {
+                list.push(set);
+            }
         }
     }
 }
@@ -603,4 +640,28 @@ mod tests {
         }
     }
 
+    /// With the worker's list locked, two swaps in a row must park both outgoing sets; the
+    /// old single slot overwrote the first and freed it on the audio thread.
+    #[test]
+    fn retirer_never_drops_a_parked_set() {
+        let retired: Mutex<Vec<Arc<NoteSet>>> = Mutex::new(Vec::with_capacity(RETIRE_CAPACITY));
+        let mut r = Retirer::default();
+        let a = Arc::new(NoteSet::default());
+        let b = Arc::new(NoteSet::default());
+        let (wa, wb) = (Arc::downgrade(&a), Arc::downgrade(&b));
+        {
+            let _held = retired.lock(); // the worker is publishing
+            r.park(a);
+            r.flush(&retired);
+            r.park(b);
+            r.flush(&retired);
+            assert!(wa.upgrade().is_some() && wb.upgrade().is_some(), "a parked set was dropped");
+        }
+        r.flush(&retired);
+        assert_eq!(retired.lock().len(), 2);
+        for _ in 0..4 {
+            r.park(Arc::new(NoteSet::default()));
+        }
+        assert!(!r.has_room());
+    }
 }

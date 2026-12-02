@@ -185,10 +185,12 @@ pub struct PluginAudioProcessor<'a> {
     /// Dry path for Mix, delayed by SAT_LATENCY.
     dry_l: LatencyDelay,
     dry_r: LatencyDelay,
-    smooth_drive: SmoothedParam,
-    smooth_tone: SmoothedParam,
-    smooth_output: SmoothedParam,
-    smooth_mix: SmoothedParam,
+    /// Drive / Tone / Output / Mix smoothers, one set per channel: a shared
+    /// set was stepped through the block by L and then again by R, so R ran
+    /// ahead of L on every move (review 2026-12-02). Same targets, same start,
+    /// so both sets produce identical ramps.
+    smooth_l: [SmoothedParam; 4],
+    smooth_r: [SmoothedParam; 4],
     sample_rate: f32,
 }
 
@@ -255,10 +257,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             pad_r: [0, 1].map(|m| LatencyDelay::new(SAT_LATENCY - OVERSAMPLE_LATENCY[m])),
             dry_l: LatencyDelay::new(SAT_LATENCY),
             dry_r: LatencyDelay::new(SAT_LATENCY),
-            smooth_drive: SmoothedParam::new(load(P_DRIVE)),
-            smooth_tone: SmoothedParam::new(load(P_TONE)),
-            smooth_output: SmoothedParam::new(load(P_OUTPUT)),
-            smooth_mix: SmoothedParam::new(load(P_MIX)),
+            smooth_l: [P_DRIVE, P_TONE, P_OUTPUT, P_MIX].map(|i| SmoothedParam::new(load(i))),
+            smooth_r: [P_DRIVE, P_TONE, P_OUTPUT, P_MIX].map(|i| SmoothedParam::new(load(i))),
             sample_rate: audio_config.sample_rate as f32,
         })
     }
@@ -290,7 +290,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |_bypassed, l_read, l_write, r| {
             process_channel(
                 &mut self.dc_l, &mut self.tilt_l, &mut self.os1_l, &mut self.os2_l, &mut self.pad_l, &mut self.dry_l,
-                &mut self.smooth_drive, &mut self.smooth_tone, &mut self.smooth_output, &mut self.smooth_mix,
+                &mut self.smooth_l,
                 l_read, l_write, sr, curve, inflate_curve, os_mode,
                 drive_db_target, tone_target, output_db_target, mix_target,
                 bypassed,
@@ -298,7 +298,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             if let Some((r_read, r_write)) = r {
                 process_channel(
                     &mut self.dc_r, &mut self.tilt_r, &mut self.os1_r, &mut self.os2_r, &mut self.pad_r, &mut self.dry_r,
-                    &mut self.smooth_drive, &mut self.smooth_tone, &mut self.smooth_output, &mut self.smooth_mix,
+                    &mut self.smooth_r,
                     r_read, r_write, sr, curve, inflate_curve, os_mode,
                     drive_db_target, tone_target, output_db_target, mix_target,
                     bypassed,
@@ -316,10 +316,7 @@ fn process_channel(
     os2: &mut Oversampler2x,
     pad: &mut [LatencyDelay; 2],
     dry_delay: &mut LatencyDelay,
-    smooth_drive: &mut SmoothedParam,
-    smooth_tone: &mut SmoothedParam,
-    smooth_output: &mut SmoothedParam,
-    smooth_mix: &mut SmoothedParam,
+    smooth: &mut [SmoothedParam; 4],
     read: &[f32],
     write: &mut [f32],
     sr: f32,
@@ -347,6 +344,7 @@ fn process_channel(
         let input = if i.is_finite() { *i } else { 0.0 };
         let dry = dry_delay.process(input);
 
+        let [smooth_drive, smooth_tone, smooth_output, smooth_mix] = &mut *smooth;
         let drive_db = smooth_drive.step(drive_db_target, sr);
         let tone = smooth_tone.step(tone_target, sr);
         let out_db = smooth_output.step(output_db_target, sr);

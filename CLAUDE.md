@@ -1445,6 +1445,15 @@ the release workflow read the same row.
     pins flatness. Anything mixed through Saturator before that date sounds
     darker than intended.
 
+26. **Plugin bypass on a latency-reporting plugin = Mix 0, never a zero-delay copy.** The engines'
+    `bypassed` early return (PitchEngine, Doubler, Tune, Vocoder) copied in→out undelayed while the host
+    kept compensating 43–57 ms, so the track played early and stale rings replayed on un-bypass (review
+    2026-12-02). Pitch/Double use `bypass_as_dry`; test `out[i] == in[i - latency]`.
+27. **Sanitise NaN/Inf at the input of any recursive DSP** (`if !x.is_finite() { 0.0 }`): one bad sample
+    lives forever in biquad/envelope state; an output-only guard leaves the plugin silent (vocal, vocoder).
+28. **Bus key −120 dB means "silent" OR "no key"** — decide "picked" from `scope.key_track`, never from the level.
+29. **Tempo comes from `process.transport` (with `HAS_TEMPO`)**, not only Transport events — hosts rarely send those.
+
 ## DSP code style rules — never violate inside `process()`
 
 - No heap allocation (no `Vec`, `Box::new`, `String`, `HashMap`).

@@ -40,7 +40,7 @@ use std::ffi::CStr;
 use std::sync::atomic::Ordering;
 use superduper_dsp_sdk::clap_helpers::ParamDef;
 use superduper_dsp_sdk::{build_date, build_num, plugin_display_name, version_string};
-use superduper_synth_core::dsp_blocks::Biquad;
+use superduper_synth_core::dsp_blocks::{Biquad, LatencyDelay};
 use superduper_synth_core::linphase::{design_linear_phase_fir, DirectFirConvolver};
 
 fn init_logging() { superduper_dsp_sdk::log::init("lineq"); }
@@ -168,6 +168,10 @@ pub struct PluginAudioProcessor<'a> {
     host: HostAudioProcessorHandle<'a>,
     conv_l: DirectFirConvolver,
     conv_r: DirectFirConvolver,
+    /// Bypass path: the dry signal FIR_LEN/2 late, so bypass keeps the
+    /// reported latency (review 2026-12-02: copy_dry moved the track 21 ms).
+    dry_l: LatencyDelay,
+    dry_r: LatencyDelay,
     sample_rate: f32,
     /// Last param values the FIR was designed for. The dirty_params array
     /// cannot be used for this: emit_dirty_param_events clears it at the top
@@ -250,6 +254,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             last_params: std::array::from_fn(|i| shared.params[i].load(Ordering::Relaxed)),
             conv_l,
             conv_r,
+            dry_l: LatencyDelay::new(FIR_LEN / 2),
+            dry_r: LatencyDelay::new(FIR_LEN / 2),
             sample_rate: sr,
         })
     }
@@ -296,18 +302,26 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         }
 
         let (conv_l, conv_r) = (&mut self.conv_l, &mut self.conv_r);
-        superduper_synth_core::effect::run_ports(&**shared, &mut audio, |l_read, l_write, r| {
+        let (dry_l, dry_r) = (&mut self.dry_l, &mut self.dry_r);
+        // Bypassed, the convolvers keep running (history fresh for
+        // un-bypass) and the output is the dry signal, equally late.
+        superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |bypassed, l_read, l_write, r| {
+            let mut run = |x: f32, conv: &mut DirectFirConvolver, dry: &mut LatencyDelay| {
+                let wet = conv.process(x);
+                let d = dry.process(x);
+                if bypassed { d } else { wet }
+            };
             match r {
                 Some((r_read, r_write)) => {
                     let n = l_read.len().min(r_read.len());
                     for i in 0..n {
-                        l_write[i] = conv_l.process(l_read[i]);
-                        r_write[i] = conv_r.process(r_read[i]);
+                        l_write[i] = run(l_read[i], conv_l, dry_l);
+                        r_write[i] = run(r_read[i], conv_r, dry_r);
                     }
                 }
                 None => {
                     for i in 0..l_read.len() {
-                        l_write[i] = conv_l.process(l_read[i]);
+                        l_write[i] = run(l_read[i], conv_l, dry_l);
                     }
                 }
             }

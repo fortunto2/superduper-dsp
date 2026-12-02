@@ -658,8 +658,10 @@ fn process_stereo_block(
         // are actually Mid/Side encodings — the loop math doesn't know
         // or care about the difference. We decode back to L/R at the
         // bottom before writing to the output buffers.
-        let raw_l = l_read[i];
-        let raw_r = r_read[i];
+        // One NaN/inf sample would latch the SC HPF and the detector (IIR)
+        // and stop compression until reactivate (review 2026-12-02).
+        let raw_l = finite_or_zero(l_read[i]);
+        let raw_r = finite_or_zero(r_read[i]);
         let (dry_l, dry_r) = if ms_mode {
             ((raw_l + raw_r) * 0.5, (raw_l - raw_r) * 0.5)
         } else {
@@ -765,6 +767,9 @@ fn process_stereo_block(
     }
 }
 
+#[inline]
+fn finite_or_zero(x: f32) -> f32 { if x.is_finite() { x } else { 0.0 } }
+
 /// Hold stage on the per-sample GR. Returns the GR to apply.
 ///
 /// A peak hold on the reduction: whenever the detector asks for at least as
@@ -809,8 +814,8 @@ fn detector_input(
 ) -> f32 {
     let (mut key_l, mut key_r) = if sc_present {
         (
-            p.sc.l.get(i).copied().unwrap_or(0.0),
-            p.sc.r.get(i).copied().unwrap_or(0.0),
+            finite_or_zero(p.sc.l.get(i).copied().unwrap_or(0.0)),
+            finite_or_zero(p.sc.r.get(i).copied().unwrap_or(0.0)),
         )
     } else {
         (dry_l, dry_r)

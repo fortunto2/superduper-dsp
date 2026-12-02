@@ -66,3 +66,19 @@ fn hold_keeps_the_gain_reduction_after_the_signal_drops() {
     let g_late = 20.0 * (rms(&out_hold[c..]) / rms(&x[c..])).log10();
     assert!(g_late > -1.0, "hold must release after the window, got {g_late}");
 }
+
+/// One NaN and one Inf sample used to latch the SC HPF / detector state:
+/// the output went finite again after the lookahead but never compressed.
+#[test]
+fn a_nan_input_sample_does_not_switch_compression_off() {
+    let n = (SR * 1.0) as usize;
+    let mut x = tone(0.9, n, 0);
+    x[1000] = f32::NAN;
+    x[1001] = f32::INFINITY;
+    let p = [(comp::P_THRESHOLD, -30.0), (comp::P_RATIO, 10.0)];
+    let out = render(&x, &p);
+    let tail = &out[n / 2..];
+    assert!(tail.iter().all(|v| v.is_finite()), "NaN kept coming out");
+    let g = 20.0 * (rms(tail) / rms(&x[n / 2..])).log10();
+    assert!(g < -10.0, "compression died after one NaN sample: {g:.1} dB");
+}

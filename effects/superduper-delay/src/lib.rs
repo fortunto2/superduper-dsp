@@ -438,7 +438,7 @@ fn stereo_process(
         // Mono fallback.
         let n = l_read.len();
         for i in 0..n {
-            let dry = l_read[i];
+            let dry = finite(l_read[i]);
             let mix = p.smooth_mix.step(mix_target, sr);
             let feedback = p.smooth_feedback.step(feedback_target, sr);
             let tone = p.smooth_tone.step(tone_target, sr);
@@ -448,7 +448,7 @@ fn stereo_process(
 
             // Ducking key: external sidechain if routed, otherwise dry.
             let key = if sc_present {
-                p.sc.l.get(i).copied().unwrap_or(0.0)
+                finite(p.sc.l.get(i).copied().unwrap_or(0.0))
             } else { dry };
             let duck_gain = p.ducker.process(key, key, sr, duck_amount, duck_attack, duck_release)
                 * key::duck_gain(p.key.tick(), p.key_duck);
@@ -473,8 +473,10 @@ fn stereo_process(
 
     let n = l_read.len().min(r_read.len());
     for i in 0..n {
-        let dry_l = l_read[i];
-        let dry_r = r_read[i];
+        // A non-finite input would latch in the delay line and the IIR
+        // states forever (and NaN × (1 − Mix) kills the dry even at Mix 0).
+        let dry_l = finite(l_read[i]);
+        let dry_r = finite(r_read[i]);
 
         // Per-sample smoothing of every user-facing knob.
         let mix = p.smooth_mix.step(mix_target, sr);
@@ -487,8 +489,8 @@ fn stereo_process(
         // Ducking key — sidechain if routed, else dry stereo.
         let (key_l, key_r) = if sc_present {
             (
-                p.sc.l.get(i).copied().unwrap_or(0.0),
-                p.sc.r.get(i).copied().unwrap_or(0.0),
+                finite(p.sc.l.get(i).copied().unwrap_or(0.0)),
+                finite(p.sc.r.get(i).copied().unwrap_or(0.0)),
             )
         } else {
             (dry_l, dry_r)
@@ -548,8 +550,8 @@ fn stereo_process(
             }
         }
 
-        p.delay_l.write(write_l_input);
-        p.delay_r.write(write_r_input);
+        p.delay_l.write(finite(write_l_input));
+        p.delay_r.write(finite(write_r_input));
         p.fb_l = sat_l;
         p.fb_r = sat_r;
 

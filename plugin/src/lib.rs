@@ -450,9 +450,16 @@ impl<'a> clack_plugin::plugin::PluginMainThread<'a, PluginShared> for PluginMain
 // Audio processor state
 // ============================================================================
 
+/// Channels per port the effect is called with in one planar block.
+const SCRATCH_CHANNELS: usize = 2;
+
 pub struct PluginAudioProcessor<'a> {
     shared: &'a PluginShared,
     host: HostAudioProcessorHandle<'a>,
+    /// Planar effect input/output, `SCRATCH_CHANNELS * max_frames`, sized in
+    /// activate() so process() never allocates.
+    scratch_in: Box<[f32]>,
+    scratch_out: Box<[f32]>,
 }
 
 /// Apply param_value events to `shared`. Routes by `param_id`:
@@ -506,14 +513,21 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         host: HostAudioProcessorHandle<'a>,
         _main_thread: &mut PluginMainThread<'a>,
         shared: &'a PluginShared,
-        _audio_config: PluginAudioConfiguration,
+        audio_config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
         // Lazy-start the file watcher now that the plugin is actually being
         // used (not just scanned). Idempotent. We don't do this in
         // `new_shared` because notify init can block briefly and would stall
         // REAPER's CLAP scan path.
         shared.ensure_watcher();
-        Ok(Self { shared, host })
+        let frames = (audio_config.max_frames_count as usize).max(1);
+        let scratch = SCRATCH_CHANNELS * frames;
+        Ok(Self {
+            shared,
+            host,
+            scratch_in: vec![0.0; scratch].into_boxed_slice(),
+            scratch_out: vec![0.0; scratch].into_boxed_slice(),
+        })
     }
 
     fn process(
@@ -565,44 +579,78 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         }
         let params_ptr = params_snap.as_ptr();
 
+        // The effect ABI is planar `channel_count * frame_count`, one call per
+        // port so a stateful effect sees L and R together (not L then R
+        // through the same state). Input is gathered into a scratch buffer
+        // allocated in activate(), which also makes in-place buffers work.
+        let max = self.scratch_out.len() / SCRATCH_CHANNELS;
         for mut port_pair in &mut audio {
-            let Some(channel_pairs) = port_pair.channels()?.into_f32() else {
+            let Some(mut chans) = port_pair.channels()?.into_f32() else {
                 continue;
             };
-            for channel_pair in channel_pairs {
-                match channel_pair {
-                    ChannelPair::InputOnly(_) => {}
-                    ChannelPair::OutputOnly(buf) => buf.fill(0.0),
-                    ChannelPair::InputOutput(input, output) => {
-                        // 1. Effect: input → output. If no effect / poisoned,
-                        //    fall back to passthrough copy.
-                        let effect_ran = unsafe {
-                            slot.call(
-                                input.as_ptr(),
-                                output.as_mut_ptr(),
-                                1,
-                                input.len() as u32,
-                                params_ptr,
-                            )
+            let count = chans.channel_pair_count();
+            let nch = count.min(SCRATCH_CHANNELS);
+            let total = chans.frames_count() as usize;
+            let mut start = 0;
+            while start < total && max > 0 {
+                let len = (total - start).min(max);
+                for ch in 0..nch {
+                    let dst = &mut self.scratch_in[ch * len..(ch + 1) * len];
+                    let src = match chans.channel_pair(ch) {
+                        Some(ChannelPair::InputOutput(i, _)) | Some(ChannelPair::InputOnly(i)) => {
+                            i.get(start..start + len)
                         }
-                        .is_ok();
-                        if !effect_ran {
-                            for (i, o) in input.iter().zip(output.iter_mut()) {
-                                *o = *i;
-                            }
-                        }
-                        // 2. Apply gain in-place on output.
-                        for s in output.iter_mut() {
-                            *s *= gain;
+                        Some(ChannelPair::InPlace(b)) => b.get(start..start + len),
+                        _ => None,
+                    };
+                    match src {
+                        Some(src) => dst.copy_from_slice(src),
+                        None => dst.fill(0.0),
+                    }
+                }
+                let effect_ran = unsafe {
+                    slot.call(
+                        self.scratch_in.as_ptr(),
+                        self.scratch_out.as_mut_ptr(),
+                        nch as u32,
+                        len as u32,
+                        params_ptr,
+                    )
+                }
+                .is_ok();
+                // No effect / poisoned → passthrough of the gathered input.
+                let result: &[f32] = if effect_ran {
+                    &self.scratch_out
+                } else {
+                    &self.scratch_in
+                };
+                for ch in 0..nch {
+                    let src = &result[ch * len..(ch + 1) * len];
+                    let out = match chans.channel_pair(ch) {
+                        Some(ChannelPair::InputOutput(_, o)) => o.get_mut(start..start + len),
+                        Some(ChannelPair::InPlace(b)) => b.get_mut(start..start + len),
+                        Some(ChannelPair::OutputOnly(o)) => o.get_mut(start..start + len),
+                        _ => None,
+                    };
+                    if let Some(out) = out {
+                        for (o, s) in out.iter_mut().zip(src) {
+                            *o = *s * gain;
                         }
                     }
-                    ChannelPair::InPlace(buf) => {
-                        // M1: skip effect for InPlace (no tmp buffer without
-                        // alloc). M2 will fix this via a stack-allocated tmp.
-                        for s in buf {
-                            *s *= gain;
+                }
+                start += len;
+            }
+            // Channels beyond the scratch width: gain only.
+            for ch in nch..count {
+                match chans.channel_pair(ch) {
+                    Some(ChannelPair::InputOutput(i, o)) => {
+                        for (o, i) in o.iter_mut().zip(i.iter()) {
+                            *o = *i * gain;
                         }
                     }
+                    Some(ChannelPair::InPlace(b)) => b.iter_mut().for_each(|s| *s *= gain),
+                    Some(ChannelPair::OutputOnly(o)) => o.fill(0.0),
+                    _ => {}
                 }
             }
         }

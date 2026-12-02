@@ -93,6 +93,16 @@ pub fn settings_from(load: impl Fn(usize) -> f32) -> Settings {
     }
 }
 
+/// [`settings_from`] with bypass folded in: a bypassed Denoise is the restorer
+/// at Mix 0, i.e. the input delayed by the reported latency.
+pub fn settings_for(load: impl Fn(usize) -> f32, bypassed: bool) -> Settings {
+    let mut s = settings_from(load);
+    if bypassed {
+        s.mix_pct = 0.0;
+    }
+    s
+}
+
 // ---------------------------------------------------------------------------
 // Shared params
 // ---------------------------------------------------------------------------
@@ -268,7 +278,10 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
         let sr = self.sample_rate;
         let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
-        self.restorer.set(settings_from(load));
+        // Bypass keeps the restorer running at Mix 0: its dry line is the
+        // latency delay, so PDC stays put and un-bypass plays no stale audio.
+        let bypassed = shared.bypass.load(Ordering::Relaxed);
+        self.restorer.set(settings_for(load, bypassed));
         let learn = load(P_LEARN) >= 0.5;
         if learn != self.restorer.denoiser().is_learning() {
             self.restorer.learn(learn);
@@ -289,19 +302,23 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let output_db_t = load(P_OUTPUT);
 
         let (restorer, output) = (&mut self.restorer, &mut self.output);
-        superduper_synth_core::effect::run_ports(&**shared, &mut audio, |l_read, l_write, r| {
+        superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |bp, l_read, l_write, r| {
             l_write.copy_from_slice(l_read);
             match r {
                 Some((r_read, r_write)) => {
                     r_write.copy_from_slice(r_read);
                     let mut ch = [&mut *l_write, &mut *r_write];
                     restorer.process(&mut ch);
-                    output.apply(output_db_t, &mut ch);
+                    if !bp {
+                        output.apply(output_db_t, &mut ch);
+                    }
                 }
                 None => {
                     let mut ch = [&mut *l_write];
                     restorer.process(&mut ch);
-                    output.apply(output_db_t, &mut ch);
+                    if !bp {
+                        output.apply(output_db_t, &mut ch);
+                    }
                 }
             }
         })?;

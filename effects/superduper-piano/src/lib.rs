@@ -138,6 +138,12 @@ pub struct SharedParamsInner {
     /// Set on first activate — the loader does nothing before it.
     pub activated: AtomicBool,
     pub pending: Mutex<Option<Arc<Instrument>>>,
+    /// The instrument the loader last published. A re-activation hands it
+    /// to the new processor instead of decoding the pack again.
+    pub loaded: Mutex<Option<Arc<Instrument>>>,
+    /// Held for a whole `loader_step`, so the loader thread and `activate()`
+    /// never decode the same pack twice at once.
+    pub load_lock: Mutex<()>,
     pub retired: Mutex<Vec<Arc<Instrument>>>,
     pub active_voices: AtomicU32,
     pub host_sr: AtomicF32,
@@ -182,6 +188,8 @@ impl PluginShared {
                 loading: AtomicBool::new(false),
                 activated: AtomicBool::new(false),
                 pending: Mutex::new(None),
+                loaded: Mutex::new(None),
+                load_lock: Mutex::new(()),
                 retired: Mutex::new(Vec::with_capacity(RETIRE_CAPACITY)),
                 active_voices: AtomicU32::new(0),
                 host_sr: AtomicF32::new(48_000.0),
@@ -255,6 +263,7 @@ pub fn loader_step(shared: &SharedParamsInner) {
     // Free what the audio thread retired.
     shared.retired.lock().clear();
     if !shared.activated.load(Ordering::Relaxed) { return; }
+    let _serial = shared.load_lock.lock();
 
     let lib = shared.library.lock().clone();
     let loaded = shared.info.lock().path.clone();
@@ -316,14 +325,43 @@ pub fn loader_step(shared: &SharedParamsInner) {
             *shared.info.lock() = info;
             // A previous load the audio thread never picked up is dropped
             // here, on this thread.
-            let stale = shared.pending.lock().replace(Arc::new(inst));
+            let inst = Arc::new(inst);
+            let stale_loaded = shared.loaded.lock().replace(Arc::clone(&inst));
+            let stale = shared.pending.lock().replace(inst);
             drop(stale);
+            drop(stale_loaded);
             LOADS_COMPLETED.fetch_add(1, Ordering::SeqCst);
         }
         Err(e) => {
             slog!("load {} failed: {}", target.display(), e);
             *shared.status.lock() = format!("{label}: {e}");
         }
+    }
+}
+
+/// Main-thread half of `activate()`. Re-activation (sample-rate change,
+/// offline render start) hands the last loaded instrument to the new
+/// processor. A load that is wanted runs here, before audio starts, so an
+/// offline bounce right after project open does not begin silent. The wait for
+/// a load already running on the loader thread is bounded by `wait`.
+///
+/// AI-NOTE: the old code did `if let Some(p) = info.lock().path.clone() {
+/// info.lock()... }` — in edition 2021 the scrutinee guard lives through the
+/// body, so the second lock self-deadlocked the host on every re-activation.
+pub fn prepare_activation(shared: &SharedParamsInner, wait: std::time::Duration) {
+    shared.activated.store(true, Ordering::Relaxed);
+    let have_pending = shared.pending.lock().is_some();
+    if !have_pending {
+        let last = shared.loaded.lock().clone();
+        if let Some(inst) = last {
+            *shared.pending.lock() = Some(inst);
+        }
+    }
+    // Wait for (or do) whatever load is wanted. Holding load_lock means the
+    // loader thread is idle, so loader_step here finishes any pending request.
+    if let Some(guard) = shared.load_lock.try_lock_for(wait) {
+        drop(guard);
+        loader_step(shared);
     }
 }
 
@@ -374,16 +412,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         init_logging();
         let sr = cfg.sample_rate as f32;
         shared.host_sr.store(sr, Ordering::Relaxed);
-        shared.activated.store(true, Ordering::Relaxed);
-        // Re-activation (sample-rate change) must not lose the instrument:
-        // if one is loaded but already consumed by a previous processor,
-        // ask the loader for it again.
-        if shared.pending.lock().is_none() {
-            if let Some(p) = shared.info.lock().path.clone() {
-                shared.info.lock().path = None;
-                request_path(shared, p);
-            }
-        }
+        prepare_activation(shared, std::time::Duration::from_secs(10));
         slog!("activate sr={}", sr);
         Ok(Self {
             shared,

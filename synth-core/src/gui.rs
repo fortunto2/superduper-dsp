@@ -32,8 +32,10 @@ use superduper_dsp_sdk::clap_helpers::ParamDef;
 // ---------------------------------------------------------------------------
 
 pub struct MidiLearnState {
-    /// CC number 0..=127 → param index.
-    pub mappings: parking_lot::Mutex<std::collections::HashMap<u8, usize>>,
+    /// CC number 0..=127 → param index, `-1` = unmapped. Lock-free: the
+    /// audio thread reads (and, for a pending Learn, writes) one atomic per
+    /// CC; no mutex, no allocation on the audio path.
+    pub mappings: [std::sync::atomic::AtomicI32; 128],
     /// Currently-pending learn target.  `-1` = idle; `>=0` = arm: next CC
     /// will bind to that param index.
     pub pending: std::sync::atomic::AtomicI32,
@@ -48,24 +50,27 @@ impl Default for MidiLearnState {
 impl MidiLearnState {
     pub fn new() -> Self {
         Self {
-            mappings: parking_lot::Mutex::new(std::collections::HashMap::new()),
+            mappings: std::array::from_fn(|_| std::sync::atomic::AtomicI32::new(-1)),
             pending: std::sync::atomic::AtomicI32::new(-1),
         }
     }
-    /// Process an incoming CC event. Returns:
+    /// Process an incoming CC event (audio thread: atomics only). Returns:
     /// - `Some(idx)` if this CC is bound to a param — caller writes the
     ///   normalised value into that param atomic.
     /// - `None` if the CC was consumed by a pending Learn (don't apply
     ///   the value), OR if the CC has no mapping (caller may fall back
     ///   to a hardcoded mapping table or ignore it).
     pub fn handle_cc(&self, cc: u8) -> Option<usize> {
-        let pending = self.pending.load(Ordering::Relaxed);
-        if pending >= 0 {
-            self.mappings.lock().insert(cc, pending as usize);
-            self.pending.store(-1, Ordering::Relaxed);
-            return None;
+        let slot = &self.mappings[(cc & 0x7f) as usize];
+        if self.pending.load(Ordering::Relaxed) >= 0 {
+            let pending = self.pending.swap(-1, Ordering::AcqRel);
+            if pending >= 0 {
+                slot.store(pending, Ordering::Release);
+                return None;
+            }
         }
-        self.mappings.lock().get(&cc).copied()
+        let v = slot.load(Ordering::Acquire);
+        (v >= 0).then_some(v as usize)
     }
     pub fn arm(&self, param_idx: usize) {
         self.pending.store(param_idx as i32, Ordering::Relaxed);
@@ -74,24 +79,40 @@ impl MidiLearnState {
         self.pending.store(-1, Ordering::Relaxed);
     }
     pub fn clear_for_param(&self, param_idx: usize) {
-        self.mappings.lock().retain(|_, v| *v != param_idx);
+        for m in &self.mappings {
+            let _ = m.compare_exchange(param_idx as i32, -1, Ordering::AcqRel, Ordering::Relaxed);
+        }
     }
     pub fn is_learning(&self, param_idx: usize) -> bool {
         self.pending.load(Ordering::Relaxed) == param_idx as i32
     }
+    /// Lowest CC bound to `param_idx`, if any.
+    pub fn bound_cc(&self, param_idx: usize) -> Option<u8> {
+        self.mappings
+            .iter()
+            .position(|m| m.load(Ordering::Relaxed) == param_idx as i32)
+            .map(|cc| cc as u8)
+    }
     /// Snapshot the mappings as a (cc, param_idx) pair vec — for state
     /// serialisation and Restore.
     pub fn snapshot(&self) -> Vec<(u8, usize)> {
-        let m = self.mappings.lock();
-        let mut out: Vec<(u8, usize)> = m.iter().map(|(&k, &v)| (k, v)).collect();
-        out.sort_by_key(|(cc, _)| *cc);
-        out
+        self.mappings
+            .iter()
+            .enumerate()
+            .filter_map(|(cc, m)| {
+                let v = m.load(Ordering::Acquire);
+                (v >= 0).then_some((cc as u8, v as usize))
+            })
+            .collect()
     }
     pub fn replace(&self, pairs: &[(u8, usize)]) {
-        let mut m = self.mappings.lock();
-        m.clear();
+        for m in &self.mappings {
+            m.store(-1, Ordering::Release);
+        }
         for &(cc, idx) in pairs {
-            m.insert(cc, idx);
+            if let Ok(v) = i32::try_from(idx) {
+                self.mappings[(cc & 0x7f) as usize].store(v, Ordering::Release);
+            }
         }
     }
 }
@@ -113,10 +134,7 @@ pub fn learn_param_row(
         .unwrap_or("?")
         .trim_end_matches('\0');
     let learning = learn.is_learning(param_idx);
-    let bound_cc = {
-        let m = learn.mappings.lock();
-        m.iter().find_map(|(&cc, &idx)| (idx == param_idx).then_some(cc))
-    };
+    let bound_cc = learn.bound_cc(param_idx);
 
     let label_text = if learning {
         format!("{name}  · LEARN")
@@ -186,10 +204,7 @@ pub fn learn_param_row_g(
         .unwrap_or("?")
         .trim_end_matches('\0');
     let learning = learn.is_learning(param_idx);
-    let bound_cc = {
-        let m = learn.mappings.lock();
-        m.iter().find_map(|(&cc, &idx)| (idx == param_idx).then_some(cc))
-    };
+    let bound_cc = learn.bound_cc(param_idx);
 
     let label_text = if learning {
         format!("{name}  · LEARN")
@@ -1806,5 +1821,30 @@ mod key_tests {
         assert!((sc.key_db_at((centre(10) * centre(11)).sqrt()) - 10.5).abs() < 1e-3, "halfway on a log axis");
         assert_eq!(sc.key_db_at(5.0), 0.0, "below the first centre: clamped");
         assert_eq!(sc.key_db_at(30_000.0), 31.0);
+    }
+}
+
+#[cfg(test)]
+mod midi_learn_tests {
+    use super::*;
+
+    #[test]
+    fn learn_binds_next_cc_and_lookups_are_lock_free() {
+        let l = MidiLearnState::new();
+        assert_eq!(l.handle_cc(74), None);
+        l.arm(5);
+        assert!(l.is_learning(5));
+        assert_eq!(l.handle_cc(74), None, "the learning CC is consumed");
+        assert!(!l.is_learning(5));
+        assert_eq!(l.handle_cc(74), Some(5));
+        assert_eq!(l.handle_cc(1), None);
+        assert_eq!(l.bound_cc(5), Some(74));
+        // A CC number with the high bit set must not index out of bounds.
+        assert_eq!(l.handle_cc(74 | 0x80), Some(5));
+        l.replace(&[(1, 2), (11, 3)]);
+        assert_eq!(l.snapshot(), vec![(1, 2), (11, 3)]);
+        assert_eq!(l.handle_cc(74), None);
+        l.clear_for_param(2);
+        assert_eq!(l.snapshot(), vec![(11, 3)]);
     }
 }

@@ -64,3 +64,16 @@ from its `set()`. Until they do, behaviour is exactly as before.
 - `cargo test -p superduper-synth-core -j2 --release --features gui --no-fail-fast`: 13 test binaries, all ok (lib 119 passed; 0 failed). Without `--features gui` the pre-existing `tests/invariants.rs` does not compile (imports `bus_key`, which is behind `gui`); not touched.
 - Not run: the effect crates that consume these changes (double, granular, kubyz/pad/wave MIDI learn). The public APIs they call are unchanged; their quality snapshots with feedback/bypass were not re-checked in this run.
 - Rebased on origin/main (de368f1, markdown only) before merge.
+
+## Merge notes
+
+- Rebased twice on origin/main; CLAUDE.md conflicts resolved by keeping the
+  other runs' lessons 26–33 and adding this run's as **lesson 34** (the bypass
+  item dropped: lesson 26 already covers it).
+- Cross-session conflict: the kubyz run (bfca8ce) worked around the old
+  MidiLearnState Mutex with `mappings.try_lock()` + `reserve(128)`. With the
+  atomic table that no longer compiled, so kubyz's `learn_cc_rt` now calls
+  `handle_cc` (+ param-table bound); its contention test became a lookup test
+  (kubyz lib: 18 passed). This is the one edit outside my crates, made after
+  that session had merged.
+- `cargo check --workspace --tests -j2` green on the rebased tree before merge.

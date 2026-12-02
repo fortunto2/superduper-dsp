@@ -201,7 +201,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             state.shared.lufs_short_term.load(Ordering::Relaxed),
             state.shared.lufs_integrated.load(Ordering::Relaxed),
             state.shared.true_peak_dbtp.load(Ordering::Relaxed),
-            None,
+            Some(&state.shared.meter_reset),
         );
 
         // ── Mode + Palette + Freeze + FFT/Smoothing/Tilt/Window ──

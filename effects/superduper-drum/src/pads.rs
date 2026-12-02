@@ -125,8 +125,10 @@ pub fn rescan(shared: &SharedParamsInner) {
 
 /// The library entry at `idx` of `pad`'s list.
 pub fn pad_entry(shared: &SharedParamsInner, pad: usize, idx: usize) -> Option<DrumSample> {
-    let lists = shared.pads.lists.lock();
-    let li = *lists.get(pad)?.get(idx)?;
+    // AI-NOTE: lock order is library → lists everywhere (loader_step,
+    // kit_from_pack, gui). Holding lists while taking library here deadlocked
+    // against the loader; read the index and release lists first.
+    let li = { let lists = shared.pads.lists.lock(); *lists.get(pad)?.get(idx)? };
     shared.pads.library.lock().get(li).cloned()
 }
 

@@ -21,10 +21,11 @@
 //!     additional tracks) are *not* re-bound — they're invisible to MCP. This
 //!     is the v0.1 single-instance mode declared in `SPEC.md`.
 //!   * Any code that deref's the pointer does so synchronously from a tokio
-//!     task on the MCP server thread. If the host has already dropped the
-//!     primary instance, the pointer is stale. v0.2 will move to a proper
-//!     `Arc<PluginShared>` shared-ownership model with a Drop-based
-//!     unregister; for now we accept the limitation.
+//!     task on the MCP server thread. `PluginShared::drop` unregisters the
+//!     pointer (`unregister`), so a tool call after the instance is gone
+//!     gets `None`. A call already in flight while the host destroys the
+//!     instance can still race it; closing that needs shared ownership
+//!     (`Arc<PluginShared>`), which clack's model does not hand us.
 //! - All access goes through atomic operations (`AtomicF32`, `AtomicBool`,
 //!   `ArcSwap<EffectMeta>`), so reads/writes are race-free even if the
 //!   instance is in the middle of teardown.
@@ -72,6 +73,13 @@ pub fn register_first(s: &PluginShared) {
     }
 }
 
+/// Called from `PluginShared::drop`: if `s` is the primary, unbind it so the
+/// MCP tools see `None` instead of dereferencing freed memory.
+pub fn unregister(s: &PluginShared) {
+    let raw = s as *const PluginShared as *mut PluginShared;
+    let _ = PRIMARY.compare_exchange(raw, std::ptr::null_mut(), Ordering::AcqRel, Ordering::Acquire);
+}
+
 /// Read the primary instance. Returns `None` until something registered.
 ///
 /// # Safety
@@ -88,5 +96,27 @@ pub fn primary() -> Option<&'static PluginShared> {
         // SAFETY: pointer is valid as long as the host holds the primary
         // instance. We trade safety for v0.2 ergonomics — see module docs.
         Some(unsafe { &*raw })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_the_primary_unbinds_it() {
+        // Bind a stand-in pointer directly (register_first would boot the
+        // MCP server), then drop a real instance at that address.
+        let s = Box::new(PluginShared::new());
+        let raw = &*s as *const PluginShared as *mut PluginShared;
+        if PRIMARY
+            .compare_exchange(std::ptr::null_mut(), raw, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return; // another test owns the global; nothing to assert
+        }
+        assert!(primary().is_some());
+        drop(s);
+        assert!(primary().is_none(), "dangling primary after drop");
     }
 }

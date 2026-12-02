@@ -768,8 +768,9 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             events.output,
         );
 
+        // Params still land at block start; notes are applied at their own
+        // sample offset in the Instrument render below (sub-blocks per batch).
         superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, events.input);
-        self.handle_note_events(events.input);
 
         let load = |i: usize| self.shared.params[i].load(Ordering::Relaxed);
         let mode_overlay = load(P_MODE) >= MODE_OVERLAY_THRESHOLD;
@@ -817,6 +818,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             None => self.in_r[..frames].fill(0.0),
         }
 
+        if bypassed || mode_overlay {
+            // No voice render here (bypass) or the voices are unused
+            // (Overlay): note state still has to follow the host.
+            self.handle_note_events(events.input);
+        }
         if bypassed {
             if mode_overlay {
                 write_l[..frames].copy_from_slice(&self.in_l[..frames]);
@@ -899,11 +905,26 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             );
         } else {
             let harmonics = harmonics_from_tone(tone);
+            // Render up to each event batch's first sample, then apply its
+            // notes: a note lands on its own sample, not at block start (up
+            // to 21 ms early at 1024 frames, ~90 ms in a 4096-frame bounce,
+            // and NoteOn+NoteOff in one block used to be a zero-length gate).
+            for batch in events.input.batch() {
+                for ev in batch.events() {
+                    if let Some(core) = ev.as_core_event() {
+                        self.handle_note_event(&core);
+                    }
+                }
+                let start = batch.first_sample().min(frames);
+                let end = batch.next_batch_first_sample().unwrap_or(frames).min(frames);
+                if end <= start {
+                    continue;
+                }
             let bend_st = self.shared.pitch_bend_st.load(Ordering::Relaxed);
             render_instrument(
                 &mut self.voices,
-                &mut self.out_l_scratch[..frames],
-                &mut self.out_r_scratch[..frames],
+                &mut self.out_l_scratch[start..end],
+                &mut self.out_r_scratch[start..end],
                 &self.shared.scope,
                 sr,
                 bend_st,
@@ -915,12 +936,13 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 chiff,
                 color,
                 howl,
-                &self.gust_curve[..frames],
+                &self.gust_curve[start..end],
                 whistle,
                 attack_s,
                 release_s,
                 output_db,
             );
+            }
         }
 
         write_l[..frames].copy_from_slice(&self.out_l_scratch[..frames]);

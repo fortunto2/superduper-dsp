@@ -102,6 +102,9 @@ struct GuiState {
     /// the same view other plugins open from their top bar.
     mix: bool,
     mix_view: MixView,
+    /// Freeze the display only. GUI state, never saved, never the plugin's
+    /// bypass: the meters keep measuring while the picture holds.
+    frozen: bool,
 }
 
 /// The audio → GUI ring's receiving end; replaced on every activate.
@@ -138,6 +141,7 @@ pub fn open_window<P: HasRawWindowHandle>(
         waterfall_tex: None,
         mix: false,
         mix_view: MixView::new(),
+        frozen: false,
     };
 
     EguiWindow::open_parented(
@@ -245,14 +249,12 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             });
 
             ui.add_space(10.0);
-            let mut frozen = state.shared.bypass.load(Ordering::Relaxed);
-            let label = if frozen { "[X] freeze" } else { "[ ] freeze" };
+            let label = if state.frozen { "[X] freeze" } else { "[ ] freeze" };
             if ui
-                .selectable_label(frozen, egui::RichText::new(label).color(core_gui::GREEN).monospace())
+                .selectable_label(state.frozen, egui::RichText::new(label).color(core_gui::GREEN).monospace())
                 .clicked()
             {
-                frozen = !frozen;
-                state.shared.bypass.store(frozen, Ordering::Relaxed);
+                state.frozen = !state.frozen;
             }
             ui.add_space(10.0);
             let label = if state.mix { "[X] mix" } else { "[ ] mix" };
@@ -350,13 +352,12 @@ fn update_analysis(state: &mut GuiState) {
         state.waterfall_capacity = target_cap;
     }
 
-    let frozen = state.shared.bypass.load(Ordering::Relaxed);
-    if frozen {
-        return;
-    }
-
+    // Keep draining while frozen, so unfreezing shows now, not a backlog.
     if let Some(c) = state.consumer.lock().as_mut() {
         state.history.drain_from(c);
+    }
+    if state.frozen {
+        return;
     }
     // Mix draws the bus, not this FFT: keep the ring drained, skip the rest.
     if state.mix {
@@ -590,7 +591,7 @@ fn draw_mix_panel(ui: &mut egui::Ui, state: &mut GuiState) {
         tilt: p(P_TILT),
         smoothing: p(P_SMOOTHING),
         window_s: p(P_WINDOW).max(1.0),
-        frozen: state.shared.bypass.load(Ordering::Relaxed),
+        frozen: state.frozen,
     };
     // On the master: no track of its own to focus.
     state.mix_view.ui(ui, None, opts);

@@ -207,22 +207,20 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         mut audio: Audio,
         mut events: Events,
     ) -> Result<ProcessStatus, PluginError> {
-        // Events, bypass and the port walk live in synth-core::effect; the
-        // runner copies the input through and feeds the bus scope (so a
-        // bypassed Spectrum still shows its track on the bus), the analysis
-        // below is skipped when bypassed.
+        // Events and the port walk live in synth-core::effect; the runner
+        // copies the input through and feeds the bus scope. Spectrum is a
+        // pass-through, so bypass changes nothing here: the meters always
+        // measure. (Bypass was once the GUI's freeze flag and is still in old
+        // saved states — honouring it left a plugin that metered nothing.)
         let shared = self.shared;
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
         let (true_peak, loudness, producer) = (&mut self.true_peak, &mut self.loudness, &mut self.producer);
-        superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |bypassed, left, l_out, r| {
+        superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |_bypassed, left, l_out, r| {
             l_out.copy_from_slice(left);
             let right: &[f32] = match r {
                 Some((r_in, r_out)) => { r_out.copy_from_slice(r_in); r_in }
                 None => left,
             };
-            if bypassed {
-                return;
-            }
             let mut block_rolled_over = false;
             let n = left.len().min(right.len());
             for i in 0..n {

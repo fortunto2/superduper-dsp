@@ -148,14 +148,23 @@ pub struct PluginAudioProcessor<'a> {
     shared: &'a PluginShared,
     voices_l: [PadVoice; 4],
     voices_r: [PadVoice; 4],
-    smooth_root: SmoothedParam,
-    smooth_cutoff: SmoothedParam,
-    smooth_resonance: SmoothedParam,
-    smooth_modulation: SmoothedParam,
-    smooth_drive: SmoothedParam,
-    smooth_width: SmoothedParam,
-    smooth_output: SmoothedParam,
+    /// One smoother set per channel (L, R). The loop is channel-outer, so a
+    /// shared set was stepped 2N times per block: R continued from L's end
+    /// state — ahead of L, already converged on large buffers (a block-rate
+    /// step in Root / Cutoff / Output), and the time constant halved.
+    smooth: [Smoothers; 2],
     sample_rate: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Smoothers {
+    root: SmoothedParam,
+    cutoff: SmoothedParam,
+    resonance: SmoothedParam,
+    modulation: SmoothedParam,
+    drive: SmoothedParam,
+    width: SmoothedParam,
+    output: SmoothedParam,
 }
 
 fn apply_param_events(shared: &PluginShared, events: &InputEvents) {
@@ -185,13 +194,15 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             shared,
             voices_l: Default::default(),
             voices_r: Default::default(),
-            smooth_root: SmoothedParam::new(load(P_ROOT)),
-            smooth_cutoff: SmoothedParam::new(load(P_CUTOFF)),
-            smooth_resonance: SmoothedParam::new(load(P_RESONANCE)),
-            smooth_modulation: SmoothedParam::new(load(P_MODULATION)),
-            smooth_drive: SmoothedParam::new(load(P_DRIVE)),
-            smooth_width: SmoothedParam::new(load(P_WIDTH)),
-            smooth_output: SmoothedParam::new(load(P_OUTPUT)),
+            smooth: [Smoothers {
+                root: SmoothedParam::new(load(P_ROOT)),
+                cutoff: SmoothedParam::new(load(P_CUTOFF)),
+                resonance: SmoothedParam::new(load(P_RESONANCE)),
+                modulation: SmoothedParam::new(load(P_MODULATION)),
+                drive: SmoothedParam::new(load(P_DRIVE)),
+                width: SmoothedParam::new(load(P_WIDTH)),
+                output: SmoothedParam::new(load(P_OUTPUT)),
+            }; 2],
             sample_rate: sr,
         })
     }
@@ -249,15 +260,18 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 }
 
                 let voices = if ch_idx == 0 { &mut self.voices_l } else { &mut self.voices_r };
+                // Each channel steps its own set once per frame with the same
+                // targets, so L and R follow one trajectory.
+                let sm = &mut self.smooth[ch_idx.min(1)];
 
                 for o in write.iter_mut() {
-                    let root = self.smooth_root.step(root_target, sr);
-                    let cutoff = self.smooth_cutoff.step(cutoff_target, sr);
-                    let resonance = self.smooth_resonance.step(resonance_target, sr);
-                    let modulation = self.smooth_modulation.step(modulation_target, sr);
-                    let drive = self.smooth_drive.step(drive_target, sr);
-                    let width = self.smooth_width.step(width_target, sr);
-                    let output_db = self.smooth_output.step(output_target, sr);
+                    let root = sm.root.step(root_target, sr);
+                    let cutoff = sm.cutoff.step(cutoff_target, sr);
+                    let resonance = sm.resonance.step(resonance_target, sr);
+                    let modulation = sm.modulation.step(modulation_target, sr);
+                    let drive = sm.drive.step(drive_target, sr);
+                    let width = sm.width.step(width_target, sr);
+                    let output_db = sm.output.step(output_target, sr);
 
                     // Stereo width: detune L vs R by ±width/2 cents on the root.
                     let stereo_cents = if ch_idx == 0 { -width * 0.5 } else { width * 0.5 };

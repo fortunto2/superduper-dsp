@@ -69,3 +69,29 @@ fn process_does_not_allocate() {
     let _ = render_instrument::<Target>(SR, 60, 0.3, 0.6);
     sdsp_test_kit::alloc::assert_rt_clean("superduper-ambient", 56);
 }
+
+/// An Output move must glide the same way on L and R. The smoothers used to
+/// be shared and stepped per channel, so on a 2048-sample block R started
+/// the block already at the new level while L glided: a block-rate step.
+/// With Width 0 both channels render the same chord, so they must match.
+#[test]
+fn output_change_glides_alike_on_both_channels() {
+    use clack_common::events::{event_types::ParamValueEvent, Pckn};
+    use clack_common::utils::{ClapId, Cookie};
+    const BLOCK: usize = 2048;
+    let frames = BLOCK * 8;
+    let silence = vec![0.0f32; frames];
+    let (l, r) = sdsp_test_kit::host::render_with::<Target>(SR, BLOCK, &silence, &silence, |pos, buf| {
+        let mut set = |id: usize, v: f64| buf.push(&ParamValueEvent::new(0, ClapId::new(id as u32), Pckn::match_all(), v, Cookie::empty()));
+        if pos == 0 { set(superduper_ambient::P_WIDTH, 0.0); }
+        if pos == BLOCK * 4 { set(superduper_ambient::P_OUTPUT, -36.0); }
+    });
+    let at = BLOCK * 4;
+    let before = probes::rms(&l[at - 1024..at]);
+    let after = probes::rms(&l[at + 1024..at + 2048]);
+    assert!(db(before) - db(after) > 15.0, "Output move did not land: {:.1} → {:.1} dB", db(before), db(after));
+    let worst = l[at..at + BLOCK].iter().zip(&r[at..at + BLOCK]).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+    // Shared smoothers put R ~24 dB away from L here (≈0.2 apart); a per-
+    // channel set leaves only voice-level residue (measured 5e-4).
+    assert!(worst < 0.01, "L and R diverge by {worst} across the Output glide");
+}

@@ -196,12 +196,10 @@ impl Tune {
         p: &TuneParams,
     ) {
         let n = in_l.len().min(out_l.len());
-        if p.bypassed {
-            out_l[..n].copy_from_slice(&in_l[..n]);
-            let rn = n.min(in_r.len()).min(out_r.len());
-            out_r[..rn].copy_from_slice(&in_r[..rn]);
-            return;
-        }
+        // Bypass does NOT return early: the host keeps compensating the
+        // reported latency, so a zero-delay copy played the track ~57 ms early
+        // and left the engine's rings stale for un-bypass. Everything keeps
+        // running; only the engine is driven at Mix 0, unity (step 4).
 
         // 1. Feed the trackers so we know the singer's (and reference's) pitch.
         //    Only the selected detector runs — the other would cost CPU for an
@@ -266,12 +264,17 @@ impl Tune {
         self.last_corr_st = self.smoothed_corr;
 
         // 4. Apply via the shared PSOLA shifter.
-        let pp = PitchParams {
-            pitch_st: self.smoothed_corr,
-            formant_st: p.formant_st,
-            mix: p.mix,
-            output_lin: p.output_lin,
-            bypassed: false,
+        let pp = if p.bypassed {
+            // Latency-matched dry, Mix slewed by the engine (no click).
+            PitchParams { pitch_st: 0.0, formant_st: 0.0, mix: 0.0, output_lin: 1.0, bypassed: false }
+        } else {
+            PitchParams {
+                pitch_st: self.smoothed_corr,
+                formant_st: p.formant_st,
+                mix: p.mix,
+                output_lin: p.output_lin,
+                bypassed: false,
+            }
         };
         self.engine.set_mode(p.engine);
         self.engine.process(in_l, in_r, out_l, out_r, &pp);

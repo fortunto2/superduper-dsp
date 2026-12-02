@@ -115,3 +115,35 @@ fn midi_target_pulls_to_played_note() {
     );
     assert!((cents(target, c4)).abs() < 15.0, "correction should land on C4 {c4:.1}, lands {target:.1}");
 }
+
+/// Bypass keeps the reported latency: output = input delayed by
+/// `latency_samples()`. The old early-return copied with zero delay, so a
+/// bypassed vocal played ~57 ms early against PDC-compensated tracks.
+#[test]
+fn bypass_is_latency_delayed_dry() {
+    let p = TuneParams {
+        key: 0,
+        scale_mask: scale::SCALES[1].1,
+        target: TARGET_SCALE,
+        retune_ms: 0.0,
+        amount: 1.0,
+        bypassed: true,
+        ..TuneParams::default()
+    };
+    let lat = Tune::new(SR, BLOCK).latency_samples() as usize;
+    let mut tune = Tune::new(SR, BLOCK);
+    let total = (SR * 1.5) as usize / BLOCK * BLOCK;
+    let input: Vec<f32> = (0..total).map(|i| 0.5 * (std::f32::consts::TAU * 460.0 * i as f32 / SR).sin()).collect();
+    let mut out = vec![0.0f32; total];
+    let mut or = vec![0.0f32; BLOCK];
+    let sc = vec![0.0f32; BLOCK];
+    for b in (0..total).step_by(BLOCK) {
+        let x = &input[b..b + BLOCK];
+        tune.process(x, x, &sc, &sc, &mut out[b..b + BLOCK], &mut or, &p);
+    }
+    let mut worst = 0.0f32;
+    for k in lat + 4800..total {
+        worst = worst.max((out[k] - input[k - lat]).abs());
+    }
+    assert!(worst < 1e-3, "bypass must be dry delayed by {lat} samples (worst err {worst})");
+}

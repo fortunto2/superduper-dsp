@@ -356,8 +356,9 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         }
 
         // ---- Process the main port (index 0) -------------------------------
-        // Bypass stays the DSP's own (params.bypassed): its latency delay keeps
-        // running, so bypass never moves PDC. The runner feeds the bus scope.
+        // Bypass stays the DSP's own (params.bypassed): Tune drives its engine
+        // at Mix 0, so the dry path keeps its latency delay and bypass never
+        // moves PDC. The runner feeds the bus scope.
         let (sc_l, sc_r) = (&self.sc_l[..n_frames], &self.sc_r[..n_frames]);
         superduper_synth_core::effect::run_main_port_with(&**shared, &mut audio, |_bypassed, read_l, write_l, r| {
             match r {

@@ -238,26 +238,21 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 shared.lufs_integrated.store(loudness.integrated_lufs(), Ordering::Relaxed);
                 shared.true_peak_dbtp.store(true_peak.dbtp(), Ordering::Relaxed);
             }
-            Self::push_to_ring(producer, left);
+            push_mid_to_ring(producer, &left[..n], &right[..n]);
         })
     }
 }
 
-impl PluginAudioProcessor<'_> {
-    /// Mix the channel into the ring buffer. We only push the first channel
-    /// (L) for now — the spectrum view is mono.
-    #[inline]
-    fn push_to_ring(producer: &mut Option<rtrb::Producer<f32>>, samples: &[f32]) {
-        let Some(p) = producer.as_mut() else { return };
-        for &s in samples {
-            // try_push fails when full — we just drop newest samples and let
-            // the GUI catch up. No locking, no realloc, no blocking.
-            if p.push(s).is_err() {
-                // Drain one slot to make room (overwrite-oldest behavior).
-                // Doing it via the producer's len() check vs available slots
-                // would race with the consumer; the cleanest move is to bail.
-                break;
-            }
+/// Push the mid signal (L+R)/2 into the GUI ring: the analyser must see a
+/// hard-right source too. Mono ports pass `right == left`, which is L.
+#[inline]
+pub fn push_mid_to_ring(producer: &mut Option<rtrb::Producer<f32>>, left: &[f32], right: &[f32]) {
+    let Some(p) = producer.as_mut() else { return };
+    for (&l, &r) in left.iter().zip(right) {
+        // push fails when full — drop the newest samples and let the GUI
+        // catch up. No locking, no realloc, no blocking.
+        if p.push(0.5 * (l + r)).is_err() {
+            break;
         }
     }
 }
@@ -451,5 +446,21 @@ clack_export_entry!(SinglePluginEntry<SuperDuperSpectrum>);
 impl clack_extensions::track_info::PluginTrackInfoImpl for PluginMainThread<'_> {
     fn changed(&self) {
         self.track_watch.refresh();
+    }
+}
+
+#[cfg(test)]
+mod ring_tests {
+    use super::push_mid_to_ring;
+
+    /// A hard-right source reaches the analyser (review 2026-12-02,
+    /// spectrum lib.rs:241 — only L was pushed).
+    #[test]
+    fn ring_gets_the_mid_not_the_left() {
+        let (p, mut c) = rtrb::RingBuffer::<f32>::new(16);
+        let mut p = Some(p);
+        push_mid_to_ring(&mut p, &[0.0, 0.0, 0.4], &[1.0, -1.0, 0.4]);
+        let got: Vec<f32> = std::iter::from_fn(|| c.pop().ok()).collect();
+        assert_eq!(got, vec![0.5, -0.5, 0.4]);
     }
 }

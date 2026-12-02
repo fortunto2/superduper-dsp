@@ -1455,6 +1455,7 @@ the release workflow read the same row.
 29. **Tempo comes from `process.transport` (with `HAS_TEMPO`)**, not only Transport events — hosts rarely send those.
 30. **A curve helper's `drive` is a linear gain; a −N..0 threshold is *added* to the excess.** Filter fed the 0..1 Drive knob straight in (it cut the wet path 9 dB); Soothe's `- sens` triggered |Sens| dB *below* baseline and dulled flat noise (review 2026-12-02).
 31. **Parallel worktrees sharing `CARGO_TARGET_DIR` serialise on its lock** — seven fix sessions queued for minutes; give each worktree its own target dir.
+32. **An instrument's bypass still drains note and param events** — Wave `continue`d before its event loop, so a note-off sent while bypassed was lost and the voice hung after un-bypass.
 
 ## DSP code style rules — never violate inside `process()`
 

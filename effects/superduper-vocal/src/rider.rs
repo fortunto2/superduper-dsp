@@ -82,7 +82,9 @@ impl Rider {
         if self.amount <= 0.0 && self.gain_db == 0.0 {
             return 1.0;
         }
+        // A NaN here would pin `ms` at NaN and the rider at +Rider Max.
         let x2 = 0.5 * (l * l + r * r);
+        let x2 = if x2.is_finite() { x2 } else { 0.0 };
         self.fast_ms = x2 + (self.fast_ms - x2) * self.c_gate;
         let fast_db = 10.0 * self.fast_ms.max(1e-12).log10();
         let slow_db = 10.0 * self.ms.max(1e-12).log10();

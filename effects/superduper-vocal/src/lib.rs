@@ -609,6 +609,11 @@ impl PluginAudioProcessor<'_> {
 /// notches widen / narrow with the knob; 1.0 = surgical Q=30, 0.0 =
 /// effectively-disabled wide bandwidth. Re-build whenever Hum Freq or
 /// Hum Str moves more than a small threshold.
+#[inline]
+pub(crate) fn finite_or_zero(x: f32) -> f32 {
+    if x.is_finite() { x } else { 0.0 }
+}
+
 fn build_hum_bank(sr: f32, fundamental: f32, strength: f32) -> [Biquad; 6] {
     let q = (5.0 + strength.clamp(0.0, 1.0) * 25.0).max(0.5);
     let mut bank = [Biquad::default(); 6];
@@ -641,6 +646,12 @@ fn step_sample(
     hum_on: bool, hum_freq_t: f32, hum_str_t: f32,
     ess_track: bool, ess_listen: bool,
 ) -> (f32, f32, f32, f32) {
+    // One NaN/Inf from upstream would live forever in the recursive biquad
+    // and envelope state below (NaN·coef stays NaN) — sanitise at entry.
+    let dry_l_in = finite_or_zero(dry_l_in);
+    let dry_r_in = finite_or_zero(dry_r_in);
+    let key_l = key_l.map(finite_or_zero);
+    let key_r = key_r.map(finite_or_zero);
     // ----- Stage 1: Hum Remover -----
     // Reset coefficients if Hum Freq or Strength moves enough. Coef
     // recomputation is cheap (6 biquads worth of trig) but we only do

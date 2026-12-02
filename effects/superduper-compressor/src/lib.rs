@@ -506,6 +506,24 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    /// Transport jump / host reset: drop the delayed audio and every
+    /// envelope, or the next block plays up to 15 ms of the old position.
+    fn reset(&mut self) {
+        self.detector = detector::Detector::default();
+        self.sc_hpf_state_l = 0.0;
+        self.sc_hpf_state_r = 0.0;
+        self.look_l.clear();
+        self.look_r.clear();
+        self.os1_l = Oversampler2x::default();
+        self.os1_r = Oversampler2x::default();
+        self.os2_l = Oversampler2x::default();
+        self.os2_r = Oversampler2x::default();
+        self.hold_remaining_samples = 0.0;
+        self.hold_gr_db = 0.0;
+        self.sustained_gr_env = 0.0;
+        self.meter_smooth = 0.0;
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -578,7 +596,12 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             self.meter_smooth = 0.0;
             shared.gain_reduction_db.store(0.0, Ordering::Relaxed);
         }
-        superduper_synth_core::effect::run_main_port(&**shared, &mut audio, |l_read, l_write, r| {
+        // Bypass runs the whole DSP and outputs the dry tap it delayed: the
+        // plugin keeps its reported latency (PDC does not move on A/B) and
+        // the delay lines / detector stay warm for un-bypass.
+        let mut bypass_gr_db: f32 = 0.0;
+        let max_gr = if bypassed { &mut bypass_gr_db } else { &mut max_gr_db };
+        superduper_synth_core::effect::run_main_port_with(&**shared, &mut audio, |_bypassed, l_read, l_write, r| {
             if let Some((r_read, r_write)) = r {
                 process_stereo_block(
                     self, l_read, l_write, r_read, r_write, sr,
@@ -587,8 +610,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                     lookahead_ms_target, ceiling_target, link_target,
                     os_mode, curve, range_target, hold_target,
                     sc_hpf_freq, sc_present, auto_rel,
-                    ms_mode, dual,
-                    &mut max_gr_db,
+                    ms_mode, dual, bypassed,
+                    max_gr,
                 );
             } else if let (Some(mut r_in), Some(mut r_out)) = (self.mono_r_in.take(), self.mono_r_out.take()) {
                 let n = l_read.len().min(r_in.len());
@@ -600,8 +623,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                     lookahead_ms_target, ceiling_target, link_target,
                     os_mode, curve, range_target, hold_target,
                     sc_hpf_freq, sc_present, auto_rel,
-                    ms_mode, dual,
-                    &mut max_gr_db,
+                    ms_mode, dual, bypassed,
+                    max_gr,
                 );
                 self.mono_r_in = Some(r_in);
                 self.mono_r_out = Some(r_out);
@@ -666,6 +689,7 @@ fn process_stereo_block(
     sc_hpf_freq: Option<f32>, sc_present: bool, auto_rel: bool,
     ms_mode: bool,
     d: DualBlock,
+    bypassed: bool,
     max_gr_db: &mut f32,
 ) {
     let n = l_read.len().min(r_read.len());
@@ -764,8 +788,11 @@ fn process_stereo_block(
             }
         }
 
-        let out_l = dry_mix_l * (1.0 - mix) + wet_l * mix;
-        let out_r = dry_mix_r * (1.0 - mix) + wet_r * mix;
+        let (out_l, out_r) = if bypassed {
+            (dry_mix_l, dry_mix_r)
+        } else {
+            (dry_mix_l * (1.0 - mix) + wet_l * mix, dry_mix_r * (1.0 - mix) + wet_r * mix)
+        };
         // M/S decode back to L/R for the host. L = M+S, R = M-S.
         let (final_l, final_r) = if ms_mode {
             (out_l + out_r, out_l - out_r)
@@ -779,7 +806,7 @@ fn process_stereo_block(
         // host actually sees), not the M/S intermediate.
         let in_peak = raw_l.abs().max(raw_r.abs());
         let out_peak = final_l.abs().max(final_r.abs());
-        push_scope(p, in_peak, out_peak, gr_db);
+        push_scope(p, in_peak, out_peak, if bypassed { 0.0 } else { gr_db });
         // The bus scope is fed by effect::run_main_port from the written
         // output; pushing here too put every block into the ring twice.
     }

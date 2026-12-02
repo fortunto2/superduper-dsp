@@ -57,6 +57,12 @@ pub fn register_first(s: &PluginShared) {
         .is_ok()
     {
         dlog!("mcp_registry: bound primary instance {}", s.instance_id);
+        // The server's `load_effect` compiles and dlopens arbitrary Rust into
+        // the DAW with no auth: opt-in only, never on by default.
+        if !mcp_enabled(std::env::var(MCP_ENV).ok().as_deref()) {
+            dlog!("mcp_registry: MCP server off (set {}=1 to enable)", MCP_ENV);
+            return;
+        }
         // Boot the MCP server. `get_or_init` makes this idempotent across
         // even pathological double-init races.
         let _ = MCP_HANDLE.get_or_init(|| match mcp_server::start() {
@@ -71,6 +77,17 @@ pub fn register_first(s: &PluginShared) {
             }
         });
     }
+}
+
+/// Environment switch for the in-plugin MCP server (127.0.0.1:7891).
+pub const MCP_ENV: &str = "SUPERDUPER_DSP_MCP";
+
+/// `1` / `true` / `on` / `yes` enable it; anything else (or unset) keeps it off.
+pub fn mcp_enabled(v: Option<&str>) -> bool {
+    matches!(
+        v.map(|s| s.trim().to_ascii_lowercase()).as_deref(),
+        Some("1" | "true" | "on" | "yes")
+    )
 }
 
 /// Called from `PluginShared::drop`: if `s` is the primary, unbind it so the
@@ -102,6 +119,15 @@ pub fn primary() -> Option<&'static PluginShared> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_server_is_opt_in() {
+        assert!(!mcp_enabled(None));
+        assert!(!mcp_enabled(Some("")));
+        assert!(!mcp_enabled(Some("0")));
+        assert!(mcp_enabled(Some("1")));
+        assert!(mcp_enabled(Some(" ON ")));
+    }
 
     #[test]
     fn dropping_the_primary_unbinds_it() {

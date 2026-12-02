@@ -25,14 +25,18 @@ pub fn settings_from_params(p: impl Fn(usize) -> f32) -> Settings {
 
 pub fn spawn(shared: &Arc<Inner>) {
     let weak = Arc::downgrade(shared);
-    let _ = std::thread::Builder::new().name("sdsp-a2m-worker".into()).spawn(move || {
+    let spawned = std::thread::Builder::new().name("sdsp-a2m-worker".into()).spawn(move || {
         let mut w = Worker::default();
         while let Some(inner) = weak.upgrade() {
             w.step(&inner);
             drop(inner);
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            // Woken early by the audio thread when the capture ring passes half full.
+            std::thread::park_timeout(std::time::Duration::from_millis(20));
         }
     });
+    if let Ok(h) = spawned {
+        *shared.worker_thread.lock() = Some(h.thread().clone());
+    }
 }
 
 #[derive(Default)]

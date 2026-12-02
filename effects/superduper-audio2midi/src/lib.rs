@@ -262,7 +262,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         });
         shared.capturing.store(self.tx.in_take(), Ordering::Relaxed);
         shared.play_pos.store(pos.map_or(-1.0, |v| v as f32), Ordering::Relaxed);
-        if edge == capture::Edge::TakeClosed && p(P_AUTO) >= 0.5 {
+        if edge == capture::Edge::Stopped && p(P_AUTO) >= 0.5 {
             shared.analyse_req.fetch_add(1, Ordering::Release);
         }
         self.player.block(&mut events.output, pos, frames, self.sample_rate, p(P_PLAY) >= 0.5 && !bypassed);

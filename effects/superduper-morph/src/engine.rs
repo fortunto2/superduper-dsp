@@ -148,6 +148,29 @@ impl MorphEngine {
         }
     }
 
+    /// Back to the just-constructed state without allocating: the host's
+    /// CLAP `reset` (transport stop / jump) must not replay pre-stop audio.
+    pub fn reset(&mut self) {
+        for st in self.stft.iter_mut() {
+            st.reset();
+        }
+        for d in self.dry.iter_mut() {
+            d.reset();
+        }
+        self.yin.reset();
+        self.yin_sc.reset();
+        self.frame = FrameAnalysis::default();
+        self.frame_sc = FrameAnalysis::default();
+        self.sc_live = TimbreProfile::default();
+        self.gain_db.fill(0.0);
+        self.gain_lin.fill(1.0);
+        self.mode = FrameMode::Pass;
+        self.morph_s = -1.0;
+        self.mix_s = -1.0;
+        self.out_s = -100.0;
+        self.warm = 0;
+    }
+
     /// Freeze the live sidechain timbre. False if nothing audible has arrived.
     pub fn capture(&mut self) -> bool {
         if self.sc_live.env_valid {

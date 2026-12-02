@@ -1,3 +1,9 @@
+> **Handoff (2026-12-02, parked):**
+> State: all 18 findings fixed, merged to main at b2a4186, branch fortunto2/dspfix-a pushed.
+> Left: sampler pitch bend / live Tune on sounding voices (not done); piano `real_pack` test not re-run (slow in debug).
+> Left: bundles not rebuilt, so the pre-commit clap-validator gate is still UNCHECKED for these 5 crates.
+> Next: `cargo test --release -p superduper-piano --test real_pack -j2 && make validate` (after building bundles).
+
 # Fix report — worktree dspfix-a (2026-12-02)
 
 Source: `_work/plugin-review-2026-12-02.json`, CONFIRMED findings for

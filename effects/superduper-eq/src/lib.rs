@@ -169,7 +169,8 @@ struct Block { hp_on: bool, lp_on: bool, out_db: f32, mid_f: f32, mid_g: f32, mi
 
 #[inline]
 fn run_chain(chain: &mut [Biquad; 5], x: f32, b: &Block) -> f32 {
-    let mut y = x;
+    // One NaN/inf sample would latch every DF2T state (review 2026-12-02).
+    let mut y = if x.is_finite() { x } else { 0.0 };
     if b.hp_on { y = chain[0].process(y); }
     y = chain[1].process(y);
     y = chain[2].process(y);
@@ -276,7 +277,7 @@ impl EqDsp {
                 None => {
                     for (i, &xl) in l_in[start..end].iter().enumerate() {
                         let x = match &r { Some((ri, _)) => 0.5 * (xl + ri.get(start + i).copied().unwrap_or(0.0)), None => xl };
-                        self.dynamic.detect(x, det_coef);
+                        self.dynamic.detect(if x.is_finite() { x } else { 0.0 }, det_coef);
                     }
                     self.dynamic.self_level_db()
                 }

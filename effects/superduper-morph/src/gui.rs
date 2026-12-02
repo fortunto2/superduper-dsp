@@ -29,6 +29,7 @@ struct GuiState {
     applied_size: (u32, u32),
     selected_preset: Option<usize>,
     preset_names: Vec<&'static str>,
+    bar: Option<superduper_synth_core::preset_bar::PresetBar>,
 }
 
 pub fn open_window<P: HasRawWindowHandle>(parent: &P, shared: SharedParams, resize: ResizeBridge) -> WindowHandle {
@@ -45,6 +46,7 @@ pub fn open_window<P: HasRawWindowHandle>(parent: &P, shared: SharedParams, resi
         resize,
         applied_size: (w, h),
         selected_preset: Some(preset),
+        bar: None,
         preset_names: PRESETS.iter().map(|p| p.name).collect(),
     };
     EguiWindow::open_parented(
@@ -145,16 +147,12 @@ fn capture_row(ui: &mut egui::Ui, s: &SharedParams) {
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     egui::CentralPanel::default().show(ctx, |ui| {
         let s = state.shared.clone();
-        if let Some(i) = core_gui::top_bar_mix(
-            &s.scope, ui, "SuperDuper Morph", env!("SDSP_BUILD_NUM"), env!("SDSP_BUILD_DATE"),
-            &s.bypass, "morph_preset_combo", &state.preset_names, &mut state.selected_preset,
-        ) {
+        if let Some(i) = superduper_synth_core::preset_bar::header_compat(ui, Some(&s.scope), "SuperDuper Morph", env!("SDSP_BUILD_NUM"), &mut state.bar, &state.preset_names, &mut state.selected_preset, superduper_synth_core::preset_bar::PresetIo { params: &s.params, defs: PARAMS, dirty: &s.dirty_params, ab: &s.ab_snapshot, bypass: &s.bypass, ignore: &[] }) {
             if let Some(p) = PRESETS.get(i) {
                 crate::presets::apply(&s, p);
                 s.active_preset.store(i as u32, Ordering::Relaxed);
             }
         }
-        core_gui::ab_init_bar(ui, &s.ab_snapshot, &s.params, PARAMS, &s.dirty_params);
         ui.add_space(6.0);
         morph_slider(ui, &s);
         ui.add_space(4.0);

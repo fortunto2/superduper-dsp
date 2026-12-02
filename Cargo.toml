@@ -65,6 +65,7 @@ members = [
 ]
 exclude = [
     "tools/nam-reference",
+    "tools/ui-gallery",
 ]
 
 [workspace.package]

@@ -11,8 +11,8 @@ use crate::{P_DYN_GAIN, P_DYN_RANGE, P_DYN_SOURCE, P_HIGH_FREQ, P_HIGH_GAIN, P_H
 use std::sync::atomic::Ordering;
 use superduper_synth_core::dsp_blocks::Biquad;
 
-pub const DEFAULT_WIDTH: u32 = 520;
-pub const DEFAULT_HEIGHT: u32 = 500;
+pub const DEFAULT_WIDTH: u32 = 560;
+pub const DEFAULT_HEIGHT: u32 = 660;
 pub const MIN_WIDTH: u32 = 400;
 pub const MIN_HEIGHT: u32 = 380;
 pub const MAX_WIDTH: u32 = 1400;
@@ -27,8 +27,7 @@ struct GuiState {
     shared: SharedParams,
     resize: ResizeBridge,
     applied_size: (u32, u32),
-    selected_preset: Option<usize>,
-    preset_names: Vec<&'static str>,
+    bar: superduper_synth_core::preset_bar::PresetBar,
 }
 
 pub fn open_window<P: HasRawWindowHandle>(
@@ -46,8 +45,8 @@ pub fn open_window<P: HasRawWindowHandle>(
     let state = GuiState {
         shared, resize,
         applied_size: (initial_w, initial_h),
-        selected_preset: Some(initial_preset_idx),
-        preset_names: PRESETS.iter().map(|p| p.name).collect(),
+        bar: superduper_synth_core::preset_bar::PresetBar::new(
+            "eq", PRESETS.iter().map(|p| p.name).collect(), Some(initial_preset_idx)),
     };
     EguiWindow::open_parented(
         parent, settings, GraphicsConfig::default(), state,
@@ -65,64 +64,40 @@ pub fn open_window<P: HasRawWindowHandle>(
 }
 
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
+    use superduper_synth_core::preset_bar::{preset_header, PresetIo};
+    use superduper_synth_core::ui_kit::{self, Ctl};
     egui::CentralPanel::default().show(ctx, |ui| {
-        if let Some(i) = core_gui::top_bar_mix(&state.shared.scope, 
-            ui, "SuperDuper EQ",
-            env!("SDSP_BUILD_NUM"), env!("SDSP_BUILD_DATE"),
-            &state.shared.bypass,
-            "eq_preset_combo", &state.preset_names, &mut state.selected_preset,
-        ) {
+        let sh = &state.shared;
+        let io = PresetIo { params: &sh.params, defs: PARAMS, dirty: &sh.dirty_params, ab: &sh.ab_snapshot, bypass: &sh.bypass, ignore: &[] };
+        if let Some(i) = preset_header(ui, Some(&sh.scope), "SuperDuper EQ", env!("SDSP_BUILD_NUM"), &mut state.bar, io) {
             if let Some(preset) = PRESETS.get(i) {
-                crate::presets::apply(&state.shared, preset);
-                state.shared.active_preset.store(i as u32, std::sync::atomic::Ordering::Relaxed);
+                crate::presets::apply(sh, preset);
+                sh.active_preset.store(i as u32, Ordering::Relaxed);
             }
         }
-        core_gui::ab_init_bar(
-            ui,
-            &state.shared.ab_snapshot,
-            &state.shared.params,
-            PARAMS,
-            &state.shared.dirty_params,
-        );
-        let (sdsp_scope_rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), 140.0),
-            egui::Sense::hover(),
-        );
-        core_gui::draw_spectrum_strip(ui, &state.shared.scope, sdsp_scope_rect, 48_000.0);
-        draw_eq_curve_overlay(ui, &state.shared, sdsp_scope_rect, 48_000.0);
+        // The curve over the live analyzer — the EQ's main display.
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 150.0), egui::Sense::hover());
+        core_gui::draw_spectrum_strip(ui, &sh.scope, rect, 48_000.0);
+        draw_eq_curve_overlay(ui, sh, rect.shrink(3.0), 48_000.0);
+        ui.add_space(6.0);
 
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Filters", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_HP], &PARAMS[P_HP], &state.shared.dirty_params[P_HP], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_HP);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_LP], &PARAMS[P_LP], &state.shared.dirty_params[P_LP], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_LP);
+            ui.columns(3, |c| {
+                ui_kit::card(&mut c[0], "Low shelf", |ui| ctl.knobs(ui, &[P_LOW_FREQ, P_LOW_GAIN]));
+                ui_kit::card(&mut c[1], "Mid peak", |ui| ctl.knobs(ui, &[P_MID_FREQ, P_MID_GAIN, P_MID_Q]));
+                ui_kit::card(&mut c[2], "High shelf", |ui| ctl.knobs(ui, &[P_HIGH_FREQ, P_HIGH_GAIN]));
             });
-            core_gui::section(ui, "Low Shelf", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_LOW_FREQ], &PARAMS[P_LOW_FREQ], &state.shared.dirty_params[P_LOW_FREQ], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_LOW_FREQ);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_LOW_GAIN], &PARAMS[P_LOW_GAIN], &state.shared.dirty_params[P_LOW_GAIN], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_LOW_GAIN);
-            });
-            core_gui::section(ui, "Mid Peak", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MID_FREQ], &PARAMS[P_MID_FREQ], &state.shared.dirty_params[P_MID_FREQ], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MID_FREQ);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MID_GAIN], &PARAMS[P_MID_GAIN], &state.shared.dirty_params[P_MID_GAIN], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MID_GAIN);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MID_Q], &PARAMS[P_MID_Q], &state.shared.dirty_params[P_MID_Q], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MID_Q);
-            });
-            core_gui::section(ui, "Dynamic (key)", |ui| {
-                let g = || core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end };
-                const SOURCES: [&str; 2] = ["Key", "Self"];
-                core_gui::dirty_choice_row_g(ui, &state.shared.params[P_DYN_SOURCE], &PARAMS[P_DYN_SOURCE], &SOURCES, &state.shared.dirty_params[P_DYN_SOURCE], g(), P_DYN_SOURCE);
-                if state.shared.params[P_DYN_SOURCE].load(Ordering::Relaxed) < 0.5 {
-                    superduper_synth_core::mix_view::key_picker(ui, &state.shared.scope);
+            ui_kit::card(ui, "Filters · output", |ui| ctl.knobs(ui, &[P_HP, P_LP, P_OUTPUT]));
+            ui_kit::card(ui, "Dynamic mid (key)", |ui| {
+                ctl.chips_row(ui, P_DYN_SOURCE, &["Key", "Self"]);
+                if ctl.get(P_DYN_SOURCE) < 0.5 {
+                    superduper_synth_core::mix_view::key_picker(ui, &sh.scope);
                 }
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DYN_GAIN], &PARAMS[P_DYN_GAIN], &state.shared.dirty_params[P_DYN_GAIN], g(), P_DYN_GAIN);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DYN_RANGE], &PARAMS[P_DYN_RANGE], &state.shared.dirty_params[P_DYN_RANGE], g(), P_DYN_RANGE);
-                let now = state.shared.dyn_now.load(Ordering::Relaxed);
-                ui.label(egui::RichText::new(format!("Mid now {:+.1} dB", now)).small().color(DYN_COLOR));
-            });
-            core_gui::section(ui, "High Shelf", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_HIGH_FREQ], &PARAMS[P_HIGH_FREQ], &state.shared.dirty_params[P_HIGH_FREQ], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_HIGH_FREQ);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_HIGH_GAIN], &PARAMS[P_HIGH_GAIN], &state.shared.dirty_params[P_HIGH_GAIN], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_HIGH_GAIN);
-            });
-            core_gui::section(ui, "Output", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_OUTPUT], &PARAMS[P_OUTPUT], &state.shared.dirty_params[P_OUTPUT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_OUTPUT);
+                ctl.slider(ui, P_DYN_GAIN);
+                ctl.slider(ui, P_DYN_RANGE);
+                let now = sh.dyn_now.load(Ordering::Relaxed);
+                ui.label(egui::RichText::new(format!("Mid now {now:+.1} dB")).small().color(DYN_COLOR));
             });
         });
     });
@@ -162,6 +137,10 @@ fn chain_from_params(shared: &SharedParams, sr: f32, mid_offset: f32) -> Vec<Biq
 
 /// Draw one response curve: log 20 Hz – 20 kHz across, ±18 dB down the strip.
 fn draw_curve(painter: &egui::Painter, rect: egui::Rect, sr: f32, biquads: &[Biquad], out_db: f32, stroke: egui::Stroke) {
+    painter.add(egui::Shape::line(curve_points(rect, sr, biquads, out_db), stroke));
+}
+
+fn curve_points(rect: egui::Rect, sr: f32, biquads: &[Biquad], out_db: f32) -> Vec<egui::Pos2> {
     let centre_y = rect.center().y;
     let y_scale = rect.height() * 0.45 / 18.0;
     let log_lo = 20.0_f32.log10();
@@ -175,7 +154,7 @@ fn draw_curve(painter: &egui::Painter, rect: egui::Rect, sr: f32, biquads: &[Biq
             egui::pos2(rect.left() + frac * rect.width(), centre_y - db.clamp(-18.0, 18.0) * y_scale)
         })
         .collect();
-    painter.add(egui::Shape::line(points, stroke));
+    points
 }
 
 /// Compute the combined EQ frequency response in dB and draw it as a
@@ -196,7 +175,7 @@ fn draw_eq_curve_overlay(
     // 0 dB reference line.
     painter.line_segment(
         [egui::pos2(rect.left(), centre_y), egui::pos2(rect.right(), centre_y)],
-        egui::Stroke::new(0.5, core_gui::GREEN_FAINT),
+        egui::Stroke::new(0.5_f32, superduper_synth_core::ui_kit::tokens().lcd_dim),
     );
     let dyn_on = shared.params[P_DYN_GAIN].load(Ordering::Relaxed) < 0.0;
     let now = shared.dyn_now.load(Ordering::Relaxed);
@@ -205,5 +184,6 @@ fn draw_eq_curve_overlay(
         draw_curve(&painter, rect, sr, &ghost, out_db, egui::Stroke::new(1.5, DYN_COLOR));
     }
     let stat = chain_from_params(shared, sr, 0.0);
-    draw_curve(&painter, rect, sr, &stat, out_db, egui::Stroke::new(1.5, core_gui::GREEN_BRIGHT));
+    let pts = curve_points(rect, sr, &stat, out_db);
+    superduper_synth_core::displays::glow_line(&painter, pts, superduper_synth_core::ui_kit::tokens().lcd_ink, 2.0);
 }

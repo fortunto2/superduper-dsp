@@ -134,6 +134,29 @@ This is the repeatable "rebuild my DSP for iPhone" step. `wave_osc.rs` is the wo
   `param_row`, `preset_combo`, `top_bar`, `loudness_row` (the one BS.1770
   M/S/I + dBTP readout row — Limiter and Spectrum both draw it). Pulls in `egui` and
   `atomic_float` only when feature is enabled.
+- **`ui_kit`** (feature `gui`) — the design system (2026-12-02, green Winamp
+  character: LCD readouts in VT323, bevelled panels, green on near-black;
+  plugin families are only an LED tint). `tokens()` for colours (dark +
+  daylight theme, persisted in `~/.superduper-dsp/ui.json`), `Ctl` for every
+  param widget (knob / toggle / chips / slider with dirty + gesture + MIDI
+  learn + double-click default), `card`, `meter_v`, `lcd_frame`. The legacy
+  `GREEN*` consts in `gui` stay the base palette. **`lcd_font(ctx, …)`
+  falls back to monospace until the font is bound** — `set_fonts` applies
+  next frame, and an unbound `FontFamily::Name` panics on the first frame.
+- **`preset_bar`** (feature `gui`) — the one preset bar: ◀ ▶, a searchable
+  browser (All / Factory / User / ★, categories from preset names), dirty dot,
+  Save / Save as (user presets in `~/.superduper-dsp/<slug>/presets/*.json`,
+  `UserPreset` format; factory presets are read-only), favourites, A/B,
+  undo/redo (64 steps, one per gesture) and Init. `preset_header` draws title +
+  bar + mix strip; `header_compat` lets an older GUI keep its
+  `selected_preset` field. The stepped `Preset` selector param is never
+  "modified" and never written by a user preset. GUI thread only — nothing
+  here touches the audio thread except atomics.
+- **`displays`** (feature `gui`) — Winamp analyzer with peak hold, phosphor
+  scope with trail, `History` (GR scrolling graph), `Waterfall` (decay),
+  `glow_line`, `fill_under`. Painter paths on the GUI thread, reading the
+  `LiveScope` the plugin already fills. `tools/ui-gallery` renders all of it
+  to PNG headless (`cd tools/ui-gallery && cargo run --release -- <out>`).
 
 ## Adding a new shared block
 

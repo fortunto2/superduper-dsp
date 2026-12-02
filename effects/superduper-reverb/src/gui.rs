@@ -16,8 +16,8 @@ use crate::{P_DAMP, P_DECAY, P_DUCK_AMOUNT, P_DUCK_ATTACK, P_DUCK_RELEASE, P_FRE
 
 // Compact-by-default. Fits REAPER's FX window without forcing the user to
 // drag-resize. Mono 12 px + tight spacing makes this enough for 10 params.
-pub const DEFAULT_WIDTH: u32 = 480;
-pub const DEFAULT_HEIGHT: u32 = 480;
+pub const DEFAULT_WIDTH: u32 = 560;
+pub const DEFAULT_HEIGHT: u32 = 720;
 pub const MIN_WIDTH: u32 = 360;
 pub const MIN_HEIGHT: u32 = 380;
 pub const MAX_WIDTH: u32 = 1400;
@@ -34,6 +34,8 @@ struct GuiState {
     applied_size: (u32, u32),
     selected_preset: Option<usize>,
     preset_names: Vec<&'static str>,
+    bar: Option<superduper_synth_core::preset_bar::PresetBar>,
+    waterfall: superduper_synth_core::displays::Waterfall,
 }
 
 pub fn open_window<P: HasRawWindowHandle>(
@@ -55,6 +57,8 @@ pub fn open_window<P: HasRawWindowHandle>(
         resize,
         applied_size: (initial_w, initial_h),
         selected_preset: Some(initial_preset_idx),
+        bar: None,
+        waterfall: superduper_synth_core::displays::Waterfall::new(20),
         preset_names: PRESETS.iter().map(|p| p.name).collect(),
     };
 
@@ -80,58 +84,43 @@ pub fn open_window<P: HasRawWindowHandle>(
 
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     egui::CentralPanel::default().show(ctx, |ui| {
-        if let Some(i) = core_gui::top_bar_mix(&state.shared.scope, 
-            ui,
-            "SuperDuper Reverb",
-            env!("SDSP_BUILD_NUM"),
-            env!("SDSP_BUILD_DATE"),
-            &state.shared.bypass,
-            "reverb_preset_combo",
-            &state.preset_names,
-            &mut state.selected_preset,
-        ) {
+        if let Some(i) = superduper_synth_core::preset_bar::header_compat(ui, Some(&state.shared.scope), "SuperDuper Reverb", env!("SDSP_BUILD_NUM"), &mut state.bar, &state.preset_names, &mut state.selected_preset, superduper_synth_core::preset_bar::PresetIo { params: &state.shared.params, defs: PARAMS, dirty: &state.shared.dirty_params, ab: &state.shared.ab_snapshot, bypass: &state.shared.bypass, ignore: &[] }) {
             apply_preset(state, i);
         }
 
 
-        core_gui::ab_init_bar(
-            ui,
-            &state.shared.ab_snapshot,
-            &state.shared.params,
-            PARAMS,
-            &state.shared.dirty_params,
-        );
-        let (sdsp_scope_rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), 60.0),
-            egui::Sense::hover(),
-        );
-        core_gui::draw_spectrum_strip(ui, &state.shared.scope, sdsp_scope_rect, 48_000.0);
+        // Decay waterfall: the output spectrum every 60 ms, stacked back
+        // to front — you see the tail fall, and where it rings.
+        state.waterfall.feed(ui, &state.shared.scope, 48_000.0, 0.06);
+        state.waterfall.draw(ui, 104.0, superduper_synth_core::ui_kit::Family::Space.tint(), "DECAY WATERFALL");
+        ui.add_space(4.0);
+        let sh = &state.shared;
+        let ctl = superduper_synth_core::ui_kit::Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+            .with_display(|i, v| match i {
+                P_PD_DIV => Some(superduper_synth_core::dsp_blocks::sync_division_label(v.round() as u32).to_string()),
+                _ => None,
+            });
+        use superduper_synth_core::ui_kit::card;
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Space", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_SIZE], &PARAMS[P_SIZE], &state.shared.dirty_params[P_SIZE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_SIZE);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DECAY], &PARAMS[P_DECAY], &state.shared.dirty_params[P_DECAY], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_DECAY);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DAMP], &PARAMS[P_DAMP], &state.shared.dirty_params[P_DAMP], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_DAMP);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_PREDELAY], &PARAMS[P_PREDELAY], &state.shared.dirty_params[P_PREDELAY], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_PREDELAY);
-                core_gui::dirty_toggle_row_g(ui, &state.shared.params[P_PD_SYNC], &PARAMS[P_PD_SYNC], &state.shared.dirty_params[P_PD_SYNC], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_PD_SYNC);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_PD_DIV], &PARAMS[P_PD_DIV], &state.shared.dirty_params[P_PD_DIV], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_PD_DIV);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MOD], &PARAMS[P_MOD], &state.shared.dirty_params[P_MOD], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MOD);
-                core_gui::dirty_toggle_row_g(ui, &state.shared.params[P_FREEZE], &PARAMS[P_FREEZE], &state.shared.dirty_params[P_FREEZE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_FREEZE);
+            card(ui, "Space", |ui| {
+                ctl.knobs_lead(ui, 2, &[P_DECAY, P_MIX, P_SIZE, P_DAMP, P_MOD]);
+                ui.horizontal_wrapped(|ui| {
+                    ctl.toggle(ui, P_FREEZE);
+                    ui.add_space(12.0);
+                    ctl.toggle(ui, P_PD_SYNC);
+                });
+                if ctl.get(P_PD_SYNC) >= 0.5 { ctl.slider(ui, P_PD_DIV); } else { ctl.slider(ui, P_PREDELAY); }
             });
-            core_gui::section(ui, "Output", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_WIDTH], &PARAMS[P_WIDTH], &state.shared.dirty_params[P_WIDTH], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_WIDTH);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MIX], &PARAMS[P_MIX], &state.shared.dirty_params[P_MIX], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MIX);
-            });
-            core_gui::section(ui, "Ducking", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DUCK_AMOUNT], &PARAMS[P_DUCK_AMOUNT], &state.shared.dirty_params[P_DUCK_AMOUNT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_DUCK_AMOUNT);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DUCK_ATTACK], &PARAMS[P_DUCK_ATTACK], &state.shared.dirty_params[P_DUCK_ATTACK], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_DUCK_ATTACK);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DUCK_RELEASE], &PARAMS[P_DUCK_RELEASE], &state.shared.dirty_params[P_DUCK_RELEASE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_DUCK_RELEASE);
+            ui.columns(2, |c| {
+                card(&mut c[0], "Output", |ui| ctl.knobs(ui, &[P_WIDTH]));
+                card(&mut c[1], "Duck (sidechain)", |ui| ctl.knobs(ui, &[P_DUCK_AMOUNT, P_DUCK_ATTACK, P_DUCK_RELEASE]));
             });
             // Bus key: duck the tail while another track (the lead vocal)
             // plays. Slow — the key arrives 50–100 ms late.
-            core_gui::section(ui, "Key (duck the tail under another track)", |ui| {
-                superduper_synth_core::mix_view::key_picker(ui, &state.shared.scope);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_KEY_DUCK], &PARAMS[P_KEY_DUCK], &state.shared.dirty_params[P_KEY_DUCK], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_KEY_DUCK);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_KEY_RANGE], &PARAMS[P_KEY_RANGE], &state.shared.dirty_params[P_KEY_RANGE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_KEY_RANGE);
+            card(ui, "Key · duck the tail under another track", |ui| {
+                superduper_synth_core::mix_view::key_picker(ui, &sh.scope);
+                ctl.slider(ui, P_KEY_DUCK);
+                ctl.slider(ui, P_KEY_RANGE);
             });
         });
     });

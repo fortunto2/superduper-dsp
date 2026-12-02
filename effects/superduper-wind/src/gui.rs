@@ -35,6 +35,7 @@ struct GuiState {
     applied_size: (u32, u32),
     selected_preset: Option<usize>,
     preset_names: Vec<&'static str>,
+    bar: Option<superduper_synth_core::preset_bar::PresetBar>,
 }
 
 /// Shorthand for the `dirty_param_row_g` call — every row needs the same
@@ -73,6 +74,7 @@ pub fn open_window<P: HasRawWindowHandle>(
         resize,
         applied_size: (initial_w, initial_h),
         selected_preset: Some(initial_preset_idx),
+        bar: None,
         preset_names: PRESETS.iter().map(|p| p.name).collect(),
     };
 
@@ -96,26 +98,10 @@ pub fn open_window<P: HasRawWindowHandle>(
 
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     egui::CentralPanel::default().show(ctx, |ui| {
-        if let Some(i) = core_gui::top_bar_mix(&state.shared.scope, 
-            ui,
-            "SuperDuper Wind",
-            env!("SDSP_BUILD_NUM"),
-            env!("SDSP_BUILD_DATE"),
-            &state.shared.bypass,
-            "wind_preset_combo",
-            &state.preset_names,
-            &mut state.selected_preset,
-        ) {
+        if let Some(i) = superduper_synth_core::preset_bar::header_compat(ui, Some(&state.shared.scope), "SuperDuper Wind", env!("SDSP_BUILD_NUM"), &mut state.bar, &state.preset_names, &mut state.selected_preset, superduper_synth_core::preset_bar::PresetIo { params: &state.shared.params, defs: PARAMS, dirty: &state.shared.dirty_params, ab: &state.shared.ab_snapshot, bypass: &state.shared.bypass, ignore: &[] }) {
             apply_preset_idx(&state.shared, i);
         }
 
-        core_gui::ab_init_bar(
-            ui,
-            &state.shared.ab_snapshot,
-            &state.shared.params,
-            PARAMS,
-            &state.shared.dirty_params,
-        );
 
         let (scope_rect, _) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), 70.0),

@@ -502,6 +502,16 @@ in their display name. Released for macOS arm64 + Windows x64 via CI.
 
 **Cross-cutting features now in every plugin:**
 
+- **UI redesign (2026-12-02)** — every GUI draws its header through
+  `synth_core::preset_bar` (search/categories/favourites browser, user presets
+  as files under `~/.superduper-dsp/<slug>/presets/`, A/B, undo/redo, Init),
+  styled by `synth_core::ui_kit` (green Winamp LCD look, dark + daylight) with
+  live `synth_core::displays`. EQ, Reverb (decay waterfall), Compressor (GR
+  history) and Pad (scope + envelope) are fully on `ui_kit::Ctl` knobs; the
+  rest keep their old rows, restyled through the shared helpers — move them to
+  `Ctl` one by one. Concept: `_work/design/plugin-ui-redesign.html`; headless
+  render: `tools/ui-gallery`.
+
 - **Preset selector param** (Wave/Drum/Kubyz/Pad/Wind/Sampler/Formant/
   Granular/Stretch) — a stepped `"Preset"` param appended last in `PARAMS`
   that *names* the active preset and recalls nothing: a parameter that

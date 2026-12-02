@@ -28,6 +28,7 @@ struct GuiState {
     applied_size: (u32, u32),
     selected_preset: Option<usize>,
     preset_names: Vec<&'static str>,
+    bar: Option<superduper_synth_core::preset_bar::PresetBar>,
 }
 
 pub fn open_window<P: HasRawWindowHandle>(
@@ -49,6 +50,7 @@ pub fn open_window<P: HasRawWindowHandle>(
         resize,
         applied_size: (initial_w, initial_h),
         selected_preset: Some(preset_idx),
+        bar: None,
         preset_names: PRESETS.iter().map(|p| p.name).collect(),
     };
     EguiWindow::open_parented(
@@ -71,29 +73,13 @@ pub fn open_window<P: HasRawWindowHandle>(
 
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     egui::CentralPanel::default().show(ctx, |ui| {
-        if let Some(i) = core_gui::top_bar_mix(&state.shared.scope, 
-            ui,
-            "SuperDuper Soothe",
-            env!("SDSP_BUILD_NUM"),
-            env!("SDSP_BUILD_DATE"),
-            &state.shared.bypass,
-            "soothe_preset_combo",
-            &state.preset_names,
-            &mut state.selected_preset,
-        ) {
+        if let Some(i) = superduper_synth_core::preset_bar::header_compat(ui, Some(&state.shared.scope), "SuperDuper Soothe", env!("SDSP_BUILD_NUM"), &mut state.bar, &state.preset_names, &mut state.selected_preset, superduper_synth_core::preset_bar::PresetIo { params: &state.shared.params, defs: PARAMS, dirty: &state.shared.dirty_params, ab: &state.shared.ab_snapshot, bypass: &state.shared.bypass, ignore: &[] }) {
             if let Some(preset) = PRESETS.get(i) {
                 crate::presets::apply(&state.shared, preset);
                 state.shared.active_preset.store(i as u32, Ordering::Relaxed);
             }
         }
 
-        core_gui::ab_init_bar(
-            ui,
-            &state.shared.ab_snapshot,
-            &state.shared.params,
-            PARAMS,
-            &state.shared.dirty_params,
-        );
 
         // Spectrum + per-band cut overlay — taller than the default
         // because Soothe's main story is "see what got grabbed".

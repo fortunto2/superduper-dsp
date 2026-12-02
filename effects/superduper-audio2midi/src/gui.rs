@@ -27,6 +27,7 @@ struct GuiState {
     resize: ResizeBridge,
     applied_size: (u32, u32),
     selected_preset: Option<usize>,
+    bar: Option<superduper_synth_core::preset_bar::PresetBar>,
     /// Visible time window (song seconds); `None` = fit the whole transcription.
     view: Option<(f64, f64)>,
 }
@@ -39,7 +40,7 @@ pub fn open_window<P: HasRawWindowHandle>(parent: &P, shared: SharedParams, resi
         scale: WindowScalePolicy::SystemScaleFactor,
         gl_config: Some(Default::default()),
     };
-    let state = GuiState { shared, resize, applied_size: (w, h), selected_preset: None, view: None };
+    let state = GuiState { shared, resize, applied_size: (w, h), selected_preset: None, bar: None, view: None };
     EguiWindow::open_parented(
         parent,
         settings,
@@ -97,11 +98,7 @@ fn state_line(s: &SharedParams) -> (String, Color32) {
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     let s = state.shared.clone();
     egui::CentralPanel::default().show(ctx, |ui| {
-        core_gui::top_bar_mix(
-            &s.scope, ui, "SuperDuper Audio2MIDI", env!("SDSP_BUILD_NUM"), env!("SDSP_BUILD_DATE"),
-            &s.bypass, "a2m_preset_combo", &[], &mut state.selected_preset,
-        );
-        core_gui::ab_init_bar(ui, &s.ab_snapshot, &s.params, PARAMS, &s.dirty_params);
+        superduper_synth_core::preset_bar::header_compat(ui, Some(&s.scope), "SuperDuper Audio2MIDI", env!("SDSP_BUILD_NUM"), &mut state.bar, &[], &mut state.selected_preset, superduper_synth_core::preset_bar::PresetIo { params: &s.params, defs: PARAMS, dirty: &s.dirty_params, ab: &s.ab_snapshot, bypass: &s.bypass, ignore: &[] });
 
         let (txt, col) = state_line(&s);
         ui.horizontal(|ui| {

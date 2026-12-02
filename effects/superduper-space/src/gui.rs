@@ -32,6 +32,7 @@ struct GuiState {
     applied_size: (u32, u32),
     selected_preset: Option<usize>,
     preset_names: Vec<&'static str>,
+    bar: Option<superduper_synth_core::preset_bar::PresetBar>,
     dragging: bool,
 }
 
@@ -49,6 +50,7 @@ pub fn open_window<P: HasRawWindowHandle>(parent: &P, shared: SharedParams, resi
         resize,
         applied_size: (initial_w, initial_h),
         selected_preset: Some(initial_preset_idx),
+        bar: None,
         preset_names: PRESETS.iter().map(|p| p.name).collect(),
         dragging: false,
     };
@@ -72,23 +74,12 @@ pub fn open_window<P: HasRawWindowHandle>(parent: &P, shared: SharedParams, resi
 
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     egui::CentralPanel::default().show(ctx, |ui| {
-        if let Some(i) = core_gui::top_bar_mix(
-            &state.shared.scope,
-            ui,
-            "SuperDuper Space",
-            env!("SDSP_BUILD_NUM"),
-            env!("SDSP_BUILD_DATE"),
-            &state.shared.bypass,
-            "space_preset_combo",
-            &state.preset_names,
-            &mut state.selected_preset,
-        ) {
+        if let Some(i) = superduper_synth_core::preset_bar::header_compat(ui, Some(&state.shared.scope), "SuperDuper Space", env!("SDSP_BUILD_NUM"), &mut state.bar, &state.preset_names, &mut state.selected_preset, superduper_synth_core::preset_bar::PresetIo { params: &state.shared.params, defs: PARAMS, dirty: &state.shared.dirty_params, ab: &state.shared.ab_snapshot, bypass: &state.shared.bypass, ignore: &[] }) {
             if let Some(preset) = PRESETS.get(i) {
                 crate::presets::apply(&state.shared, preset);
                 state.shared.active_preset.store(i as u32, Ordering::Relaxed);
             }
         }
-        core_gui::ab_init_bar(ui, &state.shared.ab_snapshot, &state.shared.params, PARAMS, &state.shared.dirty_params);
 
         let gestures = core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end };
         core_gui::dirty_choice_row_g(ui, &state.shared.params[P_LAYOUT], &PARAMS[P_LAYOUT], &LAYOUT_NAMES, &state.shared.dirty_params[P_LAYOUT], gestures, P_LAYOUT);

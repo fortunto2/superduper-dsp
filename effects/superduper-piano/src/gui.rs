@@ -29,6 +29,7 @@ struct GuiState {
     applied_size: (u32, u32),
     search: String,
     selected_preset: Option<usize>,
+    bar: Option<superduper_synth_core::preset_bar::PresetBar>,
 }
 
 pub fn open_window<P: HasRawWindowHandle>(parent: &P, shared: SharedParams, resize: ResizeBridge) -> WindowHandle {
@@ -39,7 +40,7 @@ pub fn open_window<P: HasRawWindowHandle>(parent: &P, shared: SharedParams, resi
         scale: WindowScalePolicy::SystemScaleFactor,
         gl_config: Some(Default::default()),
     };
-    let state = GuiState { shared, resize, applied_size: (w, h), search: String::new(), selected_preset: None };
+    let state = GuiState { shared, resize, applied_size: (w, h), search: String::new(), selected_preset: None, bar: None };
     EguiWindow::open_parented(
         parent,
         settings,
@@ -78,11 +79,7 @@ fn open_in_finder(path: &std::path::Path) {
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     let s = state.shared.clone();
     egui::CentralPanel::default().show(ctx, |ui| {
-        core_gui::top_bar_mix(&state.shared.scope, 
-            ui, "SuperDuper Piano", env!("SDSP_BUILD_NUM"), env!("SDSP_BUILD_DATE"),
-            &s.bypass, "piano_preset_combo", &[], &mut state.selected_preset,
-        );
-        core_gui::ab_init_bar(ui, &s.ab_snapshot, &s.params, PARAMS, &s.dirty_params);
+        superduper_synth_core::preset_bar::header_compat(ui, Some(&state.shared.scope), "SuperDuper Piano", env!("SDSP_BUILD_NUM"), &mut state.bar, &[], &mut state.selected_preset, superduper_synth_core::preset_bar::PresetIo { params: &s.params, defs: PARAMS, dirty: &s.dirty_params, ab: &s.ab_snapshot, bypass: &s.bypass, ignore: &[] });
         let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 60.0), egui::Sense::hover());
         core_gui::draw_spectrum_strip(ui, &s.scope, rect, s.host_sr.load(Ordering::Relaxed));
 

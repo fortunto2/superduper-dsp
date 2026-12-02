@@ -687,9 +687,7 @@ impl<'a> PluginAudioProcessor<'a> {
             CoreEventSpace::NoteOff(n) => self.release_voice(n.key(), n.note_id()),
             CoreEventSpace::NoteChoke(n) => self.choke_voice(n.key(), n.note_id()),
             CoreEventSpace::Midi(m) => self.handle_midi_event(m.data()),
-            CoreEventSpace::Transport(t) => {
-                self.shared.host_bpm.store(t.tempo as f32, Ordering::Relaxed);
-            }
+            CoreEventSpace::Transport(t) => store_host_bpm(&self.shared.host_bpm, t),
             _ => {}
         }
     }
@@ -995,6 +993,10 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
     ) -> Result<ProcessStatus, PluginError> {
         // Song time for the bus key frames; their flush runs when this drops.
         let _block = self.shared.scope.block(process.transport);
+        // Hosts deliver tempo here, almost never as a Transport event.
+        if let Some(t) = process.transport {
+            store_host_bpm(&self.shared.host_bpm, t);
+        }
         // Flush denormals to zero — long decays / feedback loops
         // otherwise generate ≈10⁻³⁸ floats that murder CPU and cause
         // periodic ticks at the buffer rate. RAII restores host CSR.
@@ -1501,5 +1503,37 @@ impl superduper_dsp_sdk::preset_load::PluginPresetLoadImpl for PluginMainThread<
 impl clack_extensions::track_info::PluginTrackInfoImpl for PluginMainThread<'_> {
     fn changed(&self) {
         self.track_watch.refresh();
+    }
+}
+
+/// Take the host tempo only when the host says it has one: a transport
+/// without HAS_TEMPO carries tempo 0, which `sync_division_hz` floors to
+/// 20 BPM and the synced LFO crawls.
+fn store_host_bpm(bpm: &AtomicF32, t: &clack_common::events::event_types::TransportEvent) {
+    if let Some(v) = host_tempo(t.flags, t.tempo) {
+        bpm.store(v, Ordering::Relaxed);
+    }
+}
+
+fn host_tempo(
+    flags: clack_common::events::event_types::TransportFlags,
+    tempo: f64,
+) -> Option<f32> {
+    use clack_common::events::event_types::TransportFlags;
+    (flags.contains(TransportFlags::HAS_TEMPO) && tempo.is_finite() && tempo > 0.0)
+        .then_some(tempo as f32)
+}
+
+#[cfg(test)]
+mod tempo_tests {
+    use super::*;
+    use clack_common::events::event_types::TransportFlags;
+
+    #[test]
+    fn tempo_needs_has_tempo_flag() {
+        assert_eq!(host_tempo(TransportFlags::empty(), 0.0), None);
+        assert_eq!(host_tempo(TransportFlags::empty(), 87.0), None);
+        assert_eq!(host_tempo(TransportFlags::HAS_TEMPO, 0.0), None);
+        assert_eq!(host_tempo(TransportFlags::HAS_TEMPO, 87.0), Some(87.0));
     }
 }

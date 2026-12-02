@@ -19,7 +19,7 @@ FFT.
 the energy in each band. For each band, the baseline is the **mean
 of its 4 neighbours' envelopes in dB** — representing how loud this
 slice of the spectrum *should* be relative to its surroundings. When
-a band's envelope exceeds baseline + Sensitivity, the plugin drops a
+a band's envelope exceeds baseline by more than |Sens| dB, the plugin drops a
 dynamic peaking-EQ cut at that band's centre. Cut depth scales with
 the excess up to Amount.
 
@@ -28,7 +28,7 @@ the excess up to Amount.
 | Param | Range | Default | What |
 |---|---|---|---|
 | Amount | 0..24 dB | 6 | Depth of cuts. 0 = bypass-ish. |
-| Sens | -24..0 dB | -6 | How much above baseline before suppression kicks in |
+| Sens | -24..0 dB | -6 | Trigger: a band must stand \|Sens\| dB above baseline (closer to 0 = more aggressive) |
 | Q | 2..12 | 5 | Peaking-EQ Q. Higher = narrower / surgical |
 | Lo | 100..2000 Hz | 300 | Lowest band centre |
 | Hi | 3000..16000 Hz | 10000 | Highest band centre |
@@ -75,10 +75,10 @@ right now.
 ## Tuning recipe
 
 1. Start with the `Russian Voice` or `Vocal Resonance` preset.
-2. If too much body is being shaved → narrow the Lo/Hi range or raise
-   Sens (less aggressive trigger).
-3. If resonances still leak through → lower Sens (more aggressive
-   trigger) or raise Amount (deeper cuts).
+2. If too much body is being shaved → narrow the Lo/Hi range or lower
+   Sens toward -24 (less aggressive trigger).
+3. If resonances still leak through → raise Sens toward 0 (more
+   aggressive trigger) or raise Amount (deeper cuts).
 4. Higher Q = surgical narrow cuts; lower Q = wider transparent cuts.
 
 ## DSP details

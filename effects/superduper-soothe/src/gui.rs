@@ -192,7 +192,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                         "What it does",
                         "24-band filter bank measures the energy in each log-spaced band \
                          and compares it to a sliding average of its 4 neighbours \
-                         (\"baseline\"). When a band sticks out more than `Sens` dB above \
+                         (\"baseline\"). When a band sticks out more than |`Sens`| dB above \
                          baseline, the plugin drops a dynamic peaking-EQ cut at that band's \
                          centre. Cut depth scales with the excess up to `Amount`.",
                     ),
@@ -200,7 +200,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                         "Tuning",
                         "Start with the `Russian Voice` or `Vocal Resonance` preset. \
                          If too much body is being shaved — narrow the Lo/Hi range or \
-                         raise Sens. If resonances still leak through — lower Sens or \
+                         lower Sens toward -24. If resonances still leak through — raise Sens toward 0 or \
                          raise Amount. Higher Q = surgical / narrow cuts; lower Q = wide / \
                          transparent.",
                     ),

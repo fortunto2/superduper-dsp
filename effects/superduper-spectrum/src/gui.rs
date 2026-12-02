@@ -41,7 +41,11 @@ const MIN_DB: f32 = -90.0;
 const MAX_DB: f32 = 0.0;
 const MIN_HZ: f32 = 20.0;
 const MAX_HZ: f32 = 20_000.0;
-const SAMPLE_RATE_GUESS: f32 = 48_000.0;
+/// The host's sample rate as `activate` stored it in the scope; the axis
+/// used to assume 48 kHz (a 1 kHz tone drew at 2 kHz in a 96 kHz session).
+fn host_sample_rate(shared: &SharedParams) -> f32 {
+    shared.scope.sample_rate.load(Ordering::Relaxed).max(8_000.0)
+}
 /// Frequency bins used by the spectrogram (resampled from the FFT bins so
 /// the waterfall texture doesn't depend on FFT size).
 const SPEC_BINS: usize = 128;
@@ -298,7 +302,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         match mode {
             Mode::Spectrum => {
                 let rect = allocate_plot(ui);
-                draw_spectrum_panel(ui, rect, &state.smoothed, state.current_fft_size, tilt);
+                draw_spectrum_panel(ui, rect, &state.smoothed, state.current_fft_size, host_sample_rate(&state.shared), tilt);
             }
             Mode::Spectrogram => {
                 let rect = allocate_plot(ui);
@@ -314,7 +318,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                     egui::vec2(avail.width(), half_h),
                 );
                 ui.allocate_rect(avail, egui::Sense::hover());
-                draw_spectrum_panel(ui, top_rect, &state.smoothed, state.current_fft_size, tilt);
+                draw_spectrum_panel(ui, top_rect, &state.smoothed, state.current_fft_size, host_sample_rate(&state.shared), tilt);
                 draw_spectrogram_panel(ui, bot_rect, state, palette);
             }
         }
@@ -372,7 +376,7 @@ fn update_analysis(state: &mut GuiState) {
     // Resample current spectrum into SPEC_BINS log-spaced cells for the
     // spectrogram texture.
     let mut row = vec![MIN_DB; SPEC_BINS];
-    resample_log(&state.smoothed, state.current_fft_size, &mut row);
+    resample_log(&state.smoothed, state.current_fft_size, host_sample_rate(&state.shared), &mut row);
     if state.waterfall.len() >= state.waterfall_capacity {
         state.waterfall.pop_front();
     }
@@ -382,8 +386,7 @@ fn update_analysis(state: &mut GuiState) {
 /// Take FFT bins (linear in frequency) and resample into `out_bins`
 /// log-spaced cells between MIN_HZ and MAX_HZ. Each output cell is the max
 /// of the FFT bins that fall inside its frequency window.
-fn resample_log(spectrum: &[f32], fft_size: usize, out: &mut [f32]) {
-    let sr = SAMPLE_RATE_GUESS;
+fn resample_log(spectrum: &[f32], fft_size: usize, sr: f32, out: &mut [f32]) {
     let log_min = MIN_HZ.ln();
     let log_max = MAX_HZ.ln();
     let n = out.len();
@@ -470,13 +473,13 @@ fn draw_spectrum_panel(
     rect: egui::Rect,
     smoothed: &[f32],
     fft_size: usize,
+    sr: f32,
     tilt_db_per_oct: f32,
 ) {
     let painter = ui.painter_at(rect);
     let plot = plot_inset(rect);
     draw_axes(&painter, rect, plot);
 
-    let sr = SAMPLE_RATE_GUESS;
     let n = fft_size as f32;
     let log_min = MIN_HZ.ln();
     let log_max = MAX_HZ.ln();
@@ -591,4 +594,26 @@ fn draw_mix_panel(ui: &mut egui::Ui, state: &mut GuiState) {
     };
     // On the master: no track of its own to focus.
     state.mix_view.ui(ui, None, opts);
+}
+
+#[cfg(test)]
+mod sample_rate_tests {
+    use super::{resample_log, MAX_HZ, MIN_DB, MIN_HZ, SPEC_BINS};
+
+    /// The cell a 1 kHz peak lands in follows the real sample rate
+    /// (review 2026-12-02, spectrum gui.rs:44).
+    #[test]
+    fn resample_uses_the_given_sample_rate() {
+        for sr in [44_100.0f32, 48_000.0, 96_000.0, 192_000.0] {
+            let fft = 4096;
+            let mut spec = vec![MIN_DB; fft / 2 + 1];
+            let bin = (1000.0 * fft as f32 / sr).round() as usize;
+            spec[bin] = 0.0;
+            let mut out = vec![MIN_DB; SPEC_BINS];
+            resample_log(&spec, fft, sr, &mut out);
+            let cell = out.iter().position(|&v| v == 0.0).expect("peak drawn");
+            let hz = (MIN_HZ.ln() + (MAX_HZ.ln() - MIN_HZ.ln()) * (cell as f32 + 0.5) / SPEC_BINS as f32).exp();
+            assert!((hz / 1000.0).log2().abs() < 0.1, "sr {sr}: 1 kHz drawn at {hz:.0} Hz");
+        }
+    }
 }

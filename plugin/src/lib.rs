@@ -3,7 +3,9 @@
 //! M0: Hello CLAP + one `Gain` parameter.
 //! M1: Native dylib hot-reload via [`HotReloadSlot`] + file watcher.
 //!     Signal flow: input → effect.process() (if loaded) → gain → output.
-//!     Effect panics are caught, instance is poisoned, audio keeps flowing.
+//!     A panicking effect aborts the host (extern "C" + panic = "abort"; see
+//!     `hotreload` module docs) — the poison/passthrough path is not reached.
+//!     In-plugin MCP server is opt-in: `SUPERDUPER_DSP_MCP=1`.
 
 #![allow(clippy::missing_safety_doc)]
 

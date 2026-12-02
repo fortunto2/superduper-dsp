@@ -39,3 +39,33 @@ fn one_nan_sample_does_not_poison_the_wet_path() {
     assert!(tail.iter().all(|v| v.is_finite()), "NaN kept coming out after one bad sample");
     assert!(tail.iter().map(|v| v.abs()).fold(0.0, f32::max) > 0.1, "wet path went silent");
 }
+
+fn mean(x: &[f32]) -> f32 { x.iter().sum::<f32>() / x.len() as f32 }
+fn rms(x: &[f32]) -> f32 { (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt() }
+
+#[test]
+fn tube_leaves_no_dc_at_the_output() {
+    // tube_clip is asymmetric: the old blocker sat before it, so the wet
+    // path carried +0.06 DC at 18 dB drive.
+    let sr = 48_000.0;
+    let x = sine(sr, 100.0, 0.5, 96_000);
+    let (l, _) = render(sr, &x, &x, &[(sat::P_TYPE, 1.0), (sat::P_DRIVE, 18.0)], usize::MAX, &[]);
+    let m = mean(&l[48_000..]);
+    eprintln!("tube 18 dB: output mean {m:.5}");
+    assert!(m.abs() < 0.002, "DC at the output: {m}");
+}
+
+#[test]
+fn wet_low_end_survives_at_192k() {
+    // The fixed-pole blocker cut 40 Hz by several dB at 192 kHz.
+    let sr = 192_000.0;
+    let lo = sine(sr, 40.0, 0.05, 192_000);
+    let hi = sine(sr, 1000.0, 0.05, 192_000);
+    let p = [(sat::P_DRIVE, 0.0), (sat::P_TYPE, 2.0)];
+    let (lo_out, _) = render(sr, &lo, &lo, &p, usize::MAX, &[]);
+    let (hi_out, _) = render(sr, &hi, &hi, &p, usize::MAX, &[]);
+    let g = |i: &[f32], o: &[f32]| 20.0 * (rms(&o[96_000..]) / rms(&i[96_000..])).log10();
+    let (glo, ghi) = (g(&lo, &lo_out), g(&hi, &hi_out));
+    eprintln!("192 k: 40 Hz {glo:.2} dB, 1 kHz {ghi:.2} dB");
+    assert!((glo - ghi).abs() < 0.3, "wet low end thinned at 192 k: {glo:.2} vs {ghi:.2} dB");
+}

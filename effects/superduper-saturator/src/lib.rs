@@ -46,7 +46,7 @@ use std::sync::atomic::Ordering;
 use superduper_dsp_sdk::clap_helpers::ParamDef;
 use superduper_dsp_sdk::{build_date, build_num, plugin_display_name, version_string};
 use superduper_synth_core::dsp_blocks::{
-    oversample_apply, inflate, tanh_drive, tape_clip, tube_clip, DcBlocker, LatencyDelay, Oversampler2x,
+    oversample_apply, inflate, tanh_drive, tape_clip, tube_clip, LatencyDelay, Oversampler2x,
     SmoothedParam, Tilt, OVERSAMPLE_LATENCY,
 };
 
@@ -169,8 +169,8 @@ impl<'a> clack_plugin::plugin::PluginMainThread<'a, PluginShared> for PluginMain
 
 pub struct PluginAudioProcessor<'a> {
     shared: &'a PluginShared,
-    dc_l: DcBlocker,
-    dc_r: DcBlocker,
+    dc_l: WetDcBlocker,
+    dc_r: WetDcBlocker,
     tilt_l: Tilt,
     tilt_r: Tilt,
     // Cascaded 2× upsamplers — running them both gives 4× total. The
@@ -207,6 +207,28 @@ fn saturate(curve_idx: u32, x: f32, drive: f32, inflate_curve: f32) -> f32 {
     }
 }
 
+/// One-pole DC blocker with its corner in Hz, not a fixed pole: the shared
+/// `DcBlocker` (R = 0.995) sits at 38 Hz at 48 k and 153 Hz at 192 k, which
+/// thinned the wet low end against the unfiltered dry path. 5 Hz at any rate.
+/// Runs AFTER the curve, because tube_clip is asymmetric and makes the DC.
+#[derive(Clone, Copy, Default)]
+struct WetDcBlocker { r: f32, x1: f32, y1: f32 }
+
+const WET_DC_HZ: f32 = 5.0;
+
+impl WetDcBlocker {
+    fn new(sr: f32) -> Self {
+        Self { r: (-core::f32::consts::TAU * WET_DC_HZ / sr.max(1.0)).exp(), x1: 0.0, y1: 0.0 }
+    }
+    #[inline]
+    fn process(&mut self, x: f32) -> f32 {
+        let y = x - self.x1 + self.r * self.y1;
+        self.x1 = x;
+        self.y1 = y;
+        y
+    }
+}
+
 impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMainThread<'a>>
     for PluginAudioProcessor<'a>
 {
@@ -221,8 +243,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
         Ok(Self {
             shared,
-            dc_l: DcBlocker::default(),
-            dc_r: DcBlocker::default(),
+            dc_l: WetDcBlocker::new(audio_config.sample_rate as f32),
+            dc_r: WetDcBlocker::new(audio_config.sample_rate as f32),
             tilt_l: Tilt::default(),
             tilt_r: Tilt::default(),
             os1_l: Oversampler2x::default(),
@@ -288,7 +310,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
 #[allow(clippy::too_many_arguments)]
 fn process_channel(
-    dc: &mut DcBlocker,
+    dc: &mut WetDcBlocker,
     tilt: &mut Tilt,
     os1: &mut Oversampler2x,
     os2: &mut Oversampler2x,
@@ -338,17 +360,15 @@ fn process_channel(
         };
         let out_lin = 10f32.powf(out_db / 20.0);
 
-        let cleaned = dc.process(input);
-
         // Saturate at the oversampled rate so the harmonics produced by the
         // non-linearity fold cleanly back into the original Nyquist, then pad
         // the 1× / 2× paths so every mode leaves SAT_LATENCY late.
         let mode = os_mode.min(2);
-        let sat = oversample_apply(cleaned, mode, os1, os2, |x| saturate(curve, x, drive_lin, inflate_curve));
-        let saturated = match pad.get_mut(mode as usize) {
+        let sat = oversample_apply(input, mode, os1, os2, |x| saturate(curve, x, drive_lin, inflate_curve));
+        let saturated = dc.process(match pad.get_mut(mode as usize) {
             Some(p) => p.process(sat),
             None => sat,
-        };
+        });
 
         let toned = tilt.process(saturated, sr, tone);
         let wet = toned * out_lin;

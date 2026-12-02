@@ -694,6 +694,20 @@ impl<'a> PluginAudioProcessor<'a> {
         }
     }
 
+    fn apply_core_event(&mut self, core: &CoreEventSpace<'_>) {
+        match core {
+            CoreEventSpace::ParamValue(pv) => {
+                if let Some(id) = pv.param_id() {
+                    let idx = id.get() as usize;
+                    if let Some(atom) = self.shared.params.get(idx) {
+                        atom.store(pv.value() as f32, Ordering::Relaxed);
+                    }
+                }
+            }
+            _ => self.handle_note_event(core),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn render_subblock(
         &mut self,
@@ -1016,25 +1030,27 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             let frames = out_l.len().min(out_r.len());
 
             if bypassed {
+                // Still read every event: a note-off or an automation point
+                // dropped here leaves a voice hung in sustain (or a param
+                // stale) once the plugin is un-bypassed. No render, so the
+                // bus/scope sees silence.
+                for ev in events.input.iter() {
+                    if let Some(core) = ev.as_core_event() {
+                        self.apply_core_event(&core);
+                    }
+                }
                 out_l[..frames].fill(0.0);
                 out_r[..frames].fill(0.0);
+                for extra in writers {
+                    extra.fill(0.0);
+                }
                 continue;
             }
 
             for batch in events.input.batch() {
                 for ev in batch.events() {
                     if let Some(core) = ev.as_core_event() {
-                        match core {
-                            CoreEventSpace::ParamValue(pv) => {
-                                if let Some(id) = pv.param_id() {
-                                    let idx = id.get() as usize;
-                                    if let Some(atom) = self.shared.params.get(idx) {
-                                        atom.store(pv.value() as f32, Ordering::Relaxed);
-                                    }
-                                }
-                            }
-                            _ => self.handle_note_event(&core),
-                        }
+                        self.apply_core_event(&core);
                     }
                 }
 

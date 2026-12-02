@@ -25,6 +25,8 @@ pub mod key;
 pub mod presets;
 #[cfg(test)]
 mod key_tests;
+#[cfg(test)]
+mod drive_tests;
 
 use atomic_float::AtomicF32;
 use clack_common::utils::ClapId;
@@ -206,15 +208,32 @@ fn lfo_shape(shape_idx: u32, phase: f32) -> f32 {
     }
 }
 
+/// Drive knob range: 0..1 maps to 0..+24 dB of pre-clip gain.
+const DRIVE_MAX_DB: f32 = 24.0;
+
+/// The Drive knob (0..1) as a linear pre-clip gain. The curves take a gain,
+/// not a 0..1 amount: passing the knob straight in attenuated the wet path.
+#[inline]
+fn drive_gain(drive: f32) -> f32 {
+    10f32.powf(drive.clamp(0.0, 1.0) * DRIVE_MAX_DB / 20.0)
+}
+
+/// Saturate `x` by the Drive knob. Output is divided by `sqrt(gain)` so the
+/// level stays roughly constant as drive rises, and the shaped signal is
+/// faded in over the first 5 % of the knob so Drive = 0 → 0.001 is a
+/// continuous move away from the dry signal, not a jump.
 #[inline]
 fn apply_drive(curve_idx: u32, x: f32, drive: f32) -> f32 {
-    if drive < 1e-4 { return x; }
-    match curve_idx {
-        1 => tanh_drive(x, drive),
-        2 => tape_clip(x, drive),
-        3 => tube_clip(x, drive),
-        _ => x,
-    }
+    if drive <= 0.0 { return x; }
+    let g = drive_gain(drive);
+    let shaped = match curve_idx {
+        1 => tanh_drive(x, g),
+        2 => tape_clip(x, g),
+        3 => tube_clip(x, g),
+        _ => return x,
+    } / g.sqrt();
+    let w = (drive * 20.0).min(1.0);
+    x + w * (shaped - x)
 }
 
 // ---------------------------------------------------------------------------

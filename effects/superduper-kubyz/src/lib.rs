@@ -262,14 +262,9 @@ impl PluginShared {
                 host_bpm: AtomicF32::new(120.0),
                 ab_snapshot: superduper_synth_core::gui::AbSnapshot::new(PARAMS.len()),
                 scope: superduper_synth_core::gui::LiveScope::new(4096),
-                midi_learn: {
-                    let m = superduper_synth_core::gui::MidiLearnState::new();
-                    // 128 CCs max: with the capacity reserved up front, a
-                    // Learn insert on the audio thread never allocates
-                    // (`replace` clears, which keeps the capacity).
-                    m.mappings.lock().reserve(128);
-                    m
-                },
+                // Lock-free CC table (synth-core): no lock, no allocation on
+                // the audio thread.
+                midi_learn: superduper_synth_core::gui::MidiLearnState::new(),
                 // Default to preset index 1 (Bashkir) — matches the harmonic /
                 // formant defaults loaded above.
                 active_preset: AtomicU32::new(1),
@@ -1454,23 +1449,11 @@ mod tempo_tests {
     }
 }
 
-/// Audio-thread version of `MidiLearnState::handle_cc`: never blocks. The
-/// GUI locks the same map every frame, so a mod-wheel stream would contend
-/// with it; on contention this CC falls back to the default route (the next
-/// one, ~ms later, lands), and a pending Learn stays armed for the next CC.
+/// Audio-thread CC lookup: `MidiLearnState` is a lock-free atomic table
+/// (synth-core), so this never blocks or allocates.
 fn learn_cc_rt(learn: &superduper_synth_core::gui::MidiLearnState, cc: u8) -> Option<usize> {
-    let pending = learn.pending.load(Ordering::Relaxed);
-    let Some(mut map) = learn.mappings.try_lock() else {
-        return None;
-    };
-    if pending >= 0 {
-        if (pending as usize) < PARAMS.len() {
-            map.insert(cc, pending as usize);
-        }
-        learn.pending.store(-1, Ordering::Relaxed);
-        return None;
-    }
-    map.get(&cc).copied().filter(|&i| i < PARAMS.len())
+    // `handle_cc` is atomics only; an index past the table is ignored.
+    learn.handle_cc(cc).filter(|&i| i < PARAMS.len())
 }
 
 #[cfg(test)]
@@ -1486,10 +1469,15 @@ mod learn_tests {
     }
 
     #[test]
-    fn learn_does_not_block_when_gui_holds_the_map() {
+    fn learn_lookup_needs_no_lock() {
         let m = superduper_synth_core::gui::MidiLearnState::new();
         m.replace(&[(1, P_F2)]);
-        let _gui = m.mappings.lock();
-        assert_eq!(learn_cc_rt(&m, 1), None); // returns instead of deadlocking
+        // The GUI reading the table concurrently costs the audio thread nothing.
+        let _gui = m.bound_cc(P_F2);
+        assert_eq!(learn_cc_rt(&m, 1), Some(P_F2));
+        // A pending Learn binds the next CC and consumes it.
+        m.arm(P_F1);
+        assert_eq!(learn_cc_rt(&m, 7), None);
+        assert_eq!(learn_cc_rt(&m, 7), Some(P_F1));
     }
 }

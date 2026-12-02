@@ -160,9 +160,9 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         ) {
             if let Some(preset) = PRESETS.get(i) {
                 crate::presets::apply(&state.shared, preset);
-            state.shared.active_preset.store(i as u32, std::sync::atomic::Ordering::Relaxed);
+                state.shared.active_preset.store(i as u32, std::sync::atomic::Ordering::Relaxed);
             }
-
+        }
         core_gui::ab_init_bar(
             ui,
             &state.shared.ab_snapshot,
@@ -172,7 +172,6 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         );
         // Compressor has its own dedicated scope view further down — no
         // spectrum strip here.
-        }
 
         // Toggle row — scope on/off + numeric GR readout next to it so
         // users who collapse the scope still see compression activity.

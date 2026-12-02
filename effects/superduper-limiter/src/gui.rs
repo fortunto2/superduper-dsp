@@ -73,9 +73,9 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         ) {
             if let Some(preset) = PRESETS.get(i) {
                 crate::presets::apply(&state.shared, preset);
-            state.shared.active_preset.store(i as u32, std::sync::atomic::Ordering::Relaxed);
+                state.shared.active_preset.store(i as u32, std::sync::atomic::Ordering::Relaxed);
             }
-
+        }
         core_gui::ab_init_bar(
             ui,
             &state.shared.ab_snapshot,
@@ -88,7 +88,6 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             egui::Sense::hover(),
         );
         core_gui::draw_spectrum_strip(ui, &state.shared.scope, sdsp_scope_rect, 48_000.0);
-        }
         draw_gr_meter(ui, &state.shared);
         ui.add_space(2.0);
         draw_headroom_meter(ui, &state.shared);

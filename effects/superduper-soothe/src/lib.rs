@@ -14,8 +14,9 @@
 //! 5. Smooth each cut through the attack/release time-constants so the
 //!    suppression feels musical, not pumping.
 //!
-//! All time-domain, no FFT, RT-safe. ~24 biquads + 24 envelope detectors
-//! per channel → ~1% CPU at 48 kHz.
+//! All time-domain, no FFT, RT-safe. 24 bandpass biquads + 24 envelopes on
+//! the mid signal and 2 × 24 peaking biquads per sample; the dB maths and
+//! the RBJ redesign of the cuts run at a control rate of 16 samples.
 
 #![allow(clippy::missing_safety_doc)]
 
@@ -41,7 +42,7 @@ use std::ffi::CStr;
 use std::sync::atomic::Ordering;
 use superduper_dsp_sdk::clap_helpers::ParamDef;
 use superduper_dsp_sdk::{build_date, build_num, plugin_display_name, version_string};
-use superduper_synth_core::dsp_blocks::{Biquad, EnvelopeDetector, SmoothedParam};
+use superduper_synth_core::dsp_blocks::{Biquad, SmoothedParam};
 
 fn init_logging() {
     superduper_dsp_sdk::log::init("soothe");
@@ -221,16 +222,15 @@ pub struct BlockParams {
 /// bandpass bank, the per-band envelopes and cuts, the peaking-EQ bank and
 /// the key-cut compensation.
 pub struct Engine {
-    /// Bandpass filters — measure the per-band energy. One bank per channel.
+    /// Bandpass filters — measure the per-band energy of the mid signal.
     bp_l: [Biquad; N_BANDS],
-    bp_r: [Biquad; N_BANDS],
     /// Peaking EQ filters — apply the per-band cut to the actual signal.
     /// One bank per channel.
     eq_l: [Biquad; N_BANDS],
     eq_r: [Biquad; N_BANDS],
     /// Single mid-summed envelope detector per band — both channels feed
     /// it so the suppression is stereo-linked (musically correct).
-    env: [EnvelopeDetector; N_BANDS],
+    env: [f32; N_BANDS],
     /// Smoothed current cut in dB per band (one-pole follower of the
     /// instantaneous excess so the EQ gain doesn't chatter).
     cut_db: [f32; N_BANDS],
@@ -249,6 +249,10 @@ pub struct Engine {
     smooth_sens: SmoothedParam,
     smooth_mix: SmoothedParam,
     smooth_output: SmoothedParam,
+    /// Output trim as a linear gain, refreshed every control tick.
+    out_lin: f32,
+    /// Samples into the current control tick (0..CTRL).
+    ctrl_phase: usize,
     sample_rate: f32,
 }
 
@@ -324,6 +328,13 @@ fn solve_in_place(a: &mut [[f32; N_BANDS]; N_BANDS], b: &mut [f32; N_BANDS]) -> 
     true
 }
 
+/// Samples per control tick: dB conversion, baselines, cuts and the
+/// peaking-EQ redesign run once per tick, the filters every sample.
+const CTRL: usize = 16;
+/// Band envelope follower times (fixed).
+const ENV_ATTACK_MS: f32 = 1.0;
+const ENV_RELEASE_MS: f32 = 20.0;
+
 /// Convert ratio + attack/release to one-pole coefficients.
 #[inline]
 fn one_pole_coef(time_ms: f32, sr: f32) -> f32 {
@@ -337,10 +348,9 @@ impl Engine {
     pub fn new(sr: f32, lo: f32, hi: f32, q: f32, amount: f32, sens: f32, mix: f32, output_db: f32) -> Self {
         let mut e = Self {
             bp_l: [Biquad::default(); N_BANDS],
-            bp_r: [Biquad::default(); N_BANDS],
             eq_l: [Biquad::default(); N_BANDS],
             eq_r: [Biquad::default(); N_BANDS],
-            env: [EnvelopeDetector::default(); N_BANDS],
+            env: [0.0; N_BANDS],
             cut_db: [0.0; N_BANDS],
             band_centres: [0.0; N_BANDS],
             key_scale: [1.0; N_BANDS],
@@ -351,6 +361,8 @@ impl Engine {
             smooth_sens: SmoothedParam::new(sens),
             smooth_mix: SmoothedParam::new(mix),
             smooth_output: SmoothedParam::new(output_db),
+            out_lin: 10f32.powf(output_db / 20.0),
+            ctrl_phase: 0,
             sample_rate: sr,
         };
         e.rebuild_banks(lo, hi, q);
@@ -385,7 +397,6 @@ impl Engine {
             let f = band_freq(i, lo, hi).clamp(20.0, sr * 0.45);
             self.band_centres[i] = f;
             self.bp_l[i].set_bandpass(sr, f, q_bp);
-            self.bp_r[i].set_bandpass(sr, f, q_bp);
             // Peaking EQ starts at 0 dB; per-sample gain comes from `cut_db`.
             self.eq_l[i].set_peaking(sr, f, q_eq, 0.0);
             self.eq_r[i].set_peaking(sr, f, q_eq, 0.0);
@@ -420,13 +431,27 @@ impl Engine {
     ) {
         let sr = self.sample_rate;
         let n = read_l.len();
-        let coef_att = one_pole_coef(p.attack_ms, sr);
-        let coef_rel = one_pole_coef(p.release_ms, sr);
+        // Every exp() here runs once per block, not per sample: the cut
+        // follower steps once per control tick (CTRL samples), so its
+        // coefficients are the per-sample ones raised to CTRL.
+        let coef_att = one_pole_coef(p.attack_ms, sr).powi(CTRL as i32);
+        let coef_rel = one_pole_coef(p.release_ms, sr).powi(CTRL as i32);
+        let env_att = one_pole_coef(ENV_ATTACK_MS, sr);
+        let env_rel = one_pole_coef(ENV_RELEASE_MS, sr);
+        // SmoothedParam's 5 ms one-pole, coefficient hoisted.
+        let sm = one_pole_coef(5.0, sr);
+        let glide = |sp: &mut SmoothedParam, target: f32| {
+            let v = target + (sp.current() - target) * sm;
+            sp.snap(v);
+            v
+        };
 
-        // Borrow-split — we mutate eq_l/eq_r/bp_*/env/cut_db inside the
-        // per-sample loop, so destructure into separate fields up front
-        // to keep the borrow checker happy.
-        let Engine { bp_l, bp_r, eq_l, eq_r, env, cut_db, band_centres, last_q, .. } = self;
+        // Borrow-split — we mutate eq_l/eq_r/bp_l/env/cut_db inside the
+        // per-sample loop, so destructure into separate fields up front.
+        let Engine {
+            bp_l, eq_l, eq_r, env, cut_db, band_centres, last_q, ctrl_phase,
+            smooth_amount, smooth_sens, smooth_mix, smooth_output, out_lin, ..
+        } = self;
         let q = *last_q;
 
         for i in 0..n {
@@ -434,72 +459,76 @@ impl Engine {
             let xr = if read_r.len() == n { read_r[i] } else { xl };
             let mid = (xl + xr) * 0.5;
 
-            let amount = self.smooth_amount.step(p.amount, sr);
-            let sens = self.smooth_sens.step(p.sens, sr);
-            let mix = self.smooth_mix.step(p.mix, sr);
-            let out_db = self.smooth_output.step(p.output_db, sr);
-            let out_lin = 10f32.powf(out_db / 20.0);
+            let amount = glide(smooth_amount, p.amount);
+            let sens = glide(smooth_sens, p.sens);
+            let mix = glide(smooth_mix, p.mix);
+            let out_db = glide(smooth_output, p.output_db);
 
-            // 1) Bandpass + per-band envelope in dB on the mid signal.
-            // Two passes: first compute envelopes, then baselines + cuts so
-            // a band's neighbours are evaluated against the same snapshot.
-            let mut env_db = [0.0_f32; N_BANDS];
+            // 1) Bandpass + per-band envelope (linear) on the mid signal,
+            // every sample. One bank: L and R used to run identical filters
+            // on the identical mid input and average equal results.
             for b in 0..N_BANDS {
-                let band_mid = (bp_l[b].process(mid) + bp_r[b].process(mid)) * 0.5;
-                // The EnvelopeDetector does its own coefficient swap; the
-                // precomputed per-band coefs drive the cut smoothing below.
-                let lvl = env[b].process(band_mid.abs(), sr, 1.0, 20.0);
-                env_db[b] = 20.0 * (lvl + 1e-9).log10();
+                let x = bp_l[b].process(mid).abs();
+                let c = if x > env[b] { env_att } else { env_rel };
+                env[b] = x + (env[b] - x) * c;
             }
 
-            // 2) Baselines = mean of dB envelopes in a 5-band local window.
-            // Reflect at edges so the corner bands don't get smeared by zeros.
-            const W: i32 = 2;
-            let mut baseline_db = [0.0_f32; N_BANDS];
-            for b in 0..N_BANDS {
-                let mut sum = 0.0;
-                let mut count = 0;
-                for off in -W..=W {
-                    let j = (b as i32 + off).clamp(0, N_BANDS as i32 - 1) as usize;
-                    if j == b {
-                        continue;
-                    }
-                    sum += env_db[j];
-                    count += 1;
+            // 2) Control tick: dB envelopes, baselines, cuts and the EQ
+            // redesign. RBJ design costs a powf + sin + cos; at CTRL = 16 the
+            // 48 designs cost 3 per sample instead of 48.
+            if *ctrl_phase == 0 {
+                *out_lin = 10f32.powf(out_db / 20.0);
+                let mut env_db = [0.0_f32; N_BANDS];
+                for b in 0..N_BANDS {
+                    env_db[b] = 20.0 * (env[b] + 1e-9).log10();
                 }
-                baseline_db[b] = sum / count.max(1) as f32;
+
+                // Baselines = mean of dB envelopes in a 5-band local window.
+                // Reflect at edges so the corner bands don't get smeared by zeros.
+                const W: i32 = 2;
+                let mut baseline_db = [0.0_f32; N_BANDS];
+                for b in 0..N_BANDS {
+                    let mut sum = 0.0;
+                    let mut count = 0;
+                    for off in -W..=W {
+                        let j = (b as i32 + off).clamp(0, N_BANDS as i32 - 1) as usize;
+                        if j == b {
+                            continue;
+                        }
+                        sum += env_db[j];
+                        count += 1;
+                    }
+                    baseline_db[b] = sum / count.max(1) as f32;
+                }
+
+                // Per-band excess → cut. Smoothed through att/rel.
+                for b in 0..N_BANDS {
+                    // Sens ≤ 0: the band must stand |Sens| dB above its baseline,
+                    // so a flat spectrum (or silence) is never cut.
+                    let excess = env_db[b] - baseline_db[b] + sens;
+                    let resonance_cut = if excess > 0.0 {
+                        -(excess * p.ratio * (amount / 12.0)).min(amount)
+                    } else {
+                        0.0
+                    };
+                    // The key's duck (already scaled for the cascade) adds to the
+                    // resonance cut, through the same attack/release.
+                    let target_cut = (resonance_cut + key_cut[b]).max(-48.0);
+                    // Faster attack on growing cuts, slower release on recovery.
+                    let coef = if target_cut < cut_db[b] { coef_att } else { coef_rel };
+                    let next = target_cut + (cut_db[b] - target_cut) * coef;
+                    // Redesign only when the gain actually moved.
+                    if next != cut_db[b] {
+                        cut_db[b] = next;
+                        let f = band_centres[b];
+                        eq_l[b].set_peaking(sr, f, q, next);
+                        eq_r[b].set_peaking(sr, f, q, next);
+                    }
+                }
             }
+            *ctrl_phase = (*ctrl_phase + 1) % CTRL;
 
-            // 3) Per-band excess → cut. Smoothed through att/rel.
-            for b in 0..N_BANDS {
-                // Sens ≤ 0: the band must stand |Sens| dB above its baseline,
-                // so a flat spectrum (or silence) is never cut.
-                let excess = env_db[b] - baseline_db[b] + sens;
-                let resonance_cut = if excess > 0.0 {
-                    -(excess * p.ratio * (amount / 12.0)).min(amount)
-                } else {
-                    0.0
-                };
-                // The key's duck (already scaled for the cascade) adds to the
-                // resonance cut, through the same attack/release.
-                let target_cut = (resonance_cut + key_cut[b]).max(-48.0);
-                // Faster attack on growing cuts, slower release on recovery.
-                let coef = if target_cut < cut_db[b] {
-                    coef_att
-                } else {
-                    coef_rel
-                };
-                cut_db[b] = target_cut + (cut_db[b] - target_cut) * coef;
-
-                // Update both peak EQs — bands are independent so re-tuning
-                // gain only is cheap (no full RBJ recompute, just b0/b1/b2
-                // scaling internal to set_peaking).
-                let f = band_centres[b];
-                eq_l[b].set_peaking(sr, f, q, cut_db[b]);
-                eq_r[b].set_peaking(sr, f, q, cut_db[b]);
-            }
-
-            // 4) Apply all 24 peaking EQs in cascade on each channel.
+            // 3) Apply all 24 peaking EQs in cascade on each channel.
             let mut yl = xl;
             let mut yr = xr;
             for b in 0..N_BANDS {
@@ -507,8 +536,8 @@ impl Engine {
                 yr = eq_r[b].process(yr);
             }
 
-            let out_l = xl * (1.0 - mix) + yl * mix * out_lin;
-            let out_r = xr * (1.0 - mix) + yr * mix * out_lin;
+            let out_l = xl * (1.0 - mix) + yl * mix * *out_lin;
+            let out_r = xr * (1.0 - mix) + yr * mix * *out_lin;
             write_l[i] = out_l;
             if let Some(ref mut w) = write_r {
                 w[i] = out_r;

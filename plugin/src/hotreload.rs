@@ -7,7 +7,13 @@
 //!   - Reads `poisoned` with `Relaxed` (one atomic load).
 //!   - Invokes the user FFI inside `std::panic::catch_unwind`.
 //!   - Never allocates, never locks, never blocks.
-//!   - On panic, flips `poisoned` and falls through to passthrough.
+//!   - `poisoned` makes `call` return `Err` (passthrough). NOTE: a panic
+//!     inside the effect does NOT reach `catch_unwind`: the effect exports
+//!     `extern "C" fn process`, and unwinding out of a "C" ABI function
+//!     aborts the process (Rust ≥ 1.81); the workspace also builds release
+//!     with `panic = "abort"`. A panicking effect takes the host down. Making
+//!     it recoverable needs `extern "C-unwind"` on both sides (sdk `setup!`
+//!     and `ProcessFn`) plus `panic = "unwind"` for these crates.
 //!
 //! - **Worker threads** (file watcher, MCP load_effect, integration tests) call
 //!   [`HotReloadSlot::swap`]:

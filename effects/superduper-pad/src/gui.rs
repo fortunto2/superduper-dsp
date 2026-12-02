@@ -85,7 +85,9 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             // (writes values, marks dirty, reflects the P_PRESET selector,
             // records active_preset). Safe to allocate — GUI is main thread.
             crate::apply_preset(&state.shared, i);
+        }
 
+        // Every frame, not only the frame a preset was picked.
         core_gui::ab_init_bar(
             ui,
             &state.shared.ab_snapshot,
@@ -98,7 +100,6 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             egui::Sense::hover(),
         );
         core_gui::draw_spectrum_strip(ui, &state.shared.scope, sdsp_scope_rect, 48_000.0);
-        }
 
         // Live polyphony readout — saves a console dive when debugging
         // why a held chord stops sounding (voice steal can be quiet).

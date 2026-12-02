@@ -200,6 +200,14 @@ pub struct SharedParamsInner {
     /// the callback. Now the writer parks a ready copy here and the audio
     /// thread `try_lock`s and takes it.
     pub pending_frames: parking_lot::Mutex<Option<Vec<MipWavetable>>>,
+    /// Audio thread → writer hand-back of the frames a swap replaced. The
+    /// audio thread held the last references, so dropping them in process()
+    /// freed whole mip pyramids in the callback (every curve-drag edit).
+    /// Capacity is reserved up front so the audio-side push never allocates;
+    /// every writer drains it (`drain_retired`) on its own thread.
+    pub retired: parking_lot::Mutex<Vec<Vec<MipWavetable>>>,
+    /// Same for the crossfade source (`frame_a_prev`) a swap replaced.
+    pub retired_prev: parking_lot::Mutex<Vec<MipWavetable>>,
     /// Wavetable frames currently in use — 1..=`FRAMES_MAX` mip
     /// pyramids. Audio thread picks the right band-limited level
     /// per voice and lerps between adjacent frames via the WT Pos
@@ -253,6 +261,8 @@ impl PluginShared {
                 pending_preset: AtomicU32::new(u32::MAX),
                 pending_swap: AtomicBool::new(false),
                 pending_frames: parking_lot::Mutex::new(None),
+                retired: parking_lot::Mutex::new(Vec::with_capacity(RETIRED_CAP)),
+                retired_prev: parking_lot::Mutex::new(Vec::with_capacity(RETIRED_CAP)),
                 wavetable: Mutex::new(vec![frame_a, frame_b]),
                 wavetable_gen: AtomicU32::new(0),
                 active_preset: AtomicU32::new(0),
@@ -312,6 +322,7 @@ pub fn apply_preset(shared: &SharedParamsInner, preset_idx: usize) {
     let frame_b = osc::render_formula_mip(preset.frame_b);
     {
         let frames = vec![frame_a, frame_b];
+        drain_retired(shared);
         *shared.pending_frames.lock() = Some(frames.clone());
         let mut guard = shared.wavetable.lock();
         *guard = frames;
@@ -319,6 +330,16 @@ pub fn apply_preset(shared: &SharedParamsInner, preset_idx: usize) {
     shared.active_preset.store(preset_idx as u32, Ordering::Relaxed);
     shared.pending_preset.store(preset_idx as u32, Ordering::Relaxed);
     shared.pending_swap.store(true, Ordering::Relaxed);
+}
+
+/// Swaps the audio thread can hand back before a writer drains them.
+pub const RETIRED_CAP: usize = 8;
+
+/// Free the frames the audio thread handed back. Called by every writer
+/// before it parks new frames, so the memory goes away off the audio thread.
+pub fn drain_retired(shared: &SharedParamsInner) {
+    shared.retired.lock().clear();
+    shared.retired_prev.lock().clear();
 }
 
 /// Cap on user-extractable frame count. Past 16, the perception
@@ -338,6 +359,7 @@ pub fn push_custom_frame_a(shared: &SharedParamsInner, new_frame_a: MipWavetable
         } else {
             guard[0] = new_frame_a;
         }
+        drain_retired(shared);
         *shared.pending_frames.lock() = Some(guard.clone());
     }
     shared.pending_swap.store(true, Ordering::Relaxed);
@@ -357,6 +379,7 @@ pub fn push_custom_frames(
         frames.truncate(FRAMES_MAX);
     }
     {
+        drain_retired(shared);
         *shared.pending_frames.lock() = Some(frames.clone());
         let mut guard = shared.wavetable.lock();
         *guard = frames;
@@ -926,14 +949,28 @@ impl<'a> PluginAudioProcessor<'a> {
                 .map(|cur| !std::sync::Arc::ptr_eq(&new_frames[0].levels[0], &cur.levels[0]))
                 .unwrap_or(true);
             if head_moved {
-                self.frame_a_prev = self
+                let next_prev = self
                     .frames
                     .first()
                     .cloned()
                     .unwrap_or_else(|| new_frames[0].clone());
+                let old_prev = std::mem::replace(&mut self.frame_a_prev, next_prev);
+                if let Some(mut r) = self.shared.retired_prev.try_lock() {
+                    if r.len() < r.capacity() {
+                        r.push(old_prev);
+                    }
+                }
                 self.fade_pos = 0.0;
             }
-            self.frames = new_frames;
+            let old = std::mem::replace(&mut self.frames, new_frames);
+            // Hand the replaced frames back; if the slot is full or the
+            // writer holds it right now, they drop here (the old behaviour,
+            // now the rare fallback instead of every swap).
+            if let Some(mut r) = self.shared.retired.try_lock() {
+                if r.len() < r.capacity() {
+                    r.push(old);
+                }
+            }
             self.shared.pending_preset.store(u32::MAX, Ordering::Relaxed);
         }
     }

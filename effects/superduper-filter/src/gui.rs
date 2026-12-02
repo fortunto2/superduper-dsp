@@ -107,7 +107,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             egui::vec2(ui.available_width(), 50.0),
             egui::Sense::hover(),
         );
-        core_gui::draw_spectrum_strip(ui, &state.shared.scope, scope_rect, 48_000.0);
+        core_gui::draw_spectrum_strip(ui, &state.shared.scope, scope_rect, state.shared.scope.sample_rate.load(std::sync::atomic::Ordering::Relaxed));
 
         egui::ScrollArea::vertical().show(ui, |ui| {
             core_gui::section(ui, "Filter", |ui| {

@@ -1,3 +1,9 @@
+> **Handoff (2026-12-02, parked):**
+> State: all fixes for synth-core + plugin (+ the kubyz MIDI-learn follow-up) are in main at 63d4c31; this commit is only this note.
+> Effect suites on 63d4c31: double, granular, pad, wave all green incl. quality snapshots, except one flaky run of wave `preset_io::corrupted_json_returns_error_not_panic` (passes alone and in 3/3 reruns; `scratch_home()` names dirs by a nanosecond stamp, so parallel tests can collide; the test predates this run).
+> Left: make wave's `scratch_home` unique (pid + atomic counter); effects must implement the CLAP `render` extension and call `timeline.set_render_offline`; panic recovery needs C-unwind + panic=unwind (workspace decision).
+> Next: `cargo test -j2 --release -p superduper-wave --test preset_io` after fixing `scratch_home`.
+
 # Fix report — dspfix-shared (crates: plugin, dsp-core, synth-core)
 
 Source: `_work/plugin-review-2026-12-02.json` (CONFIRMED findings only).

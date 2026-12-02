@@ -45,6 +45,13 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use superduper_dsp_sdk::clap_helpers::{split_io, ParamDef};
 use superduper_dsp_sdk::{build_date, build_num, plugin_display_name, version_string};
 use superduper_synth_core::dsp_blocks::{sync_division_hz, sync_division_label};
+use clack_plugin::events::event_types::{TransportEvent, TransportFlags};
+
+/// The host tempo, when the transport carries a usable one. A transport
+/// without `HAS_TEMPO` holds 0, which clamped to 20 BPM and froze the rate.
+pub fn valid_tempo(t: &TransportEvent) -> Option<f32> {
+    (t.flags.contains(TransportFlags::HAS_TEMPO) && t.tempo.is_finite() && t.tempo > 0.0).then_some(t.tempo as f32)
+}
 
 fn init_logging() {
     superduper_dsp_sdk::log::init("formant");
@@ -274,7 +281,9 @@ impl PluginAudioProcessor<'_> {
             let Some(core) = event.as_core_event() else { continue };
             match core {
                 CoreEventSpace::Transport(t) => {
-                    self.shared.host_bpm.store(t.tempo as f32, Ordering::Relaxed);
+                    if let Some(bpm) = valid_tempo(t) {
+                        self.shared.host_bpm.store(bpm, Ordering::Relaxed);
+                    }
                 }
                 CoreEventSpace::Midi(m) => {
                     let data = m.data();
@@ -345,6 +354,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // scope) and the port walk live in synth-core::effect.
         let shared = self.shared;
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
+        // Hosts deliver tempo in the process transport; Transport events are
+        // optional and rare, so reading only those left Sync at 120 BPM.
+        if let Some(bpm) = process.transport.and_then(valid_tempo) {
+            shared.host_bpm.store(bpm, Ordering::Relaxed);
+        }
         self.handle_events(events.input);
 
         let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
@@ -734,5 +748,40 @@ impl superduper_dsp_sdk::preset_load::PluginPresetLoadImpl for PluginMainThread<
 impl clack_extensions::track_info::PluginTrackInfoImpl for PluginMainThread<'_> {
     fn changed(&self) {
         self.track_watch.refresh();
+    }
+}
+
+#[cfg(test)]
+mod tempo_tests {
+    use super::*;
+    use clack_plugin::events::event_types::TransportEvent;
+    use clack_plugin::events::{EventFlags, EventHeader};
+    use clack_plugin::utils::{BeatTime, SecondsTime};
+
+    fn transport(flags: TransportFlags, tempo: f64) -> TransportEvent {
+        TransportEvent {
+            header: EventHeader::new_core(0, EventFlags::empty()),
+            flags,
+            song_pos_beats: BeatTime::from_float(0.0),
+            song_pos_seconds: SecondsTime::from_float(0.0),
+            tempo,
+            tempo_inc: 0.0,
+            loop_start_beats: BeatTime::from_float(0.0),
+            loop_end_beats: BeatTime::from_float(0.0),
+            loop_start_seconds: SecondsTime::from_float(0.0),
+            loop_end_seconds: SecondsTime::from_float(0.0),
+            bar_start: BeatTime::from_float(0.0),
+            bar_number: 0,
+            time_signature_numerator: 4,
+            time_signature_denominator: 4,
+        }
+    }
+
+    #[test]
+    fn tempo_needs_has_tempo_flag() {
+        assert_eq!(valid_tempo(&transport(TransportFlags::HAS_TEMPO, 90.0)), Some(90.0));
+        // No HAS_TEMPO → the 0 the host leaves there must not become 20 BPM.
+        assert_eq!(valid_tempo(&transport(TransportFlags::IS_PLAYING, 0.0)), None);
+        assert_eq!(valid_tempo(&transport(TransportFlags::HAS_TEMPO, f64::NAN)), None);
     }
 }

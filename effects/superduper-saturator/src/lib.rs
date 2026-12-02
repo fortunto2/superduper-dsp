@@ -314,13 +314,15 @@ fn process_channel(
         // Keep the delay lines running so un-bypassing is seamless, and
         // stay at the reported latency (bypass must not move PDC).
         for (i, o) in read.iter().zip(write.iter_mut()) {
-            *o = dry_delay.process(*i);
+            *o = dry_delay.process(if i.is_finite() { *i } else { 0.0 });
         }
         return;
     }
 
     for (i, o) in read.iter().zip(write.iter_mut()) {
-        let input = *i;
+        // One NaN/inf sample would latch the DC blocker and Tilt (IIR) and
+        // leave the wet path NaN until deactivate (review 2026-12-02).
+        let input = if i.is_finite() { *i } else { 0.0 };
         let dry = dry_delay.process(input);
 
         let drive_db = smooth_drive.step(drive_db_target, sr);

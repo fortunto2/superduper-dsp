@@ -497,8 +497,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // scope) and the port walk live in synth-core::effect.
         let shared = self.shared;
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
-        // Pushes its own samples: flush their key frames when this drops.
-        let _block_end = shared.scope.block_end();
 
         let bypassed = shared.bypass.load(Ordering::Relaxed);
         let sr = self.sample_rate;
@@ -762,7 +760,8 @@ fn process_stereo_block(
         let in_peak = raw_l.abs().max(raw_r.abs());
         let out_peak = final_l.abs().max(final_r.abs());
         push_scope(p, in_peak, out_peak, gr_db);
-        p.shared.scope.push(0.5 * (final_l + final_r));
+        // The bus scope is fed by effect::run_main_port from the written
+        // output; pushing here too put every block into the ring twice.
     }
 }
 

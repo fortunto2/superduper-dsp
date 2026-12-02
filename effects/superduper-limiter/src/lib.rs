@@ -204,7 +204,12 @@ const LIM_WIN: usize = 64;
 const LIM_HALF: usize = LIM_WIN / 2;
 /// Detector group delay: the oversampler reports a sample (taps_per_phase-1)/2
 /// back, and the minimum spans LIM_WIN more.
-const LIM_DELAY: usize = (OS_TAPS_PER_PHASE - 1) / 2 + LIM_WIN;
+const LIM_DELAY: usize = DET_DELAY + LIM_WIN;
+/// The oversampled detector's group delay. With True Peak off the plain
+/// |x| detector reads the input this much late too, so both modes line the
+/// gain window up with the audio (review 2026-12-02: without it a +6 dB
+/// overshoot slipped ~0.2 dB past the window into the hard clamp).
+const DET_DELAY: usize = (OS_TAPS_PER_PHASE - 1) / 2;
 
 struct GainSmoother {
     req: [f32; LIM_WIN],
@@ -468,7 +473,9 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                     let input_lin = 10f32.powf(input_db / 20.0);
 
                     let x = l_read[i] * input_lin;
-                    let peak = if true_peak_on { self.upsampler_l.peak(x) } else { x.abs() };
+                    // Upsampler always fed, so toggling True Peak on finds warm history.
+                    let tp = self.upsampler_l.peak(x);
+                    let peak = if true_peak_on { tp } else { self.look_l.read_int(DET_DELAY).abs() };
                     let requested = if peak > ceiling_lin { ceiling_lin / peak } else { 1.0 };
                     let req = self.smooth_gain.step(requested);
                     // Release only lengthens the recovery; the window handles attack.
@@ -506,8 +513,10 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 let xl = l_read[i] * input_lin;
                 let xr = r_read[i] * input_lin;
 
-                let peak_l = if true_peak_on { self.upsampler_l.peak(xl) } else { xl.abs() };
-                let peak_r = if true_peak_on { self.upsampler_r.peak(xr) } else { xr.abs() };
+                // Upsamplers always fed, so toggling True Peak on finds warm history.
+                let (tp_l, tp_r) = (self.upsampler_l.peak(xl), self.upsampler_r.peak(xr));
+                let peak_l = if true_peak_on { tp_l } else { self.look_l.read_int(DET_DELAY).abs() };
+                let peak_r = if true_peak_on { tp_r } else { self.look_r.read_int(DET_DELAY).abs() };
                 let peak = peak_l.max(peak_r);
 
                 let requested = if peak > ceiling_lin { ceiling_lin / peak } else { 1.0 };

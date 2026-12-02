@@ -204,6 +204,9 @@ pub struct Conv1D {
     pub hist: Vec<f32>,
     pub hist_frames: usize,
     pub hist_pos: usize,
+    /// Per-tap frame offsets for kernels wider than the 16-slot stack array,
+    /// sized in `new` so `process` never allocates.
+    frame_scratch: Vec<usize>,
 }
 
 impl Conv1D {
@@ -226,6 +229,7 @@ impl Conv1D {
             hist: vec![0.0; hist_frames * in_ch],
             hist_frames,
             hist_pos: 0,
+            frame_scratch: if kernel > 16 { vec![0; kernel] } else { Vec::new() },
         }
     }
 
@@ -285,13 +289,13 @@ impl Conv1D {
         //    wrap each instead of one modulo per (out_ch, kernel).
         //    Stack-allocate up to 16 kernel taps (real NAM uses 3..4);
         //    falls back to heap for the rare large-kernel models.
+        //    Larger kernels use `frame_scratch`, sized once in `new` — never a
+        //    per-sample allocation on the audio thread.
         let mut frame_bases_stack = [0usize; 16];
-        let mut frame_bases_heap: Vec<usize>;
         let frame_bases: &mut [usize] = if kernel <= 16 {
             &mut frame_bases_stack[..kernel]
         } else {
-            frame_bases_heap = vec![0; kernel];
-            &mut frame_bases_heap[..]
+            &mut self.frame_scratch[..kernel]
         };
         for k in 0..kernel {
             let back = (kernel - 1 - k) * dilation;

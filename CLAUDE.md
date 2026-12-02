@@ -1476,6 +1476,12 @@ the release workflow read the same row.
     - `fundsp::Net::set_sample_rate` is a no-op at 44.1 kHz; call `net.allocate()` in `activate()` or the first tick allocates on the audio thread.
     - Smoothers shared across a channel-outer loop step twice per frame: keep one set per channel.
     - VBAP over an arc ≥ 180° has no solution (both gains clamp to 0): pan by angle there.
+36. **Latency that changes while active needs `host.request_restart()`** — hosts read
+    it only at activate (compressor's Lookahead/Ceiling/OS kept PDC stale), and
+    activate() must compute the same total as process().
+37. **Never `f32::clamp(lo, hi)` with data-dependent bounds** — it panics in release
+    when lo > hi, inside the host's GUI callback (multiband crossover drag). Use
+    `.max(lo).min(hi)`.
 
 
 ## DSP code style rules — never violate inside `process()`

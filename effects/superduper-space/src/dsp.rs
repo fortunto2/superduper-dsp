@@ -77,20 +77,35 @@ pub fn azimuth_deg(x: f32, y: f32) -> f32 {
 /// VBAP gains over one ring of speakers, written into `out` by channel.
 /// A ring of one speaker gets everything; two or more pick the enclosing
 /// pair. Equal-power: the written gains' squares sum to 1.
+///
+/// Runs on the audio thread every block: the ring is sorted on the stack
+/// (at most `MAX_OUT` speakers), never in a `Vec`.
 fn ring_gains(ring: &[(usize, f32)], az_deg: f32, out: &mut [f32; MAX_OUT]) {
     if ring.is_empty() { return; }
     if ring.len() == 1 { out[ring[0].0] = 1.0; return; }
     // Everything in 0..360 so the ring is one ordered circle.
-    let mut order: Vec<(usize, f32)> = ring.iter().map(|&(c, a)| (c, wrap_deg(a))).collect();
-    order.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut order = [(0usize, 0.0f32); MAX_OUT];
+    let n = ring.len().min(MAX_OUT);
+    for (slot, &(c, a)) in order.iter_mut().zip(ring.iter()) { *slot = (c, wrap_deg(a)); }
+    order[..n].sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
     let az = wrap_deg(az_deg);
-    let n = order.len();
     let (a, b) = if az < order[0].1 || az >= order[n - 1].1 {
         (order[n - 1], order[0])
     } else {
         let i = (0..n - 1).find(|&i| order[i].1 <= az && az < order[i + 1].1).unwrap_or(0);
         (order[i], order[i + 1])
     };
+    // An arc of 180° or more (Stereo's back, 300°) has no VBAP solution:
+    // the pair's base cannot reach a direction outside it, both gains go
+    // negative and clamp to zero, and the source fell silent. Pan by angle
+    // along the arc instead (equal power), which meets VBAP at both ends.
+    let arc = wrap_deg(b.1 - a.1);
+    if arc >= 180.0 {
+        let t = (wrap_deg(az - a.1) / arc).clamp(0.0, 1.0) * core::f32::consts::FRAC_PI_2;
+        out[a.0] += t.cos();
+        out[b.0] += t.sin();
+        return;
+    }
     let (ax, ay) = unit(a.1);
     let (bx, by) = unit(b.1);
     let (px, py) = unit(az);
@@ -136,9 +151,10 @@ pub fn gains(layout: Layout, az_deg: f32, z: f32, spread: f32) -> [f32; MAX_OUT]
     }
     let spread = spread.clamp(0.0, 1.0);
     if spread > 0.0 {
-        let active: Vec<usize> = layout.bed().iter().chain(height.iter()).map(|s| s.0).collect();
-        let even = 1.0 / (active.len() as f32).sqrt();
-        for &c in &active { out[c] = (1.0 - spread) * out[c] + spread * even; }
+        // No Vec: this runs on the audio thread every block.
+        let active = layout.bed().iter().chain(height.iter());
+        let even = 1.0 / (active.clone().count() as f32).sqrt();
+        for &(c, _) in active { out[c] = (1.0 - spread) * out[c] + spread * even; }
         let norm = out.iter().map(|g| g * g).sum::<f32>().sqrt().max(1e-9);
         for g in out.iter_mut() { *g /= norm; }
     }
@@ -196,6 +212,36 @@ mod tests {
         }
     }
 
+    /// Every layout, every azimuth: constant loudness. Stereo used to be
+    /// silent for |az| > 150° (VBAP over its 300° back arc).
+    #[test]
+    fn every_layout_is_equal_power_all_the_way_round() {
+        for layout in [Layout::Stereo, Layout::Quad, Layout::Surround51, Layout::Surround71, Layout::Surround714] {
+            let mut prev: Option<[f32; MAX_OUT]> = None;
+            for az in -180..=180 {
+                let g = gains(layout, az as f32, 0.0, 0.0);
+                assert!((energy(&g) - 1.0).abs() < 1e-4, "{layout:?} az {az}: {g:?}");
+                if let Some(p) = prev {
+                    let step = g.iter().zip(p.iter()).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+                    assert!(step < 0.1, "{layout:?} az {az}: gain jumps {step}");
+                }
+                prev = Some(g);
+            }
+        }
+    }
+
+    /// gains() runs on the audio thread every block: it must not allocate.
+    #[test]
+    fn gains_does_not_allocate() {
+        alloc_count::reset();
+        for layout in [Layout::Stereo, Layout::Surround714] {
+            for spread in [0.0, 0.5] {
+                std::hint::black_box(gains(layout, 37.0, 0.4, spread));
+            }
+        }
+        assert_eq!(alloc_count::get(), 0, "gains() allocated");
+    }
+
     #[test]
     fn height_moves_energy_to_the_top_ring_only_where_there_is_one() {
         let up = gains(Layout::Surround714, 45.0, 1.0, 0.0);
@@ -231,4 +277,25 @@ mod tests {
         assert!((azimuth_deg(-1.0, 0.0) + 90.0).abs() < 1e-4);
         assert!((azimuth_deg(0.0, -1.0).abs() - 180.0).abs() < 1e-4);
     }
+}
+
+/// Per-thread allocation counter for `gains_does_not_allocate` (tests run in
+/// parallel, so a global count would see other tests' allocations).
+#[cfg(test)]
+mod alloc_count {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+    thread_local! { static N: Cell<usize> = const { Cell::new(0) }; }
+    struct Counting;
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            let _ = N.try_with(|n| n.set(n.get() + 1));
+            unsafe { System.alloc(l) }
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { System.dealloc(p, l) } }
+    }
+    #[global_allocator]
+    static A: Counting = Counting;
+    pub fn reset() { N.with(|n| n.set(0)); }
+    pub fn get() -> usize { N.with(|n| n.get()) }
 }

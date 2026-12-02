@@ -158,9 +158,12 @@ fn sidechain_carrier_produces_output() {
     assert!(r > 1e-3, "sidechain vocoder produced no output (rms={r})");
 }
 
+/// Bypass keeps the reported latency: the output is the input delayed by
+/// `STFT_LATENCY`, matching what the host's PDC compensates for. The old
+/// zero-delay copy played a bypassed track 43 ms early.
 #[test]
-fn bypass_passes_input_through() {
-    let n = 4096;
+fn bypass_is_latency_delayed_dry() {
+    let n = 16384;
     let modulator = voice_like(n);
     let mut out_l = vec![0.0f32; n];
     let mut out_r = vec![0.0f32; n];
@@ -170,10 +173,13 @@ fn bypass_passes_input_through() {
     params.bypassed = true;
 
     let mut voc = Vocoder::new(SR);
-    voc.process_stereo(&modulator, &modulator, &mut out_l, &mut out_r, &sc, &sc, &params);
-
-    for i in 0..n {
-        assert!((out_l[i] - modulator[i]).abs() < 1e-6, "bypass altered sample {i}");
+    for b in (0..n).step_by(512) {
+        let e = (b + 512).min(n);
+        voc.process_stereo(&modulator[b..e], &modulator[b..e], &mut out_l[b..e], &mut out_r[b..e], &sc[b..e], &sc[b..e], &params);
+    }
+    let lat = superduper_vocoder::dsp::STFT_LATENCY;
+    for i in lat + 4800..n {
+        assert!((out_l[i] - modulator[i - lat]).abs() < 1e-4, "bypass not latency-delayed dry at {i}");
     }
 }
 

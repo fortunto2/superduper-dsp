@@ -344,8 +344,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         }
 
         // ---- Process the main port (index 0) -------------------------------
-        // Bypass stays the DSP's own (params.bypassed): the spectral path keeps
-        // its latency delay running, so bypass never moves PDC.
+        // Bypass stays the DSP's own (params.bypassed): it runs at Mix 0, so the
+        // dry keeps its latency delay and bypass never moves PDC.
         let (voc, sc_l, sc_r) = (&mut self.voc, &self.sc_l[..n_frames], &self.sc_r[..n_frames]);
         superduper_synth_core::effect::run_main_port_with(&**shared, &mut audio, |_bypassed, read_l, write_l, r| {
             match r {

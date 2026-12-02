@@ -264,11 +264,17 @@ pub struct PluginAudioProcessor<'a> {
     /// smoothed knob value drifts more than the perception-threshold so
     /// dragging the freq slider doesn't pop.
     ess_freq_state: f32,
+    /// Centre the ess peaking CUT was last set at. Separate from
+    /// `ess_freq_state` (the HPF's), which is updated first every sample, so
+    /// comparing against it never saw a frequency move.
+    ess_cut_freq_state: f32,
     // De-Ess (low band — plosives)
     lo_hpf_l: Biquad,
     lo_hpf_r: Biquad,
     lo_env: EnvelopeDetector,
     lo_freq_state: f32,
+    /// Centre the lo peaking cut was last set at (see `ess_cut_freq_state`).
+    lo_cut_freq_state: f32,
     smooth_lo_thr: SmoothedParam,
     smooth_lo_freq: SmoothedParam,
     smooth_lo_amt: SmoothedParam,
@@ -391,10 +397,12 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             ess_hpf_r,
             ess_env: EnvelopeDetector::default(),
             ess_freq_state: initial_freq,
+            ess_cut_freq_state: initial_freq,
             lo_hpf_l,
             lo_hpf_r,
             lo_env: EnvelopeDetector::default(),
             lo_freq_state: initial_lo_freq,
+            lo_cut_freq_state: initial_lo_freq,
             smooth_lo_thr: SmoothedParam::new(load(P_LO_THR)),
             smooth_lo_freq: SmoothedParam::new(load(P_LO_FREQ)),
             smooth_lo_amt: SmoothedParam::new(load(P_LO_AMT)),
@@ -773,11 +781,12 @@ fn step_sample(
     // moves enough (cheap — every few samples on transient).
     let target_ess_cut = ess_gr_db * ess_range;
     if (target_ess_cut - p.ess_cut_gain_db).abs() > 0.05
-        || (effective_ess_freq - p.ess_freq_state).abs() > 5.0
+        || (effective_ess_freq - p.ess_cut_freq_state).abs() > 5.0
     {
         p.ess_cut_l.set_peaking(sr, effective_ess_freq, 2.5, target_ess_cut);
         p.ess_cut_r.set_peaking(sr, effective_ess_freq, 2.5, target_ess_cut);
         p.ess_cut_gain_db = target_ess_cut;
+        p.ess_cut_freq_state = effective_ess_freq;
     }
     let after_ess_l = p.ess_cut_l.process(dry_l);
     let after_ess_r = p.ess_cut_r.process(dry_r);
@@ -795,11 +804,12 @@ fn step_sample(
         0.0
     };
     if (lo_gr_db - p.lo_cut_gain_db).abs() > 0.05
-        || (lo_freq - p.lo_freq_state).abs() > 5.0
+        || (lo_freq - p.lo_cut_freq_state).abs() > 5.0
     {
         p.lo_cut_l.set_peaking(sr, lo_freq, 2.0, lo_gr_db);
         p.lo_cut_r.set_peaking(sr, lo_freq, 2.0, lo_gr_db);
         p.lo_cut_gain_db = lo_gr_db;
+        p.lo_cut_freq_state = lo_freq;
     }
     let proc_l = p.lo_cut_l.process(after_ess_l);
     let proc_r = p.lo_cut_r.process(after_ess_r);

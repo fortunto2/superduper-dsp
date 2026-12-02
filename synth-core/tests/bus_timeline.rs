@@ -274,6 +274,25 @@ fn in_real_time_a_missing_key_frame_costs_no_wait() {
     assert!(worst < Duration::from_millis(3), "slowest real-time block start {worst:?}");
 }
 
+/// A host that says it plays in real time (CLAP `render`) is never waited
+/// on, even when its blocks arrive faster than real time — anticipative /
+/// look-ahead FX processing does that, and a wait there is a dropout
+/// (review 2026-12-02: up to START_MAX = 1 s on the audio thread).
+#[test]
+fn a_realtime_host_with_look_ahead_blocks_never_waits() {
+    let (_key, keyed, _turn) = pair("lookahead", (70, 71));
+    keyed.timeline.set_render_offline(Some(false));
+    let mut worst = Duration::ZERO;
+    for k in 0..12 {
+        let t = (k * BLOCK) as f64 / SR as f64;
+        for _ in 0..BLOCK { keyed.push(0.0); }
+        let s = Instant::now();
+        keyed.begin_block(Some(&transport(t)));
+        worst = worst.max(s.elapsed());
+    }
+    assert!(worst < Duration::from_millis(5), "slowest look-ahead block start {worst:?}");
+}
+
 #[test]
 fn stopped_transport_leaves_the_key_to_the_wall_clock_copy() {
     let (key, keyed, _turn) = pair("stopped", (50, 51));

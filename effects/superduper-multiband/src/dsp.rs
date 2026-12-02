@@ -723,7 +723,11 @@ impl Engine {
         let mut br = [0.0f32; MAX_BANDS];
         let n = l_in.len().min(r_in.len()).min(l_out.len()).min(r_out.len());
         for i in 0..n {
-            let (xl, xr) = (l_in[i], r_in[i]);
+            // One NaN/inf sample would latch the LR4 splitters, the
+            // detectors and the shelf staircase (all IIR) for good: compression
+            // and Solo dead until deactivate (review 2026-12-02). Silence it.
+            let fin = |v: f32| if v.is_finite() { v } else { 0.0 };
+            let (xl, xr) = (fin(l_in[i]), fin(r_in[i]));
             self.split_l.split(xl, nb, &mut bl);
             self.split_r.split(xr, nb, &mut br);
 
@@ -735,6 +739,7 @@ impl Engine {
                 let peak = bl[b].abs().max(br[b].abs());
                 let c = if peak > self.env[b] { atk[b] } else { rel[b] };
                 self.env[b] = peak + (self.env[b] - peak) * c;
+                if !self.env[b].is_finite() { self.env[b] = 0.0; }
                 let kc = if key_lin[b] > self.key_env[b] { atk[b] } else { rel[b] };
                 self.key_env[b] = key_lin[b] + (self.key_env[b] - key_lin[b]) * kc;
                 if !self.key_env[b].is_finite() { self.key_env[b] = 0.0; }

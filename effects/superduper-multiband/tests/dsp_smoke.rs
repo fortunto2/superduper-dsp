@@ -441,3 +441,27 @@ fn key_levels_follow_the_sanitised_crossovers() {
     assert_eq!(k, want, "key read over the raw crossovers");
     assert!(k[0] > -12.0 && k[1] < -100.0 && k[2] < -100.0, "{k:?}");
 }
+
+#[test]
+fn a_nan_or_infinite_input_sample_does_not_latch_the_engine() {
+    // Review 2026-12-02: one bad sample from upstream left NaN in the LR4
+    // splitters and detectors, so the bands never compressed again.
+    let mut s = Settings { bands: 3, xover_hz: [250.0, 4000.0, 8000.0], ..Default::default() };
+    for b in s.band.iter_mut() { b.threshold_db = -30.0; b.ratio = 4.0; b.knee_db = 0.0; }
+    let key = [-120.0; MAX_BANDS];
+    let mut e = Engine::new(SR, &s);
+    let (mut out, mut scratch) = (vec![0.0; BLOCK], vec![0.0; BLOCK]);
+    let x = tone(1000.0, 0.5, SR as usize);
+    let mut bad = x[..BLOCK].to_vec();
+    bad[10] = f32::NAN;
+    bad[20] = f32::INFINITY;
+    e.process(&s, &key, &bad, &bad, &mut out, &mut scratch);
+    let mut gr = [0.0; MAX_BANDS];
+    let mut all = Vec::new();
+    for c in x.chunks(BLOCK).skip(1) {
+        gr = e.process(&s, &key, c, c, &mut out[..c.len()], &mut scratch[..c.len()]).gr_db;
+        all.extend_from_slice(&out[..c.len()]);
+    }
+    assert!(all.iter().all(|v| v.is_finite()), "NaN kept coming out after the bad block");
+    assert!(gr[1] < -5.0, "the mid band stopped compressing after a NaN sample (GR {:.2})", gr[1]);
+}

@@ -45,6 +45,8 @@ pub mod key;
 pub mod presets;
 #[cfg(test)]
 mod key_tests;
+#[cfg(test)]
+mod fix_tests;
 
 use atomic_float::AtomicF32;
 use clack_common::utils::ClapId;
@@ -358,6 +360,9 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
     }
 }
 
+#[inline]
+fn finite(x: f32) -> f32 { if x.is_finite() { x } else { 0.0 } }
+
 #[allow(clippy::too_many_arguments)]
 fn stereo_process(
     p: &mut PluginAudioProcessor<'_>,
@@ -405,8 +410,10 @@ fn stereo_process(
             let tap_l = p.delay_l.read_lagrange3(time_l);
             let filtered = p.tone_l.process(tap_l, sr, tone);
             let saturated = tape_clip(filtered, drive_lin);
-            let fb_signal = if slap_mode { 0.0 } else { saturated * feedback };
-            p.delay_l.write(cleaned + fb_signal);
+            // The loop sees the clip at unity small-signal gain (÷ drive), so
+            // repeats decay whenever Feedback < 1; the wet tap keeps the drive.
+            let fb_signal = if slap_mode { 0.0 } else { saturated / drive_lin * feedback };
+            p.delay_l.write(finite(cleaned + fb_signal));
             p.fb_l = saturated;
 
             // Duck applies to WET only — dry passes through clean.
@@ -463,6 +470,11 @@ fn stereo_process(
         let toned_r = p.tone_r.process(tap_r, sr, tone);
         let sat_l = tape_clip(toned_l, drive_lin);
         let sat_r = tape_clip(toned_r, drive_lin);
+        // What goes back into the loop: the clip at unity small-signal gain
+        // (tape_clip(x, d) / d = x / (1 + |x·d|)), so loop gain is ≤ Feedback
+        // and repeats always decay. The wet tap above keeps the drive.
+        let inv_drive = 1.0 / drive_lin;
+        let (lp_l, lp_r) = (sat_l * inv_drive, sat_r * inv_drive);
 
         // Determine what feeds each delay line's input next sample.
         let (write_l_input, write_r_input);
@@ -471,8 +483,8 @@ fn stereo_process(
                 // Ping-pong: input goes into L only (summed). L's tap feeds R.
                 // R's tap feeds L. Cross-feedback = signature L-R-L-R bouncing.
                 let mono_in = (in_l + in_r) * 0.5;
-                write_l_input = mono_in + sat_r * feedback;
-                write_r_input = sat_l * feedback;
+                write_l_input = mono_in + lp_r * feedback;
+                write_r_input = lp_l * feedback;
             }
             (_, true) => {
                 // Slap (Haas): no feedback at all, L straight in, R = delayed L.
@@ -483,8 +495,8 @@ fn stereo_process(
                 // Stereo: each channel keeps its own loop, with a tiny dose of
                 // cross-feedback so big feedback values still feel like one
                 // unified reverb-ish wash. 80% own + 20% cross — classic feel.
-                write_l_input = in_l + (sat_l * 0.8 + sat_r * 0.2) * feedback;
-                write_r_input = in_r + (sat_r * 0.8 + sat_l * 0.2) * feedback;
+                write_l_input = in_l + (lp_l * 0.8 + lp_r * 0.2) * feedback;
+                write_r_input = in_r + (lp_r * 0.8 + lp_l * 0.2) * feedback;
             }
         }
 

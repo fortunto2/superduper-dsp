@@ -292,9 +292,8 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                         // Auto-load whatever the user dropped — most users
                         // want immediate audio feedback.
                         match try_load_nam(&dest) {
-                            Ok((net, name)) => {
-                                *state.shared.pending_net.lock() = Some(net);
-                                *state.shared.current_model_name.lock() = name;
+                            Ok((net, name, rate)) => {
+                                state.shared.queue_model(net, name, Some(dest.clone()), rate);
                                 state.last_load_error = None;
                             }
                             Err(e) => state.last_load_error = Some(e.to_string()),
@@ -321,9 +320,8 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             match result {
                 Ok(path) => {
                     state.library = scan_library();
-                    if let Ok((net, name)) = try_load_nam(&path) {
-                        *state.shared.pending_net.lock() = Some(net);
-                        *state.shared.current_model_name.lock() = name;
+                    if let Ok((net, name, rate)) = try_load_nam(&path) {
+                        state.shared.queue_model(net, name, Some(path.clone()), rate);
                     }
                     state.last_load_error = None;
                 }
@@ -388,9 +386,8 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         let load_by_lib_index = |state: &mut GuiState, lib_idx: usize| {
             if let Some(entry) = state.library.get(lib_idx).cloned() {
                 match try_load_nam(&entry.path) {
-                    Ok((net, name)) => {
-                        *state.shared.pending_net.lock() = Some(net);
-                        *state.shared.current_model_name.lock() = name;
+                    Ok((net, name, rate)) => {
+                        state.shared.queue_model(net, name, Some(entry.path.clone()), rate);
                         state.last_load_error = None;
                     }
                     Err(e) => {
@@ -400,6 +397,14 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 }
             }
         };
+
+        // The model runs at the host rate, unresampled: say so when they differ.
+        if let Some(w) = crate::rate_mismatch(
+            state.shared.model_sr.load(std::sync::atomic::Ordering::Relaxed),
+            state.shared.host_sr.load(std::sync::atomic::Ordering::Relaxed),
+        ) {
+            ui.label(egui::RichText::new(w).color(egui::Color32::from_rgb(230, 160, 90)).monospace().small());
+        }
 
         // ============= Model header: name + prev/next + position indicator
         ui.horizontal(|ui| {
@@ -616,9 +621,8 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                             );
                         } else if resp.clicked() {
                             match try_load_nam(&entry.path) {
-                                Ok((net, name)) => {
-                                    *state.shared.pending_net.lock() = Some(net);
-                                    *state.shared.current_model_name.lock() = name;
+                                Ok((net, name, rate)) => {
+                                    state.shared.queue_model(net, name, Some(entry.path.clone()), rate);
                                     state.last_load_error = None;
                                 }
                                 Err(e) => {

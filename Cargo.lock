@@ -5012,6 +5012,8 @@ dependencies = [
  "raw-window-handle 0.5.2",
  "rfd",
  "sdsp-test-kit",
+ "serde",
+ "serde_json",
  "superduper-dsp-sdk",
  "superduper-dsp-sdk-build",
  "superduper-synth-core",

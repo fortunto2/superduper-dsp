@@ -95,3 +95,12 @@ code non-zero on failure so CI can gate on it.
   no batched matmuls, no allocations in `process()`.
 - Lock-free model swap via `parking_lot::Mutex::try_lock` on a
   pending box; audio thread never blocks while a new model loads.
+
+## Sample rate
+
+The network runs at the project's sample rate with no resampling. NAM captures
+are trained at a fixed rate (48 kHz unless the file's `metadata.sample_rate`
+says otherwise): at 44.1 kHz a 48 kHz capture's tone shifts about 8 %, at 96 kHz
+its receptive field halves and the CPU cost doubles. The plugin window shows a
+warning when the two rates differ; run the project at the capture's rate for the
+sound the capture was made with.

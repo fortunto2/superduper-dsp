@@ -93,16 +93,45 @@ fn make_default_net() -> NamModel {
 /// model (WaveNet or LSTM) plus a user-friendly name (the file stem).
 pub fn try_load_nam(
     path: &std::path::Path,
-) -> Result<(NamModel, String), Box<dyn std::error::Error>> {
+) -> Result<(NamModel, String, f32), Box<dyn std::error::Error>> {
     let text = std::fs::read_to_string(path)?;
     let file = superduper_synth_core::nam::load_from_json(&text)?;
     let model = NamModel::from_nam_file(&file)?;
+    let rate = model_sample_rate(file.metadata.as_ref());
     let name = path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("model")
         .to_string();
-    Ok((model, name))
+    Ok((model, name, rate))
+}
+
+/// Rate a NAM capture was trained at: `metadata.sample_rate` (top level or under
+/// `metadata`), 48 kHz when the file does not say (the NAM trainer's default).
+pub fn model_sample_rate(metadata: Option<&serde_json::Value>) -> f32 {
+    metadata
+        .and_then(|m| m.get("sample_rate"))
+        .and_then(|v| v.as_f64())
+        .filter(|r| r.is_finite() && *r > 0.0)
+        .map_or(DEFAULT_MODEL_RATE, |r| r as f32)
+}
+
+pub const DEFAULT_MODEL_RATE: f32 = 48_000.0;
+
+/// The model runs at the host rate with no resampling, so a capture trained at another
+/// rate plays with its time constants and frequency response scaled by host/model.
+/// Returns the warning the GUI shows, `None` when the rates agree.
+pub fn rate_mismatch(model_sr: f32, host_sr: f32) -> Option<String> {
+    if model_sr <= 0.0 || host_sr <= 0.0 || (model_sr - host_sr).abs() < 1.0 {
+        return None;
+    }
+    let pct = (host_sr / model_sr - 1.0) * 100.0;
+    Some(format!(
+        "model trained at {:.1} kHz, project runs {:.1} kHz: tone shifted {:+.0}% (no resampling)",
+        model_sr / 1000.0,
+        host_sr / 1000.0,
+        pct
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -151,6 +180,154 @@ pub struct SharedParamsInner {
     /// `.nam` file and `lock + store` here. Audio thread `try_lock`s
     /// once per `process()`; if `Some`, swap into the live net.
     pub pending_net: parking_lot::Mutex<Option<NamModel>>,
+    /// The model the audio thread swapped out. Freeing it there (megabytes of weight
+    /// Vecs) would xrun, so it parks here and is dropped by the next `queue_model` call
+    /// on the main/GUI thread, or with the plugin.
+    pub retired_net: parking_lot::Mutex<Option<NamModel>>,
+    /// File of the model the user chose (`None` = the built-in preamp). Saved in the
+    /// project and reloaded by `activate`, so a reopened project, a sample-rate change
+    /// or an offline render keeps the model instead of reverting to the default.
+    pub current_model_path: parking_lot::Mutex<Option<std::path::PathBuf>>,
+    /// Rate the current model was trained at, and the host's, for the mismatch warning.
+    pub model_sr: AtomicF32,
+    pub host_sr: AtomicF32,
+}
+
+const BUILTIN_NAME: &str = "Warm Tube (built-in)";
+
+/// Plugin state: the common block plus the chosen model's file. Projects saved before
+/// the field existed load with `None` and keep today's default behaviour.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct NamState {
+    #[serde(flatten)]
+    base: superduper_dsp_sdk::clap_helpers::SimpleState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model_path: Option<std::path::PathBuf>,
+}
+
+impl SharedParamsInner {
+    /// Hand a freshly parsed model to the audio thread (main/GUI thread only). The model
+    /// the previous swap retired is freed here, off the audio thread.
+    pub fn queue_model(&self, net: NamModel, name: String, path: Option<std::path::PathBuf>, rate: f32) {
+        self.model_sr.store(rate, Ordering::Relaxed);
+        drop(self.retired_net.lock().take());
+        *self.pending_net.lock() = Some(net);
+        *self.current_model_name.lock() = name;
+        *self.current_model_path.lock() = path;
+    }
+
+    /// The model `activate` starts with (main thread): one queued by the GUI or a state
+    /// load, else the saved file, else the library default, else the built-in preamp.
+    /// The GUI name always matches what is returned.
+    pub fn startup_model(&self) -> NamModel {
+        if let Some(net) = self.pending_net.lock().take() {
+            return net;
+        }
+        let chosen = self.current_model_path.lock().clone();
+        if let Some(path) = chosen {
+            match try_load_nam(&path) {
+                Ok((net, name, rate)) => {
+                    *self.current_model_name.lock() = name;
+                    self.model_sr.store(rate, Ordering::Relaxed);
+                    return net;
+                }
+                Err(e) => {
+                    slog!("activate: saved model {:?} failed: {}", path, e);
+                    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("model");
+                    *self.current_model_name.lock() = format!("{BUILTIN_NAME}: {stem} not found");
+                    self.model_sr.store(DEFAULT_MODEL_RATE, Ordering::Relaxed);
+                    return make_default_net();
+                }
+            }
+        }
+        // `SUPERDUPER_NAM_FACTORY=1` skips the library so the plugin always boots on
+        // the built-in preamp. Tests set it: a snapshot recorded with a model from one
+        // machine's ~/.superduper-dsp fails on every machine without it.
+        let factory_only = std::env::var_os("SUPERDUPER_NAM_FACTORY").is_some();
+        let lib = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
+            .join(".superduper-dsp/nam/wavenet_a1_standard.nam");
+        if !factory_only && lib.exists() {
+            if let Ok((net, name, rate)) = try_load_nam(&lib) {
+                slog!("activate: loaded {} ({} params)", name, net.param_count());
+                *self.current_model_name.lock() = name;
+                self.model_sr.store(rate, Ordering::Relaxed);
+                // Remember it, so the project recalls this file and not whatever the
+                // library default is on the machine that reopens it.
+                *self.current_model_path.lock() = Some(lib);
+                return net;
+            }
+            slog!("activate: failed to load {:?}", lib);
+        }
+        *self.current_model_name.lock() = BUILTIN_NAME.into();
+        // The built-in preamp was hand-tuned at 48 kHz.
+        self.model_sr.store(DEFAULT_MODEL_RATE, Ordering::Relaxed);
+        make_default_net()
+    }
+
+    pub fn save_state_json(&self) -> String {
+        let state = NamState {
+            base: superduper_dsp_sdk::clap_helpers::SimpleState::capture(
+                &self.params,
+                self.bypass.load(Ordering::Relaxed),
+                self.active_preset.load(Ordering::Relaxed),
+                &self.scope.key_track.lock(),
+            ),
+            model_path: self.current_model_path.lock().clone(),
+        };
+        serde_json::to_string(&state).unwrap_or_default()
+    }
+
+    /// Restore a saved state (main thread). The saved model is parsed here and queued
+    /// for the audio thread (or for `activate`, if processing has not started).
+    pub fn load_state_json(&self, json: &str) -> Result<(), &'static str> {
+        let state: NamState = serde_json::from_str(json).map_err(|_| "state JSON read error")?;
+        state.base.restore_params(&self.params)?;
+        self.bypass.store(state.base.bypass, Ordering::Relaxed);
+        self.active_preset.store(state.base.active_preset, Ordering::Relaxed);
+        *self.scope.key_track.lock() = state.base.key_track;
+        let Some(path) = state.model_path else { return Ok(()) };
+        if self.current_model_path.lock().as_ref() == Some(&path) {
+            return Ok(());
+        }
+        match try_load_nam(&path) {
+            Ok((net, name, rate)) => self.queue_model(net, name, Some(path), rate),
+            Err(e) => {
+                // Keep the path, so saving again on this machine does not lose it.
+                slog!("state: model {:?} failed: {}", path, e);
+                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("model").to_string();
+                drop(self.pending_net.lock().take());
+                *self.current_model_name.lock() = format!("{BUILTIN_NAME}: {stem} not found");
+                *self.current_model_path.lock() = Some(path);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Audio-thread half of a model swap. Nothing is ever dropped here: the outgoing model
+/// goes to `retired_net`, and while that slot is busy or still full it waits in `held`
+/// and no new model is taken.
+fn swap_pending_model(shared: &SharedParamsInner, net: &mut NamModel, held: &mut Option<NamModel>) {
+    fn retire(shared: &SharedParamsInner, held: &mut Option<NamModel>) {
+        if held.is_none() {
+            return;
+        }
+        if let Some(mut slot) = shared.retired_net.try_lock() {
+            if slot.is_none() {
+                *slot = held.take();
+            }
+        }
+    }
+    retire(shared, held);
+    if held.is_some() {
+        return;
+    }
+    if let Some(mut guard) = shared.pending_net.try_lock() {
+        if let Some(new_net) = guard.take() {
+            *held = Some(std::mem::replace(net, new_net));
+        }
+    }
+    retire(shared, held);
 }
 
 pub struct PluginShared {
@@ -169,8 +346,12 @@ impl PluginShared {
                 active_preset: std::sync::atomic::AtomicU32::new(0),
                 ab_snapshot: superduper_synth_core::gui::AbSnapshot::new(PARAMS.len()),
                 scope: superduper_synth_core::gui::LiveScope::new(4096),
-                current_model_name: parking_lot::Mutex::new("Warm Tube (built-in)".into()),
+                current_model_name: parking_lot::Mutex::new(BUILTIN_NAME.into()),
                 pending_net: parking_lot::Mutex::new(None),
+                retired_net: parking_lot::Mutex::new(None),
+                current_model_path: parking_lot::Mutex::new(None),
+                model_sr: AtomicF32::new(DEFAULT_MODEL_RATE),
+                host_sr: AtomicF32::new(DEFAULT_MODEL_RATE),
             }),
         }
     }
@@ -214,6 +395,8 @@ pub struct PluginAudioProcessor<'a> {
     /// its own ring-buffer state so left/right run truly in parallel
     /// without phasing artefacts from shared internal history.
     net_l: NamModel,
+    /// Outgoing model waiting for a free `retired_net` slot (see `swap_pending_model`).
+    held_net: Option<NamModel>,
     dc_l: DcBlocker,
     dc_r: DcBlocker,
     /// Tilt EQ post-network for tone shaping.
@@ -243,28 +426,17 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         shared.scope.set_sample_rate(audio_config.sample_rate as f32);
         slog!("activate sr={}", audio_config.sample_rate);
         let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
-        // If the user has a community .nam in their library, default to
-        // it; otherwise fall back to the built-in tube preamp.
-        //
-        // `SUPERDUPER_NAM_FACTORY=1` skips the library so the plugin always boots
-        // on the built-in preamp. Tests set it: a snapshot recorded with a model
-        // from one machine's ~/.superduper-dsp fails on every machine without it.
-        let mut net = make_default_net();
-        let factory_only = std::env::var_os("SUPERDUPER_NAM_FACTORY").is_some();
-        let lib = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
-            .join(".superduper-dsp/nam/wavenet_a1_standard.nam");
-        if !factory_only && lib.exists() {
-            if let Ok((n, name)) = try_load_nam(&lib) {
-                slog!("activate: loaded {} ({} params)", name, n.param_count());
-                *shared.current_model_name.lock() = name;
-                net = n;
-            } else {
-                slog!("activate: failed to load {:?}", lib);
-            }
+        // The user's model (queued, or saved in the project), not a fresh default:
+        // a sample-rate change or an offline render re-activates the plugin.
+        let net = shared.startup_model();
+        shared.host_sr.store(audio_config.sample_rate as f32, Ordering::Relaxed);
+        if let Some(w) = rate_mismatch(shared.model_sr.load(Ordering::Relaxed), audio_config.sample_rate as f32) {
+            slog!("activate: {w}");
         }
         Ok(Self {
             shared,
-            net_l: net.clone(),
+            net_l: net,
+            held_net: None,
             dc_l: DcBlocker::default(),
             dc_r: DcBlocker::default(),
             tilt_l: superduper_synth_core::dsp_blocks::Tilt::default(),
@@ -290,19 +462,9 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
 
         // Swap in a freshly loaded model if the main thread dropped one
-        // into the pending box. `try_lock` keeps us off the slow path
-        // if no swap is pending — and if the GUI is mid-load the audio
-        // thread silently keeps using the current net.
-        if let Some(mut guard) = shared.pending_net.try_lock() {
-            if let Some(new_net) = guard.take() {
-                // Move, don't clone. NamModel derives Clone over its weight
-                // Vecs, so `net_l = new.clone(); net_r = new;` deep-copied
-                // megabytes of coefficients and then dropped two old models —
-                // all in the audio callback, guaranteeing an xrun on every
-                // model change. net_r was never read anyway.
-                self.net_l = new_net;
-            }
-        }
+        // into the pending box (try_lock: a GUI mid-load keeps the current net).
+        // The old model is parked, never freed here.
+        swap_pending_model(shared, &mut self.net_l, &mut self.held_net);
 
         let input_target = shared.params[P_INPUT].load(Ordering::Relaxed);
         let drive_target = shared.params[P_DRIVE].load(Ordering::Relaxed);
@@ -342,6 +504,15 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             );
         })
     }
+
+    fn reset(&mut self) {
+        self.clear_state();
+    }
+}
+
+#[inline]
+fn finite_or_zero(x: f32) -> f32 {
+    if x.is_finite() { x } else { 0.0 }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -376,8 +547,11 @@ fn process_stereo_mono_net(
     let n = read_l.len();
     let mut maybe_write_r = write_r;
     for i in 0..n {
-        let dry_l = read_l[i];
-        let dry_r = if read_r.len() == n { read_r[i] } else { dry_l };
+        // A non-finite input sample (a broken upstream plugin) is treated as
+        // silence: the DC blocker, tilt and recurrent model state are IIR and
+        // would otherwise hold the NaN forever, even at Mix 0.
+        let dry_l = finite_or_zero(read_l[i]);
+        let dry_r = if read_r.len() == n { finite_or_zero(read_r[i]) } else { dry_l };
 
         let in_db = smooth_input.step(input_target, sr);
         let drv_db = smooth_drive.step(drive_target, sr);
@@ -393,7 +567,17 @@ fn process_stereo_mono_net(
         let cleaned = dc_l.process(dry_mid);
         let _ = dc_r.process(dry_mid); // keep state in sync (zero-input idle)
         let x_in = cleaned * in_lin * drv_lin;
-        let y_net = net.process(x_in);
+        let mut y_net = net.process(x_in);
+        if !y_net.is_finite() {
+            // The model itself blew up (a bad .nam, an unstable LSTM): restart
+            // it from silence rather than latch NaN into everything after it.
+            net.reset();
+            *dc_l = DcBlocker::default();
+            *dc_r = DcBlocker::default();
+            *tilt_l = Default::default();
+            *tilt_r = Default::default();
+            y_net = 0.0;
+        }
 
         // Tone tilt + output gain applied per channel so a future stereo
         // tone control still works; today they're identical because both
@@ -466,13 +650,41 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
     }
 }
 
+impl PluginAudioProcessor<'_> {
+    /// Zero every bit of DSP state (CLAP `reset`, transport restarts).
+    fn clear_state(&mut self) {
+        self.net_l.reset();
+        self.dc_l = DcBlocker::default();
+        self.dc_r = DcBlocker::default();
+        self.tilt_l = Default::default();
+        self.tilt_r = Default::default();
+    }
+}
+
 impl PluginAudioProcessorParams for PluginAudioProcessor<'_> {
     fn flush(&mut self, ev: &InputEvents, _out: &mut OutputEvents) {
         apply_param_events(self.shared, ev);
     }
 }
 
-superduper_dsp_sdk::simple_state_impl!(PluginMainThread<'_>);
+impl PluginStateImpl for PluginMainThread<'_> {
+    fn save(&mut self, output: &mut OutputStream) -> Result<(), PluginError> {
+        use std::io::Write;
+        output
+            .write_all(self.shared.save_state_json().as_bytes())
+            .map_err(|_| PluginError::Message("state write error"))
+    }
+
+    fn load(&mut self, input: &mut InputStream) -> Result<(), PluginError> {
+        use std::io::Read;
+        let mut json = String::new();
+        input.read_to_string(&mut json).map_err(|_| PluginError::Message("state read error"))?;
+        self.shared.load_state_json(&json).map_err(PluginError::Message)?;
+        // The values changed under the host: tell it (CLAP state contract).
+        self.track_watch.rescan_param_values();
+        Ok(())
+    }
+}
 
 // ---------------------------------------------------------------------------
 // CLAP GUI extension
@@ -624,5 +836,124 @@ clack_export_entry!(SinglePluginEntry<SuperDuperNam>);
 impl clack_extensions::track_info::PluginTrackInfoImpl for PluginMainThread<'_> {
     fn changed(&self) {
         self.track_watch.refresh();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A model swap must never drop the outgoing model on the audio thread: it lands in
+    /// `retired_net`, and while that slot is full the swap waits.
+    #[test]
+    fn model_swap_parks_the_old_model_instead_of_dropping_it() {
+        let shared = PluginShared::new();
+        let mut net = make_default_net();
+        let mut held = None;
+        let before = net.param_count();
+        shared.queue_model(make_default_net(), "a".into(), None, DEFAULT_MODEL_RATE);
+        swap_pending_model(&shared, &mut net, &mut held);
+        assert!(held.is_none());
+        assert!(shared.pending_net.lock().is_none(), "the new model was taken");
+        assert_eq!(shared.retired_net.lock().as_ref().map(|m| m.param_count()), Some(before));
+
+        // Second model while the first retiree is still parked: the outgoing model waits
+        // in `held` (not dropped), and a third model is not taken until it has moved on.
+        *shared.pending_net.lock() = Some(make_default_net());
+        swap_pending_model(&shared, &mut net, &mut held);
+        assert!(held.is_some(), "retired slot full: the old model must wait in held");
+        *shared.pending_net.lock() = Some(make_default_net());
+        swap_pending_model(&shared, &mut net, &mut held);
+        assert!(shared.pending_net.lock().is_some(), "no new swap while a model is held");
+        // The GUI's next queue_model frees the parked retiree off the audio thread.
+        let next = shared.pending_net.lock().take().unwrap();
+        shared.queue_model(next, "b".into(), None, DEFAULT_MODEL_RATE);
+        swap_pending_model(&shared, &mut net, &mut held);
+        assert!(shared.retired_net.lock().is_some() && held.is_some());
+        assert!(shared.pending_net.lock().is_none());
+    }
+
+    fn run(net: &mut NamModel, st: &mut (DcBlocker, DcBlocker, superduper_synth_core::dsp_blocks::Tilt, superduper_synth_core::dsp_blocks::Tilt), input: &[f32], mix: f32) -> Vec<f32> {
+        let mut out = vec![0.0; input.len()];
+        let (mut a, mut b, mut c, mut d, mut e) =
+            (SmoothedParam::new(0.0), SmoothedParam::new(3.0), SmoothedParam::new(0.0), SmoothedParam::new(mix), SmoothedParam::new(0.0));
+        process_stereo_mono_net(net, &mut st.0, &mut st.1, &mut st.2, &mut st.3, &mut a, &mut b, &mut c, &mut d, &mut e,
+            input, &mut out, None, 48_000.0, 0.0, 3.0, 0.0, mix, 0.0);
+        out
+    }
+
+    /// One NaN or Inf sample must not poison the plugin: later blocks stay finite and
+    /// still carry the signal.
+    #[test]
+    fn a_nan_input_sample_does_not_latch() {
+        let mut net = make_default_net();
+        let mut st = Default::default();
+        let mut x: Vec<f32> = (0..512).map(|i| (i as f32 * 0.06).sin() * 0.3).collect();
+        x[10] = f32::NAN;
+        x[20] = f32::INFINITY;
+        for mix in [1.0, 0.0] {
+            let y = run(&mut net, &mut st, &x, mix);
+            assert!(y.iter().all(|v| v.is_finite()), "non-finite output at mix {mix}");
+            let clean: Vec<f32> = (0..512).map(|i| (i as f32 * 0.06).sin() * 0.3).collect();
+            let y2 = run(&mut net, &mut st, &clean, mix);
+            assert!(y2.iter().all(|v| v.is_finite()));
+            assert!(y2.iter().map(|v| v.abs()).fold(0.0, f32::max) > 0.01, "signal gone after the NaN");
+        }
+    }
+
+    fn linear_nam(dir: &std::path::Path) -> std::path::PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let p = dir.join("tiny.nam");
+        std::fs::write(&p, r#"{"version":"0.5.0","architecture":"Linear","config":{"receptive_field":2,"bias":false},"weights":[0.5,0.25]}"#).unwrap();
+        p
+    }
+
+    /// The chosen model round-trips through the project state, and `activate` reuses it
+    /// instead of rebuilding the default.
+    #[test]
+    fn chosen_model_survives_state_and_reactivate() {
+        let dir = std::env::temp_dir().join(format!("sdsp-nam-state-{}", std::process::id()));
+        let path = linear_nam(&dir);
+        let a = PluginShared::new();
+        let (net, name, rate) = try_load_nam(&path).unwrap();
+        a.queue_model(net, name, Some(path.clone()), rate);
+        let json = a.save_state_json();
+
+        let b = PluginShared::new();
+        b.load_state_json(&json).unwrap();
+        assert_eq!(b.current_model_path.lock().as_deref(), Some(path.as_path()));
+        assert_eq!(*b.current_model_name.lock(), "tiny");
+        assert_eq!(b.startup_model().param_count(), 2, "activate must take the saved model");
+        // re-activate (sample-rate change): nothing pending, the file is reloaded
+        assert_eq!(b.startup_model().param_count(), 2);
+        assert_eq!(*b.current_model_name.lock(), "tiny");
+
+        // A project saved before the field existed still loads.
+        let old = r#"{"version":1,"params":[0.0,3.0,0.0,1.0,0.0],"bypass":false,"active_preset":0}"#;
+        let c = PluginShared::new();
+        c.load_state_json(old).unwrap();
+        assert!(c.current_model_path.lock().is_none());
+
+        // The file is gone on this machine: built-in sound, but the name says so and
+        // the path is kept for the next save.
+        std::fs::remove_file(&path).unwrap();
+        let d = PluginShared::new();
+        d.load_state_json(&json).unwrap();
+        assert!(d.current_model_name.lock().contains("not found"));
+        assert!(d.save_state_json().contains("tiny.nam"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The training rate is read from the file and a mismatch with the host is named.
+    #[test]
+    fn model_rate_is_read_and_mismatch_reported() {
+        let m: serde_json::Value = serde_json::json!({"sample_rate": 44100.0});
+        assert_eq!(model_sample_rate(Some(&m)), 44_100.0);
+        assert_eq!(model_sample_rate(None), DEFAULT_MODEL_RATE);
+        assert_eq!(model_sample_rate(Some(&serde_json::json!({"name": "x"}))), DEFAULT_MODEL_RATE);
+        assert!(rate_mismatch(48_000.0, 48_000.0).is_none());
+        let w = rate_mismatch(48_000.0, 44_100.0).unwrap();
+        assert!(w.contains("48.0") && w.contains("44.1") && w.contains("-8%"), "{w}");
+        assert!(rate_mismatch(48_000.0, 96_000.0).unwrap().contains("+100%"));
     }
 }

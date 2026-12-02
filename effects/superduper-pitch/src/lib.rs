@@ -33,6 +33,18 @@ pub const MODE_NAMES: [&str; 3] = ["Voice", "Track", "Auto"];
 /// Deliberately not shared with Tune's `Engine`: the two orders differ (Voice
 /// is 0 here, Auto is 0 there) because both are pinned by already-shipped
 /// param values (lesson 10).
+/// Bypass as the engine should see it. `PitchEngine`'s own `bypassed` flag
+/// copies input to output with no delay and stops feeding the engines, while
+/// the host keeps compensating the reported latency — the track would play
+/// ~57 ms early and replay stale audio on un-bypass. So bypass becomes Mix 0
+/// at unity: the latency-matched dry path, engines warm, Mix slewed (no click).
+pub fn bypass_as_dry(p: PitchParams) -> PitchParams {
+    if !p.bypassed {
+        return p;
+    }
+    PitchParams { pitch_st: 0.0, formant_st: 0.0, mix: 0.0, output_lin: 1.0, bypassed: false }
+}
+
 pub fn mode_from_param(v: f32) -> EngineMode {
     match v.round() as u32 {
         MODE_TRACK => EngineMode::Pvoc,
@@ -233,10 +245,12 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             output_lin: 10f32.powf(load(P_OUTPUT) / 20.0),
             bypassed: shared.bypass.load(Ordering::Relaxed),
         };
+        let params = bypass_as_dry(params);
         self.engine.set_mode(mode_from_param(load(P_MODE)));
 
-        // Bypass stays the DSP's own (params.bypassed): its latency delay keeps
-        // running, so bypass never moves PDC. The runner feeds the bus scope.
+        // Bypass runs the engine at Mix 0 (see `bypass_as_dry`): the dry path
+        // stays on the latency delay, so bypass never moves PDC, and both
+        // engines keep being fed. The runner feeds the bus scope.
         let (engine, keydet) = (&mut self.engine, &mut self.keydet);
         superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |_bypassed, read_l, write_l, r| {
             let read_r: &[f32] = r.as_ref().map_or(read_l, |(rr, _)| rr);

@@ -90,13 +90,30 @@ fn all_presets_in_range() {
     println!("{} presets validated", PRESETS.len());
 }
 
+/// Bypass keeps the latency the host compensates for: the output is the input
+/// delayed by `latency_samples()`, never the zero-delay copy that played the
+/// track ~57 ms early against PDC-compensated tracks.
 #[test]
-fn bypass_passes_through() {
-    let m = voice(150.0, 4096);
-    let (ol, _) = run(&m, &PitchParams { pitch_st: 7.0, formant_st: 0.0, mix: 1.0, output_lin: 1.0, bypassed: true });
-    for i in 0..m.len() {
-        assert!((ol[i] - m[i]).abs() < 1e-6, "bypass altered sample {i}");
+fn bypass_is_latency_delayed_dry() {
+    use superduper_pitch::{bypass_as_dry, PitchEngine};
+    let m = voice(150.0, (SR * 1.5) as usize);
+    let mut eng = PitchEngine::new(SR, 512);
+    let lat = eng.latency_samples() as usize;
+    let p = bypass_as_dry(PitchParams { pitch_st: 7.0, formant_st: 3.0, mix: 1.0, output_lin: 0.5, bypassed: true });
+    assert!(!p.bypassed);
+    let mut ol = vec![0.0f32; m.len()];
+    let mut or = vec![0.0f32; m.len()];
+    let mut i = 0;
+    while i < m.len() {
+        let end = (i + 512).min(m.len());
+        eng.process(&m[i..end], &m[i..end], &mut ol[i..end], &mut or[i..end], &p);
+        i = end;
     }
+    let mut worst = 0.0f32;
+    for k in lat + 4800..m.len() {
+        worst = worst.max((ol[k] - m[k - lat]).abs()).max((or[k] - m[k - lat]).abs());
+    }
+    assert!(worst < 1e-3, "bypass must be dry delayed by {lat} samples (worst err {worst})");
 }
 
 #[test]

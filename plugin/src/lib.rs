@@ -312,6 +312,13 @@ impl Default for PluginShared {
 
 impl<'a> clack_plugin::plugin::PluginShared<'a> for PluginShared {}
 
+impl Drop for PluginShared {
+    fn drop(&mut self) {
+        // The MCP server holds a raw pointer to the primary instance.
+        mcp_registry::unregister(self);
+    }
+}
+
 // ============================================================================
 // Main thread state
 // ============================================================================

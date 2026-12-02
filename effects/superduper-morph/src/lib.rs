@@ -275,6 +275,9 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         shared.scope.set_sample_rate(sr);
         slog!("activate sr={} max_frames={}", sr, cfg.max_frames_count);
         let mut engine = Box::new(MorphEngine::new(sr, shared.model.load()));
+        // The FFT (and so the latency) scales with the rate; CLAP lets the
+        // host read latency while the plugin is being activated.
+        shared.latency_samples.store(engine.latency() as u32, Ordering::Relaxed);
         engine.captured = shared.captured.load();
         Ok(Self {
             shared,

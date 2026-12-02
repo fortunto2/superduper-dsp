@@ -30,6 +30,21 @@ pub const HOP: usize = 512;
 // fires). Morph reports and aligns the dry path to the measured N; pinned by
 // tests/dsp_smoke.rs `morphing_toward_itself_is_transparent_and_aligned`.
 pub const LATENCY: usize = N;
+
+/// FFT length for a sample rate: N at 44.1/48 kHz, doubled per doubling of
+/// the rate so a bin stays ~21-23 Hz wide (a fixed 2048 is 47 Hz at 96 kHz
+/// and 94 Hz at 192 kHz — a 110 Hz voice's harmonics fall inside one Hann
+/// lobe and Harmonic mode smears). The latency in samples scales with it,
+/// so it stays ~43 ms in time; `MorphEngine::latency()` reports it.
+pub fn fft_size(sr: f32) -> usize {
+    if sr > 132_000.0 {
+        4 * N
+    } else if sr > 66_000.0 {
+        2 * N
+    } else {
+        N
+    }
+}
 /// Below this Morph the wet path crossfades into the delayed dry.
 const DRY_XFADE: f32 = 0.05;
 /// Per-hop smoothing of the bin gains (0 = none). ~20 ms.
@@ -112,21 +127,26 @@ pub struct MorphEngine {
     out_s: f32,
     coef: f32,
     fpb: f32,
+    /// Output delay in samples (the FFT length; `LATENCY` at 44.1/48 kHz).
+    latency: usize,
     /// Hops seen so far, saturating at `WARM_HOPS`.
     warm: u32,
 }
 
 impl MorphEngine {
     pub fn new(sr: f32, model: ModelTarget) -> Self {
-        let st = || StftProcessor::new(sr, N, HOP, 1);
-        let s0 = StftProcessor::new(sr, N, HOP, 2);
+        let n = fft_size(sr);
+        let hop = n / (N / HOP); // keep the N/4 hop, so WARM_HOPS still holds
+        let st = || StftProcessor::new(sr, n, hop, 1);
+        let s0 = StftProcessor::new(sr, n, hop, 2);
         let half = s0.half();
         let fpb = s0.freq_per_bin();
         Self {
             stft: [s0, st(), st()],
             yin: YinPitchTracker::new(sr, 55.0, 1000.0, 2048, 256, 150.0),
             yin_sc: YinPitchTracker::new(sr, 40.0, 1000.0, 2048, 256, 150.0),
-            dry: [LatencyDelay::new(LATENCY), LatencyDelay::new(LATENCY)],
+            dry: [LatencyDelay::new(n), LatencyDelay::new(n)],
+            latency: n,
             an: Analyzer::new(half, fpb),
             an_sc: Analyzer::new(half, fpb),
             frame: FrameAnalysis::default(),
@@ -146,6 +166,11 @@ impl MorphEngine {
             fpb,
             warm: 0,
         }
+    }
+
+    /// Reported latency in samples at this engine's sample rate.
+    pub fn latency(&self) -> usize {
+        self.latency
     }
 
     /// Back to the just-constructed state without allocating: the host's

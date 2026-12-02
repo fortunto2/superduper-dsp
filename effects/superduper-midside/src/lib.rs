@@ -25,6 +25,10 @@
 
 pub mod gui;
 pub mod presets;
+#[cfg(test)]
+mod bass_mono_tests;
+
+use superduper_synth_core::dsp_blocks::Biquad;
 
 use atomic_float::AtomicF32;
 use clack_common::utils::ClapId;
@@ -145,6 +149,22 @@ pub struct PluginMainThread<'a> {
 }
 impl<'a> clack_plugin::plugin::PluginMainThread<'a, PluginShared> for PluginMainThread<'a> {}
 
+/// One sample of the Mono Below side high-pass. Both stages run whatever the
+/// slope (the slope only picks the tap), so a slope switch never resumes a
+/// stage from frozen state; a non-finite side sample clears both instead of
+/// latching NaN into the recursive filters for good.
+#[inline]
+pub fn bass_mono_step(hp1: &mut Biquad, hp2: &mut Biquad, s: f32, slope24: bool) -> f32 {
+    if !s.is_finite() {
+        hp1.clear();
+        hp2.clear();
+        return 0.0;
+    }
+    let a = hp1.process(s);
+    let b = hp2.process(a);
+    if slope24 { b } else { a }
+}
+
 pub struct PluginAudioProcessor<'a> {
     shared: &'a PluginShared,
     smooth_width: SmoothedParam,
@@ -153,8 +173,8 @@ pub struct PluginAudioProcessor<'a> {
     smooth_output: SmoothedParam,
     /// HP on the SIDE channel for Mono Below. One biquad, mono — the side
     /// signal is a single lane by construction.
-    side_hp: superduper_synth_core::dsp_blocks::Biquad,
-    side_hp2: superduper_synth_core::dsp_blocks::Biquad,
+    side_hp: Biquad,
+    side_hp2: Biquad,
     side_hp_freq: f32,
     sample_rate: f32,
 }
@@ -211,9 +231,9 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let slope24 = load(P_MB_SLOPE) >= 0.5;
         // Coefficients follow the knob outside the sample loop; 20 Hz is the
         // audible floor, anything under it means "off".
-        // Both biquads always carry the same coefficients; the slope choice
-        // only decides how many stages the sample loop runs, so it needs no
-        // cached state. (If a second plugin ever wants this bass-mono block,
+        // Both biquads always carry the same coefficients and both always
+        // run (see `bass_mono_step`), so switching the slope finds the
+        // second stage's state current, not frozen minutes ago. (If a second plugin ever wants this bass-mono block,
         // lift THIS cache/cascade assembly into dsp_blocks, not just Biquad.)
         if mono_below_t < 20.0 {
             if self.side_hp_freq != 0.0 {
@@ -225,6 +245,13 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             self.side_hp.set_hpf(sr, mono_below_t, core::f32::consts::FRAC_1_SQRT_2);
             self.side_hp2.set_hpf(sr, mono_below_t, core::f32::consts::FRAC_1_SQRT_2);
             self.side_hp_freq = mono_below_t;
+        }
+
+        // Encode/Decode and bypass skip the filters: clear them so coming
+        // back to Width does not replay a stale low-frequency history.
+        if mode == 1 || mode == 2 || shared.bypass.load(Ordering::Relaxed) {
+            self.side_hp.clear();
+            self.side_hp2.clear();
         }
 
         superduper_synth_core::effect::run_ports(&**shared, &mut audio, |l_read, l_write, r| {
@@ -260,10 +287,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                         let m = (li + ri) * 0.5 * mid_lin;
                         let mut s = (li - ri) * 0.5 * side_lin * width;
                         if self.side_hp_freq > 0.0 {
-                            s = self.side_hp.process(s);
-                            if slope24 {
-                                s = self.side_hp2.process(s);
-                            }
+                            s = bass_mono_step(&mut self.side_hp, &mut self.side_hp2, s, slope24);
                         }
                         (m + s, m - s)
                     }

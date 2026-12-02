@@ -57,8 +57,18 @@ fn init_logging() {
     dbg_log(format_args!("=== plugin loaded ==="));
 }
 
+// Number of `dbg_log` calls so far. Tests use it to prove the audio-thread
+// paths (`process`, `flush`, `apply_param_events`) never log. Per thread, so
+// parallel tests that log from `PluginShared::new` don't count.
+thread_local! {
+    pub static LOG_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Takes a mutex and writes a file: main/worker threads only, never from
+/// `process()` / `AudioProcessor::flush` / `apply_param_events`.
 pub fn dbg_log(args: std::fmt::Arguments<'_>) {
     use std::io::Write;
+    LOG_CALLS.with(|c| c.set(c.get() + 1));
     if let Some(slot) = LOG_FILE.get() {
         if let Some(file) = slot.lock().as_mut() {
             let now = std::time::SystemTime::now()
@@ -442,6 +452,8 @@ pub struct PluginAudioProcessor<'a> {
 /// - id 1..=MAX_EFFECT_PARAMS → effect param at index `id - 1`
 ///
 /// Used by both the audio processor (process + flush) and the main thread (flush).
+/// Runs on the audio thread: no logging, no locks (`dbg_log` takes a mutex and
+/// writes a file).
 fn apply_param_events(shared: &PluginShared, events: &InputEvents) {
     for event in events {
         let Some(pv) = event.as_event::<ParamValueEvent>() else {
@@ -451,22 +463,18 @@ fn apply_param_events(shared: &PluginShared, events: &InputEvents) {
         let value = pv.value() as f32;
         if id == gain_clap_id() {
             shared.gain_db.store(value, Ordering::Relaxed);
-            let count = shared.events_seen.fetch_add(1, Ordering::Relaxed) + 1;
-            dlog!("ParamValueEvent #{}: gain → {:+.2} dB", count, value);
+            shared.events_seen.fetch_add(1, Ordering::Relaxed);
         } else if id == reload_clap_id() {
             // Treat any non-zero value as "user pressed the button".
             // Main thread will pick up the flag and call slot.swap().
             if value > 0.5 {
                 shared.reload_requested.store(true, Ordering::Release);
-                dlog!("ParamValueEvent: Reload pressed");
             }
         } else if id == effect_select_clap_id() {
             let idx = value.round() as i32;
             shared.effect_load_pending.store(idx, Ordering::Release);
-            dlog!("ParamValueEvent: Effect select → {}", idx);
         } else if let Some(idx) = effect_param_index(id) {
             shared.effect_params[idx].store(value, Ordering::Relaxed);
-            dlog!("ParamValueEvent: effect[{}] → {:+.4}", idx, value);
         }
     }
 }
@@ -512,18 +520,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             // idempotent, so a few redundant syncs are fine.
         }
 
-        let n = self.shared.process_calls.fetch_add(1, Ordering::Relaxed) + 1;
-        // Log every 1024 calls (≈22s at 48kHz/512). Cheap atomic increment.
-        if n.is_multiple_of(1024) {
-            let events_len = events.input.len();
-            dlog!(
-                "process #{}: events.len={}, events_seen={}, gain_db={:+.2}",
-                n,
-                events_len,
-                self.shared.events_seen.load(Ordering::Relaxed),
-                self.shared.gain_db.load(Ordering::Relaxed),
-            );
-        }
+        // Counter only; no logging here (dbg_log locks a mutex + writes a file).
+        self.shared.process_calls.fetch_add(1, Ordering::Relaxed);
         apply_param_events(self.shared, events.input);
 
         // If a Reload / Effect-select / watcher swap is pending, poke the
@@ -874,7 +872,6 @@ impl PluginAudioPortsImpl for PluginMainThread<'_> {
 
 impl PluginAudioProcessorParams for PluginAudioProcessor<'_> {
     fn flush(&mut self, input_events: &InputEvents, _output_events: &mut OutputEvents) {
-        dlog!("AudioProcessor::flush: {} events", input_events.len());
         apply_param_events(self.shared, input_events);
     }
 }
@@ -914,6 +911,29 @@ mod tests {
         s.gain_db.store(-24.0, Ordering::Relaxed);
         let g = s.gain_linear();
         assert!(g < 0.07 && g > 0.06, "-24 dB ≈ 0.063, got {g}");
+    }
+
+    #[test]
+    fn apply_param_events_never_logs() {
+        use clack_common::events::Pckn;
+        use clack_common::events::event_types::ParamValueEvent;
+        use clack_common::utils::Cookie;
+        let s = PluginShared::new();
+        let ev = |id: u32, v: f64| {
+            ParamValueEvent::new(0, ClapId::new(id), Pckn::new(0u16, 0u16, 0u16, 0u32), v, Cookie::empty())
+        };
+        let evs = [
+            ev(PARAM_GAIN_ID, -3.0),
+            ev(1, 0.25),
+            ev(reload_clap_id().get(), 1.0),
+            ev(effect_select_clap_id().get(), 0.0),
+        ];
+        let before = LOG_CALLS.with(|c| c.get());
+        apply_param_events(&s, &InputEvents::from_buffer(&evs));
+        let after = LOG_CALLS.with(|c| c.get());
+        assert_eq!(after, before, "apply_param_events logged on the audio path");
+        assert_eq!(s.gain_db.load(Ordering::Relaxed), -3.0);
+        assert_eq!(s.effect_params[0].load(Ordering::Relaxed), 0.25);
     }
 
     #[test]

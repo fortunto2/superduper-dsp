@@ -27,11 +27,17 @@
 //! All sample-position constants are quoted at Dattorro's 29.761 kHz reference
 //! rate (Lexicon Tape) and scaled at runtime by `sr / 29761` × `size`.
 
-// Buffer sizes — sized for SR up to 96 kHz with Size up to 1.5×, plus headroom
-// for modulation. 16384 is comfortably bigger than 4453 × (96000/29761) × 1.5
-// ≈ 10780.
-const TANK_BUF: usize = 16384;
-const AP_BUF: usize = 4096;
+// Buffer sizes — sized for SR up to 192 kHz with Size up to 1.5×, plus
+// headroom for modulation. Worst cases: tank 4453 × (192000/29761) × 1.5
+// ≈ 43 090 (and the 3627-sample output tap) → 65536; allpass 2656 × 9.68
+// + 8 × 9.68 excursion ≈ 25 780 → 32768. (The old 16384 / 4096 came from a
+// miscalculated 10 780: AP2-R clamped at 48 kHz above Size 0.96, so the
+// large-Size presets ran with a truncated allpass and SR-dependent decay.)
+// Heap-allocated (`Box<[f32]>`): ~2 MB per instance, built in activate().
+pub(crate) const TANK_BUF: usize = 65536;
+pub(crate) const AP_BUF: usize = 32768;
+
+fn zeroed(n: usize) -> Box<[f32]> { vec![0.0; n].into_boxed_slice() }
 
 // Dattorro's published lengths at 29.761 kHz.
 const DIFF_LENS: [f32; 4] = [142.0, 107.0, 379.0, 277.0];
@@ -72,6 +78,7 @@ const MOD_EXCURSION: f32 = 8.0;
 /// Requires `1.0 <= d <= cap - 3` so the four taps stay inside the buffer.
 #[inline]
 fn lagrange3_read(buf: &[f32], write_idx: usize, cap: usize, d: f32) -> f32 {
+    debug_assert!(d <= (cap - 3) as f32, "tap {d} past buffer {cap}: a length would be truncated");
     let d = d.max(1.0).min((cap - 3) as f32);
     let d_int = d as usize;
     let frac = d - d_int as f32;
@@ -88,13 +95,13 @@ fn lagrange3_read(buf: &[f32], write_idx: usize, cap: usize, d: f32) -> f32 {
 }
 
 struct Allpass {
-    buf: [f32; AP_BUF],
+    buf: Box<[f32]>,
     idx: usize,
 }
 
 impl Default for Allpass {
     fn default() -> Self {
-        Self { buf: [0.0; AP_BUF], idx: 0 }
+        Self { buf: zeroed(AP_BUF), idx: 0 }
     }
 }
 
@@ -123,13 +130,13 @@ impl Allpass {
 }
 
 struct ModAllpass {
-    buf: [f32; AP_BUF],
+    buf: Box<[f32]>,
     idx: usize,
 }
 
 impl Default for ModAllpass {
     fn default() -> Self {
-        Self { buf: [0.0; AP_BUF], idx: 0 }
+        Self { buf: zeroed(AP_BUF), idx: 0 }
     }
 }
 
@@ -150,13 +157,13 @@ impl ModAllpass {
 }
 
 struct Delay {
-    buf: Box<[f32; TANK_BUF]>,
+    buf: Box<[f32]>,
     idx: usize,
 }
 
 impl Default for Delay {
     fn default() -> Self {
-        Self { buf: Box::new([0.0; TANK_BUF]), idx: 0 }
+        Self { buf: zeroed(TANK_BUF), idx: 0 }
     }
 }
 
@@ -173,7 +180,7 @@ impl Delay {
     /// Lagrange-3 (vs linear) preserves the reverb's HF content over the
     /// long feedback loop — see `lagrange3_read` for the rationale.
     fn tap(&self, offset: f32) -> f32 {
-        lagrange3_read(self.buf.as_slice(), self.idx, TANK_BUF, offset)
+        lagrange3_read(&self.buf, self.idx, TANK_BUF, offset)
     }
 }
 
@@ -267,9 +274,36 @@ pub struct PlateParams {
 }
 
 impl PlateState {
+    /// Zero every buffer and filter state in place — no allocation, safe on
+    /// the audio thread (CLAP `reset()`, un-bypass, non-finite recovery).
+    pub fn clear(&mut self) {
+        self.dc = Default::default();
+        self.bandwidth_lp = 0.0;
+        for ap in self.diff.iter_mut() { ap.buf.fill(0.0); ap.idx = 0; }
+        for ap in [&mut self.tank_l_ap2, &mut self.tank_r_ap2] { ap.buf.fill(0.0); ap.idx = 0; }
+        for ap in [&mut self.tank_l_mod_ap, &mut self.tank_r_mod_ap] { ap.buf.fill(0.0); ap.idx = 0; }
+        for d in [&mut self.tank_l_delay1, &mut self.tank_l_delay2, &mut self.tank_r_delay1, &mut self.tank_r_delay2] {
+            d.buf.fill(0.0);
+            d.idx = 0;
+        }
+        self.tank_l_damp_lp = 0.0;
+        self.tank_r_damp_lp = 0.0;
+        self.cross_l_to_r = 0.0;
+        self.cross_r_to_l = 0.0;
+        self.lfo_l_phase = 0.0;
+        self.lfo_r_phase = 0.0;
+        self.predelay_l.fill(0.0);
+        self.predelay_r.fill(0.0);
+        self.predelay_idx = 0;
+    }
+
     /// Process one stereo sample. Returns (wet_l, wet_r). Caller mixes with dry.
     #[inline]
     pub fn process_sample(&mut self, in_l: f32, in_r: f32, p: PlateParams) -> (f32, f32) {
+        // A non-finite sample would latch in the feedback tank forever
+        // (NaN × decay is NaN), so it enters as silence.
+        let in_l = if in_l.is_finite() { in_l } else { 0.0 };
+        let in_r = if in_r.is_finite() { in_r } else { 0.0 };
         let scale = (p.sr / REF_SR) * p.size;
 
         // ---- Pre-delay ----
@@ -381,7 +415,75 @@ impl PlateState {
         // Dattorro normalises by ~0.6, then we leave headroom for downstream
         // mixing. Empirically this lands around -3 dBFS at unity decay so the
         // wet signal isn't disproportionately louder than dry.
+        // Last line of defence (a non-finite param): flush the tank rather
+        // than recirculate NaN until the next activate().
+        if !(out_l.is_finite() && out_r.is_finite()) {
+            self.clear();
+            return (0.0, 0.0);
+        }
         (out_l * 0.6, out_r * 0.6)
     }
 }
 
+
+#[cfg(test)]
+mod buffer_tests {
+    use super::*;
+
+    /// Every length the plate asks for fits its buffer at Size 1.5 up to
+    /// 192 kHz — no silent clamp, so tank ratios do not depend on the rate.
+    #[test]
+    fn longest_lengths_fit_at_192k_size_max() {
+        let scale = (192_000.0 / REF_SR) * 1.5;
+        let tank = [TANK_DELAY1_L, TANK_DELAY1_R, TANK_DELAY2_L, TANK_DELAY2_R, 3627.0];
+        for len in tank {
+            assert!(len * scale <= (TANK_BUF - 3) as f32, "tank {len} × {scale} > {TANK_BUF}");
+        }
+        let ap = [TANK_AP2_L, TANK_AP2_R, TANK_MOD_LEN_L, TANK_MOD_LEN_R, DIFF_LENS[2]];
+        for len in ap {
+            let need = (len + MOD_EXCURSION) * scale;
+            assert!(need <= (AP_BUF - 3) as f32, "allpass {len} × {scale} > {AP_BUF}");
+        }
+    }
+
+    /// One NaN / Inf input used to poison the tank until deactivate.
+    #[test]
+    fn non_finite_input_does_not_latch() {
+        let mut st = Box::new(PlateState::default());
+        let p = PlateParams { sr: 48_000.0, size: 0.7, decay: 0.9, damp: 0.3, bandwidth: 0.9, predelay_ms: 5.0, modulation: 0.3 };
+        st.process_sample(f32::NAN, f32::INFINITY, p);
+        let mut last = (0.0, 0.0);
+        for i in 0..48_000 {
+            let x = if i % 4800 == 0 { 0.5 } else { 0.0 };
+            last = st.process_sample(x, x, p);
+            assert!(last.0.is_finite() && last.1.is_finite(), "NaN at sample {i}");
+        }
+        assert!(last.0 != 0.0 || last.1 != 0.0, "tank went dead");
+    }
+
+    /// clear() silences a ringing tank.
+    #[test]
+    fn clear_silences_the_tail() {
+        let mut st = Box::new(PlateState::default());
+        let p = PlateParams { sr: 48_000.0, size: 0.7, decay: 0.9, damp: 0.3, bandwidth: 0.9, predelay_ms: 5.0, modulation: 0.3 };
+        for i in 0..24_000 { let x = if i < 100 { 0.5 } else { 0.0 }; st.process_sample(x, x, p); }
+        st.clear();
+        for _ in 0..24_000 {
+            let (l, r) = st.process_sample(0.0, 0.0, p);
+            assert_eq!((l, r), (0.0, 0.0));
+        }
+    }
+
+    /// Run the real path at the worst case; the debug_assert in
+    /// `lagrange3_read` trips on any truncated tap.
+    #[test]
+    fn plate_runs_at_192k_size_max_without_truncation() {
+        let mut st = Box::new(PlateState::default());
+        let p = PlateParams { sr: 192_000.0, size: 1.5, decay: 0.9, damp: 0.3, bandwidth: 0.9, predelay_ms: 10.0, modulation: 1.0 };
+        for i in 0..2000 {
+            let x = if i == 0 { 1.0 } else { 0.0 };
+            let (l, r) = st.process_sample(x, x, p);
+            assert!(l.is_finite() && r.is_finite());
+        }
+    }
+}

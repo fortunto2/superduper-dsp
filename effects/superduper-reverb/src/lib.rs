@@ -13,6 +13,8 @@ pub mod key;
 pub mod presets;
 #[cfg(test)]
 mod key_tests;
+#[cfg(test)]
+mod fix_tests;
 pub use plate::{PlateParams, PlateState};
 
 use atomic_float::AtomicF32;
@@ -209,6 +211,28 @@ pub struct PluginAudioProcessor<'a> {
     // `activate` so the audio thread never touches the allocator.
     sc: SidechainSnapshot,
     sample_rate: f32,
+    /// Bypass state of the previous block — the un-bypass edge clears the
+    /// tank so a tail frozen while bypassed does not resume.
+    was_bypassed: bool,
+}
+
+impl PluginAudioProcessor<'_> {
+    /// Silence every tail and envelope and snap the smoothers to the current
+    /// params. No allocation: buffers are zeroed in place.
+    fn clear_state(&mut self) {
+        self.state.clear();
+        self.ducker = plate::Ducker::default();
+        self.key = key::KeyEnvelope::default();
+        let load = |i: usize| self.shared.params[i].load(Ordering::Relaxed);
+        self.smooth_mix = SmoothedParam::new(load(P_MIX));
+        self.smooth_width = SmoothedParam::new(load(P_WIDTH));
+        self.smooth_duck = SmoothedParam::new(load(P_DUCK_AMOUNT));
+        self.smooth_size = SmoothedParam::new(load(P_SIZE));
+        self.smooth_decay = SmoothedParam::new(load(P_DECAY));
+        self.smooth_damp = SmoothedParam::new(load(P_DAMP));
+        self.smooth_predelay = SmoothedParam::new(load(P_PREDELAY));
+        self.smooth_mod = SmoothedParam::new(load(P_MOD));
+    }
 }
 
 // Resolve each channel into (read_slice, write_slice). For InPlace we
@@ -293,7 +317,7 @@ fn stereo_process(
             };
 
             let dry = *inp;
-            let key_l = sc.map(|(s, _)| s.get(i).copied().unwrap_or(0.0)).unwrap_or(dry);
+            let key_l = finite(sc.map(|(s, _)| s.get(i).copied().unwrap_or(0.0)).unwrap_or(dry));
             let duck_gain = ducker.process(
                 key_l, key_l, sr,
                 duck_amount_db, duck_attack_ms, duck_release_ms,
@@ -341,6 +365,8 @@ fn stereo_process(
             Some((sl, scr)) => (sl.get(i).copied().unwrap_or(0.0), scr.get(i).copied().unwrap_or(0.0)),
             None => (dl, dr),
         };
+        // A NaN key would latch the Ducker envelope (and the wet gain) forever.
+        let (key_l, key_r) = (finite(key_l), finite(key_r));
         let duck_gain = ducker.process(
             key_l, key_r, sr,
             duck_amount_db, duck_attack_ms, duck_release_ms,
@@ -358,16 +384,41 @@ fn stereo_process(
     }
 }
 
+#[inline]
+fn finite(x: f32) -> f32 { if x.is_finite() { x } else { 0.0 } }
+
 /// Thin wrapper around the shared CLAP helper that takes our typed PluginShared.
 fn apply_param_events(shared: &PluginShared, events: &InputEvents) {
     superduper_dsp_sdk::clap_helpers::apply_param_events(&shared.params, events);
     for event in events {
         if let Some(core) = event.as_core_event() {
             if let clack_plugin::events::spaces::CoreEventSpace::Transport(t) = core {
-                shared.host_bpm.store(t.tempo as f32, Ordering::Relaxed);
+                store_host_tempo(shared, t);
             }
         }
     }
+}
+
+/// The host tempo a transport carries, if it carries one (HAS_TEMPO, finite,
+/// positive). A transport without tempo has `tempo == 0`, which used to be
+/// stored and read back as 20 BPM.
+pub(crate) fn host_tempo(flags: clack_plugin::events::event_types::TransportFlags, tempo: f64) -> Option<f32> {
+    use clack_plugin::events::event_types::TransportFlags;
+    (flags.contains(TransportFlags::HAS_TEMPO) && tempo.is_finite() && tempo > 0.0).then_some(tempo as f32)
+}
+
+fn store_host_tempo(shared: &PluginShared, t: &clack_plugin::events::event_types::TransportEvent) {
+    if let Some(bpm) = host_tempo(t.flags, t.tempo) {
+        shared.host_bpm.store(bpm, Ordering::Relaxed);
+    }
+}
+
+/// Synced pre-delay in ms. Capped at 1 s (the predelay ring holds 2 s at
+/// 48 kHz; `process_sample` clamps to the ring at higher rates). The old cap
+/// of 200 ms pinned every division from 1/8 at 120 BPM upward to 200 ms.
+pub(crate) fn sync_predelay_ms(div: u32, bpm: f32) -> f32 {
+    let hz = superduper_synth_core::dsp_blocks::sync_division_hz(div, bpm);
+    (1000.0 / hz.max(0.5)).clamp(0.0, 1000.0)
 }
 
 impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMainThread<'a>>
@@ -410,7 +461,13 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             key: key::KeyEnvelope::default(),
             sc: SidechainSnapshot::new(max_frames),
             sample_rate: audio_config.sample_rate as f32,
+            was_bypassed: false,
         })
+    }
+
+    /// Host reset (stop, relocate, render start): no tail from before.
+    fn reset(&mut self) {
+        self.clear_state();
     }
 
     fn process(
@@ -423,6 +480,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // scope) and the port walk live in synth-core::effect.
         let shared = self.shared;
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
+        // Hosts deliver tempo in process.transport, not as events.
+        if let Some(t) = process.transport { store_host_tempo(shared, t); }
+        let bypassed = shared.bypass.load(Ordering::Relaxed);
+        if self.was_bypassed && !bypassed { self.clear_state(); }
+        self.was_bypassed = bypassed;
 
         let size_target = shared.params[P_SIZE].load(Ordering::Relaxed);
         let freeze_on = shared.params[P_FREEZE].load(Ordering::Relaxed) >= 0.5;
@@ -440,8 +502,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let predelay_target = if pd_sync_on {
             let div = shared.params[P_PD_DIV].load(Ordering::Relaxed) as u32;
             let bpm = shared.host_bpm.load(Ordering::Relaxed);
-            let hz = superduper_synth_core::dsp_blocks::sync_division_hz(div, bpm);
-            (1000.0 / hz.max(0.5)).clamp(0.0, 200.0)
+            sync_predelay_ms(div, bpm)
         } else {
             shared.params[P_PREDELAY].load(Ordering::Relaxed)
         };

@@ -22,7 +22,7 @@ pub static PRESETS: &[Preset] = &[
         (P_RESO, 0.55),            // touch of squelch
         (P_DRIVE, 0.0),
         (P_LFO_SYNC, 1.0),
-        (P_LFO_DIV, 1.0),          // 1/1 — one cycle per bar; tap to 8 for slower
+        (P_LFO_DIV, 0.0),          // 1/1 — one cycle per bar (index 0 in sync_division_label)
         (P_LFO_SHP, 0.0),          // sine
         (P_LFO_DPT, -36.0),        // ramp DOWN three octaves
         (P_MIX, 1.0),
@@ -38,7 +38,7 @@ pub static PRESETS: &[Preset] = &[
         (P_DRIVE, 0.35),
         (P_DRV_TYPE, 3.0),         // Tube — asymmetric, 2nd harmonic
         (P_LFO_SYNC, 1.0),
-        (P_LFO_DIV, 3.0),          // 1/2
+        (P_LFO_DIV, 2.0),          // 1/2
         (P_LFO_SHP, 0.0),
         (P_LFO_DPT, -20.0),
         (P_MIX, 1.0),
@@ -105,7 +105,7 @@ pub static PRESETS: &[Preset] = &[
         (P_DRIVE, 0.4),
         (P_DRV_TYPE, 3.0),         // Tube
         (P_LFO_SYNC, 1.0),
-        (P_LFO_DIV, 6.0),          // 1/8
+        (P_LFO_DIV, 7.0),          // 1/8
         (P_LFO_SHP, 3.0),          // square
         (P_LFO_DPT, 30.0),
         (P_MIX, 1.0),
@@ -135,5 +135,26 @@ pub fn apply(shared: &crate::SharedParamsInner, preset: &Preset) {
         if let Some(d) = shared.dirty_params.get(i) {
             d.store(true, Ordering::Relaxed);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PRESETS;
+    use crate::P_LFO_DIV;
+    use superduper_synth_core::dsp_blocks::sync_division_label;
+
+    fn div_of(name: &str) -> &'static str {
+        let p = PRESETS.iter().find(|p| p.name == name).expect(name);
+        sync_division_label(p.values[P_LFO_DIV].round() as u32)
+    }
+
+    /// The division a preset names or documents is the one it plays
+    /// (review 2026-12-02, filter presets.rs:25).
+    #[test]
+    fn preset_divisions_match_their_names() {
+        assert_eq!(div_of("DP Sweep 8-bar (Master)"), "1/1");
+        assert_eq!(div_of("French House Squelch"), "1/2");
+        assert_eq!(div_of("Wobble Bass (Square 1/8)"), "1/8");
     }
 }

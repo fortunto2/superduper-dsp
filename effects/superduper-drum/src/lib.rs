@@ -410,98 +410,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             }
         }
 
-        // Walk the event stream — drum-map keys trigger voices, anything
-        // else passes through to the note output (when enabled). We
-        // process events between renders so each block is one batch.
-        for batch in events.input.batch() {
-            for ev in batch.events() {
-                if let Some(core) = ev.as_core_event() {
-                    match core {
-                        CoreEventSpace::NoteOn(n) => {
-                            let key = match n.key() {
-                                Match::Specific(k) => k as u8,
-                                Match::All => continue,
-                            };
-                            let velocity = n.velocity().clamp(0.0, 1.0) as f32;
-                            // No logging on this path: slog! takes a mutex and
-                            // writes to a file, and a 16th-note hat pattern is
-                            // ~9 events a second. sdk/src/log.rs says outright
-                            // that it is not RT-safe.
-                            let voice = note_to_voice_with(note_map, key);
-                            if let Some(voice) = voice {
-                                self.trigger(voice, velocity);
-                            } else if note_passthrough {
-                                self.shared.pads.note_hist[key as usize % 12].fetch_add(1, Ordering::Relaxed);
-                                // Forward — same timing, same channel, same key.
-                                let fwd = NoteOnEvent::new(
-                                    n.header().time(),
-                                    Pckn::new(0u16, 0u16, key as u16, 0u32),
-                                    velocity as f64,
-                                );
-                                let _ = events.output.try_push(&fwd);
-                            }
-                        }
-                        CoreEventSpace::NoteOff(n) => {
-                            // Drums don't sustain — only forward off events
-                            // for non-drum keys so chained synths release.
-                            let key = match n.key() {
-                                Match::Specific(k) => k as u8,
-                                _ => continue,
-                            };
-                            if note_to_voice_with(note_map, key).is_none() && note_passthrough {
-                                let fwd = NoteOffEvent::new(
-                                    n.header().time(),
-                                    Pckn::new(0u16, 0u16, key as u16, 0u32),
-                                    1.0,
-                                );
-                                let _ = events.output.try_push(&fwd);
-                            }
-                        }
-                        CoreEventSpace::Midi(m) => {
-                            // Raw MIDI 1.0 path. Status 0x90 = NoteOn,
-                            // 0x80 = NoteOff. Anything else (CC, PB, …)
-                            // passes through verbatim.
-                            let data = m.data();
-                            let status = data[0] & 0xF0;
-                            match status {
-                                0x90 if data[2] > 0 => {
-                                    let key = data[1];
-                                    let vel = data[2] as f32 / 127.0;
-                                    if let Some(voice) = note_to_voice_with(note_map, key) {
-                                        self.trigger(voice, vel);
-                                    } else if note_passthrough {
-                                        self.shared.pads.note_hist[key as usize % 12].fetch_add(1, Ordering::Relaxed);
-                                        let fwd = NoteOnEvent::new(
-                                            m.header().time(),
-                                            Pckn::new(0u16, 0u16, key as u16, 0u32),
-                                            vel as f64,
-                                        );
-                                        let _ = events.output.try_push(&fwd);
-                                    }
-                                }
-                                0x90 | 0x80 => {
-                                    let key = data[1];
-                                    if note_to_voice_with(note_map, key).is_none() && note_passthrough {
-                                        let fwd = NoteOffEvent::new(
-                                            m.header().time(),
-                                            Pckn::new(0u16, 0u16, key as u16, 0u32),
-                                            1.0,
-                                        );
-                                        let _ = events.output.try_push(&fwd);
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-
-        // Now render audio for the whole block. Drums don't react to
-        // events mid-block (one-shot voices), so a single render pass
-        // per block is correct + cheap.
+        // Sample-accurate: render up to each event batch, then fire its hits.
+        // Rendering the whole block after all events put every hit on frame 0
+        // (quantised to the host buffer, and drifting against the forwarded
+        // notes, which kept their time).
+        let mut handled = false;
         for mut port_pair in &mut audio {
             let Some(channel_pairs) = port_pair.channels()?.into_f32() else { continue };
             // Take the two channels straight off the iterator. This used to
@@ -513,13 +426,35 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 continue;
             };
             let frames = out_l.len().min(out_r.len());
-
-            if bypassed {
-                for i in 0..frames { out_l[i] = 0.0; out_r[i] = 0.0; }
+            if handled {
+                out_l[..frames].fill(0.0);
+                out_r[..frames].fill(0.0);
                 continue;
             }
-
-            self.render_block(out_l, out_r, frames, sr);
+            handled = true;
+            for batch in events.input.batch() {
+                for ev in batch.events() {
+                    if let Some(core) = ev.as_core_event() {
+                        self.handle_event(core, note_map, note_passthrough, events.output);
+                    }
+                }
+                let start = batch.first_sample().min(frames);
+                let end = batch.next_batch_first_sample().unwrap_or(frames).min(frames);
+                if end <= start { continue; }
+                if bypassed {
+                    out_l[start..end].fill(0.0);
+                    out_r[start..end].fill(0.0);
+                } else {
+                    self.render_block(&mut out_l[start..end], &mut out_r[start..end], end - start, sr);
+                }
+            }
+        }
+        if !handled {
+            for ev in events.input {
+                if let Some(core) = ev.as_core_event() {
+                    self.handle_event(core, note_map, note_passthrough, events.output);
+                }
+            }
         }
 
         Ok(ProcessStatus::Continue)
@@ -527,6 +462,90 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 }
 
 impl<'a> PluginAudioProcessor<'a> {
+    /// One note / MIDI event: drum-map keys trigger voices, anything else
+    /// passes through to the note output (when enabled), keeping its time.
+    fn handle_event(&mut self, core: CoreEventSpace<'_>, note_map: NoteMap, note_passthrough: bool, output: &mut OutputEvents) {
+        match core {
+            CoreEventSpace::NoteOn(n) => {
+                let key = match n.key() {
+                    Match::Specific(k) => k as u8,
+                    Match::All => return,
+                };
+                let velocity = n.velocity().clamp(0.0, 1.0) as f32;
+                // No logging on this path: slog! takes a mutex and
+                // writes to a file, and a 16th-note hat pattern is
+                // ~9 events a second. sdk/src/log.rs says outright
+                // that it is not RT-safe.
+                let voice = note_to_voice_with(note_map, key);
+                if let Some(voice) = voice {
+                    self.trigger(voice, velocity);
+                } else if note_passthrough {
+                    self.shared.pads.note_hist[key as usize % 12].fetch_add(1, Ordering::Relaxed);
+                    // Forward — same timing, same channel, same key.
+                    let fwd = NoteOnEvent::new(
+                        n.header().time(),
+                        Pckn::new(0u16, 0u16, key as u16, 0u32),
+                        velocity as f64,
+                    );
+                    let _ = output.try_push(&fwd);
+                }
+            }
+            CoreEventSpace::NoteOff(n) => {
+                // Drums don't sustain — only forward off events
+                // for non-drum keys so chained synths release.
+                let key = match n.key() {
+                    Match::Specific(k) => k as u8,
+                    _ => return,
+                };
+                if note_to_voice_with(note_map, key).is_none() && note_passthrough {
+                    let fwd = NoteOffEvent::new(
+                        n.header().time(),
+                        Pckn::new(0u16, 0u16, key as u16, 0u32),
+                        1.0,
+                    );
+                    let _ = output.try_push(&fwd);
+                }
+            }
+            CoreEventSpace::Midi(m) => {
+                // Raw MIDI 1.0 path. Status 0x90 = NoteOn,
+                // 0x80 = NoteOff. Anything else (CC, PB, …)
+                // passes through verbatim.
+                let data = m.data();
+                let status = data[0] & 0xF0;
+                match status {
+                    0x90 if data[2] > 0 => {
+                        let key = data[1];
+                        let vel = data[2] as f32 / 127.0;
+                        if let Some(voice) = note_to_voice_with(note_map, key) {
+                            self.trigger(voice, vel);
+                        } else if note_passthrough {
+                            self.shared.pads.note_hist[key as usize % 12].fetch_add(1, Ordering::Relaxed);
+                            let fwd = NoteOnEvent::new(
+                                m.header().time(),
+                                Pckn::new(0u16, 0u16, key as u16, 0u32),
+                                vel as f64,
+                            );
+                            let _ = output.try_push(&fwd);
+                        }
+                    }
+                    0x90 | 0x80 => {
+                        let key = data[1];
+                        if note_to_voice_with(note_map, key).is_none() && note_passthrough {
+                            let fwd = NoteOffEvent::new(
+                                m.header().time(),
+                                Pckn::new(0u16, 0u16, key as u16, 0u32),
+                                1.0,
+                            );
+                            let _ = output.try_push(&fwd);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn swap_in_samples(&mut self) {
         for pad in 0..pads::PADS {
             if let Some(old) = self.graveyard[pad].take() { self.retire(pad, old); }

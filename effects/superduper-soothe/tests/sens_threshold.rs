@@ -72,3 +72,15 @@ fn a_real_resonance_is_still_cut() {
     let worst = e.cut_db().iter().fold(0.0f32, |m, &c| m.min(c));
     assert!(worst < -3.0, "a 2 kHz resonance was cut only {worst} dB");
 }
+
+/// Output is a trim on the whole output, Mix 0 included (review minor,
+/// soothe lib.rs:508 — it scaled only the wet part).
+#[test]
+fn output_trim_applies_at_mix_zero() {
+    let mut e = Engine::new(SR, 300.0, 10_000.0, 5.0, 6.0, -6.0, 0.0, -6.0);
+    let p = BlockParams { amount: 6.0, sens: -6.0, mix: 0.0, output_db: -6.0, ratio: 0.7, attack_ms: 5.0, release_ms: 80.0 };
+    let x = noise(SR as usize / 4, 0.3);
+    let y = render(&mut e, &p, &x);
+    let g = 20.0 * (rms(&y) / rms(&x)).log10();
+    assert!((g + 6.0).abs() < 0.1, "Mix 0, Output -6 dB measured {g:+.2} dB");
+}

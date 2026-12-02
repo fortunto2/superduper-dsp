@@ -829,12 +829,11 @@ impl Vocoder {
     ) {
         let n = in_l.len().min(out_l.len());
 
-        if p.bypassed {
-            out_l[..n].copy_from_slice(&in_l[..n]);
-            let rn = n.min(in_r.len()).min(out_r.len());
-            out_r[..rn].copy_from_slice(&in_r[..rn]);
-            return;
-        }
+        // Bypass does NOT return early: the host keeps compensating
+        // STFT_LATENCY, so a zero-delay copy played the track 43 ms early and
+        // froze the delay lines (stale audio on un-bypass). Bypass is Mix 0 —
+        // the latency-matched dry, slewed by `sm_mix`, everything kept running.
+        let mix_target = if p.bypassed { 0.0 } else { p.mix };
 
         // Re-tune the banks only when Band Count or Formant Shift moves.
         let want_bands = p.band_count.clamp(2, MAX_BANDS);
@@ -954,7 +953,7 @@ impl Vocoder {
 
             let unvoiced = self.sm_unvoiced.step(p.unvoiced, sr);
             let drive_amt = self.sm_drive.step(p.drive, sr);
-            let mix = self.sm_mix.step(p.mix, sr);
+            let mix = self.sm_mix.step(mix_target, sr);
             let out_lin = self.sm_output.step(p.output_lin, sr);
 
             // ---- Dry, delayed by STFT_LATENCY so both modes align to the same

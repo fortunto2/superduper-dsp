@@ -1,3 +1,9 @@
+> **Handoff (parked 2026-12-02)**
+> State: 9/9 confirmed findings fixed on `fortunto2/dspfix-g`, rebased on origin/main, pushed; not merged.
+> Green before rebase: audio2midi release (unit 13, e2e 1, quality 2), granular + nam debug (all, snapshots unchanged).
+> Left: re-run the checks on the rebased branch, then fast-forward main. Follow-ups: synth-core granular feedback tanh/NaN guard; NAM resampler.
+> Next: `CARGO_TARGET_DIR=$PWD/target cargo test --release -p superduper-audio2midi -p superduper-granular -p superduper-nam -j2 --no-fail-fast`
+
 # Fix report — worktree dspfix-g (2026-12-02)
 
 Scope: superduper-audio2midi, superduper-granular, superduper-stretch, superduper-nam.

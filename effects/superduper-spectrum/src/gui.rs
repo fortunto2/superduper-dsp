@@ -41,6 +41,27 @@ const MIN_DB: f32 = -90.0;
 const MAX_DB: f32 = 0.0;
 const MIN_HZ: f32 = 20.0;
 const MAX_HZ: f32 = 20_000.0;
+/// A GUI choice (combo click): store, mark dirty and wrap it in a gesture,
+/// so the host's parameter list, automation and "modified" flag see it.
+pub(crate) fn set_from_gui(shared: &crate::SharedParamsInner, idx: usize, v: f32) {
+    shared.params[idx].store(v, Ordering::Relaxed);
+    shared.dirty_params[idx].store(true, Ordering::Release);
+    shared.gesture_begin[idx].store(true, Ordering::Release);
+    shared.gesture_end[idx].store(true, Ordering::Release);
+}
+
+/// A slider that reports its edits to the host (dirty + gestures).
+fn slider_row(ui: &mut egui::Ui, shared: &SharedParams, idx: usize) {
+    core_gui::dirty_param_row_g(
+        ui,
+        &shared.params[idx],
+        &PARAMS[idx],
+        &shared.dirty_params[idx],
+        core_gui::GestureBridge { begin: &shared.gesture_begin, end: &shared.gesture_end },
+        idx,
+    );
+}
+
 /// The host's sample rate as `activate` stored it in the scope; the axis
 /// used to assume 48 kHz (a 1 kHz tone drew at 2 kHz in a 96 kHz session).
 fn host_sample_rate(shared: &SharedParams) -> f32 {
@@ -222,7 +243,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                                 .clicked()
                             {
                                 mode = *m;
-                                state.shared.params[P_MODE].store(i as f32, Ordering::Relaxed);
+                                set_from_gui(&state.shared, P_MODE, i as f32);
                             }
                         }
                     });
@@ -242,7 +263,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                                 .selectable_label(palette_idx as usize == i, p.name())
                                 .clicked()
                             {
-                                state.shared.params[P_PALETTE].store(i as f32, Ordering::Relaxed);
+                                set_from_gui(&state.shared, P_PALETTE, i as f32);
                             }
                         }
                     });
@@ -276,17 +297,17 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                     .show_ui(ui, |ui| {
                         for opt in [1024_usize, 2048, 4096, 8192] {
                             if ui.selectable_label(fft_size == opt, format!("{}", opt)).clicked() {
-                                state.shared.params[P_FFT_SIZE].store(opt as f32, Ordering::Relaxed);
+                                set_from_gui(&state.shared, P_FFT_SIZE, opt as f32);
                             }
                         }
                     });
             });
             ui.add_space(6.0);
-            core_gui::param_row(ui, &state.shared.params[P_SMOOTHING], &PARAMS[P_SMOOTHING]);
+            slider_row(ui, &state.shared, P_SMOOTHING);
         });
         ui.horizontal(|ui| {
-            core_gui::param_row(ui, &state.shared.params[P_TILT], &PARAMS[P_TILT]);
-            core_gui::param_row(ui, &state.shared.params[P_WINDOW], &PARAMS[P_WINDOW]);
+            slider_row(ui, &state.shared, P_TILT);
+            slider_row(ui, &state.shared, P_WINDOW);
         });
         ui.add_space(4.0);
 
@@ -616,5 +637,24 @@ mod sample_rate_tests {
             let hz = (MIN_HZ.ln() + (MAX_HZ.ln() - MIN_HZ.ln()) * (cell as f32 + 0.5) / SPEC_BINS as f32).exp();
             assert!((hz / 1000.0).log2().abs() < 0.1, "sr {sr}: 1 kHz drawn at {hz:.0} Hz");
         }
+    }
+}
+
+#[cfg(test)]
+mod host_sync_tests {
+    use super::set_from_gui;
+    use crate::{PluginShared, P_PALETTE};
+    use std::sync::atomic::Ordering;
+
+    /// A GUI edit raises the flags begin_events turns into host events
+    /// (review 2026-12-02, spectrum gui.rs:218 — they were never set).
+    #[test]
+    fn gui_choice_is_reported_to_the_host() {
+        let shared = PluginShared::new();
+        set_from_gui(&shared, P_PALETTE, 2.0);
+        assert_eq!(shared.params[P_PALETTE].load(Ordering::Relaxed), 2.0);
+        assert!(shared.dirty_params[P_PALETTE].load(Ordering::Acquire));
+        assert!(shared.gesture_begin[P_PALETTE].load(Ordering::Acquire));
+        assert!(shared.gesture_end[P_PALETTE].load(Ordering::Acquire));
     }
 }

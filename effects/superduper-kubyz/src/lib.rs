@@ -262,7 +262,14 @@ impl PluginShared {
                 host_bpm: AtomicF32::new(120.0),
                 ab_snapshot: superduper_synth_core::gui::AbSnapshot::new(PARAMS.len()),
                 scope: superduper_synth_core::gui::LiveScope::new(4096),
-                midi_learn: superduper_synth_core::gui::MidiLearnState::new(),
+                midi_learn: {
+                    let m = superduper_synth_core::gui::MidiLearnState::new();
+                    // 128 CCs max: with the capacity reserved up front, a
+                    // Learn insert on the audio thread never allocates
+                    // (`replace` clears, which keeps the capacity).
+                    m.mappings.lock().reserve(128);
+                    m
+                },
                 // Default to preset index 1 (Bashkir) — matches the harmonic /
                 // formant defaults loaded above.
                 active_preset: AtomicU32::new(1),
@@ -577,9 +584,13 @@ impl<'a> PluginAudioProcessor<'a> {
             0xb0 => {
                 let v = raw_velocity as f32 / 127.0;
                 let map_to = |idx: usize, frac: f32| {
-                    let def = &PARAMS[idx];
+                    // A learned index comes from saved state: never index blind.
+                    let (Some(def), Some(slot)) = (PARAMS.get(idx), self.shared.params.get(idx))
+                    else {
+                        return;
+                    };
                     let val = def.min as f32 + frac * (def.max - def.min) as f32;
-                    self.shared.params[idx].store(val, Ordering::Relaxed);
+                    slot.store(val, Ordering::Relaxed);
                 };
                 // CC7 (Channel Volume) → output VCA, independent of any
                 // learned/legacy CC route. Neutral (1.0) until it arrives.
@@ -588,7 +599,7 @@ impl<'a> PluginAudioProcessor<'a> {
                 }
                 // User Learn mappings win over the hardcoded defaults
                 // (and a pending Learn consumes the CC without applying).
-                if let Some(idx) = self.shared.midi_learn.handle_cc(key) {
+                if let Some(idx) = learn_cc_rt(&self.shared.midi_learn, key) {
                     map_to(idx, v);
                 } else {
                     match key {
@@ -1154,7 +1165,15 @@ impl PluginStateImpl for PluginMainThread<'_> {
             self.shared.formant_gain[i].store(state.formant_gain[i], Ordering::Relaxed);
         }
         self.shared.bypass.store(state.bypass, Ordering::Relaxed);
-        self.shared.midi_learn.replace(&state.midi_learn);
+        // Drop pairs that point past the param table (corrupt state or a
+        // newer build): the audio thread would otherwise index with them.
+        let learn: Vec<(u8, usize)> = state
+            .midi_learn
+            .iter()
+            .copied()
+            .filter(|&(cc, idx)| cc < 128 && idx < PARAMS.len())
+            .collect();
+        self.shared.midi_learn.replace(&learn);
         self.shared.active_preset.store(state.active_preset, Ordering::Relaxed);
         formants::restore_free(&self.shared.inner, state.formant_count, &state.formant_free);
         self.track_watch.rescan_param_values();
@@ -1432,5 +1451,45 @@ mod tempo_tests {
         assert_eq!(host_tempo(TransportFlags::empty(), 87.0), None);
         assert_eq!(host_tempo(TransportFlags::HAS_TEMPO, 0.0), None);
         assert_eq!(host_tempo(TransportFlags::HAS_TEMPO, 87.0), Some(87.0));
+    }
+}
+
+/// Audio-thread version of `MidiLearnState::handle_cc`: never blocks. The
+/// GUI locks the same map every frame, so a mod-wheel stream would contend
+/// with it; on contention this CC falls back to the default route (the next
+/// one, ~ms later, lands), and a pending Learn stays armed for the next CC.
+fn learn_cc_rt(learn: &superduper_synth_core::gui::MidiLearnState, cc: u8) -> Option<usize> {
+    let pending = learn.pending.load(Ordering::Relaxed);
+    let Some(mut map) = learn.mappings.try_lock() else {
+        return None;
+    };
+    if pending >= 0 {
+        if (pending as usize) < PARAMS.len() {
+            map.insert(cc, pending as usize);
+        }
+        learn.pending.store(-1, Ordering::Relaxed);
+        return None;
+    }
+    map.get(&cc).copied().filter(|&i| i < PARAMS.len())
+}
+
+#[cfg(test)]
+mod learn_tests {
+    use super::*;
+
+    #[test]
+    fn learned_index_past_table_is_ignored() {
+        let m = superduper_synth_core::gui::MidiLearnState::new();
+        m.replace(&[(20, 99), (21, P_F1)]);
+        assert_eq!(learn_cc_rt(&m, 20), None);
+        assert_eq!(learn_cc_rt(&m, 21), Some(P_F1));
+    }
+
+    #[test]
+    fn learn_does_not_block_when_gui_holds_the_map() {
+        let m = superduper_synth_core::gui::MidiLearnState::new();
+        m.replace(&[(1, P_F2)]);
+        let _gui = m.mappings.lock();
+        assert_eq!(learn_cc_rt(&m, 1), None); // returns instead of deadlocking
     }
 }

@@ -46,3 +46,12 @@ fn more_drive_means_more_saturation() {
     let (c0, c1) = (crest(0.0), crest(1.0));
     assert!(c1 < c0 - 0.2, "drive 1 crest {c1} vs dry {c0}");
 }
+
+/// Tube drive leaves silence at zero (review minor, lib.rs:386: tube_clip's
+/// bias left a static DC offset with no blocker after it).
+#[test]
+fn tube_has_no_static_dc() {
+    for &d in &[0.01f32, 0.35, 1.0] {
+        assert_eq!(apply_drive(3, 0.0, d), 0.0, "drive {d}");
+    }
+}

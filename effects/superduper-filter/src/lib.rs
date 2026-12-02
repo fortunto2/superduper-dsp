@@ -244,7 +244,9 @@ fn apply_drive(curve_idx: u32, x: f32, drive: f32) -> f32 {
     let shaped = match curve_idx {
         1 => tanh_drive(x, g),
         2 => tape_clip(x, g),
-        3 => tube_clip(x, g),
+        // tube_clip(0) is −0.004, not 0: take its rest point off so silence
+        // stays silence and the filter sees no static DC.
+        3 => tube_clip(x, g) - tube_clip(0.0, g),
         _ => return x,
     } / g.sqrt();
     let w = (drive * 20.0).min(1.0);

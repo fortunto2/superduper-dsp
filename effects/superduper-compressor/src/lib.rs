@@ -400,6 +400,22 @@ pub struct PluginAudioProcessor<'a> {
     /// Deepest RMS-stage / peak-stage GR of the current block (meter doc).
     blk_gr_rms: f32,
     blk_gr_peak: f32,
+    /// For request_restart() when the latency moves after activate: hosts
+    /// read latency only at activation, so a Lookahead / Ceiling / OS edit
+    /// left PDC stale (review 2026-12-02).
+    host: HostSharedHandle<'a>,
+    /// The latency the host read at activate.
+    reported_latency: u32,
+    restart_requested: bool,
+}
+
+/// What the plugin delays the signal by: lookahead, plus the halfband pair
+/// when the oversampled ceiling is engaged. activate() and process() must
+/// agree on this, or PDC is wrong from the first block.
+fn total_latency(sr: f32, lookahead_ms: f32, ceiling_db: f32, os_mode: u32) -> u32 {
+    let look = sr * 0.001 * lookahead_ms.clamp(0.0, MAX_LOOKAHEAD_MS);
+    let os = if ceiling_db < -0.05 { OVERSAMPLE_LATENCY[(os_mode as usize).min(2)] } else { 0 };
+    look as u32 + os as u32
 }
 
 /// Per-block settings of the Dual detector and the bus key, read once in
@@ -423,7 +439,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
     for PluginAudioProcessor<'a>
 {
     fn activate(
-        _host: HostAudioProcessorHandle<'a>,
+        host: HostAudioProcessorHandle<'a>,
         _main_thread: &mut PluginMainThread<'a>,
         shared: &'a PluginShared,
         audio_config: PluginAudioConfiguration,
@@ -440,9 +456,9 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
         let initial_look_ms = load(P_LOOKAHEAD).max(0.0);
         let initial_look_samples = sr * 0.001 * initial_look_ms;
-        shared
-            .latency_samples
-            .store(initial_look_samples as u32, Ordering::Relaxed);
+        let os_mode = load(P_OS).round().clamp(0.0, 2.0) as u32;
+        let reported_latency = total_latency(sr, initial_look_ms, load(P_CEILING), os_mode);
+        shared.latency_samples.store(reported_latency, Ordering::Relaxed);
 
         Ok(Self {
             shared,
@@ -484,6 +500,9 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             sample_rate: sr,
             blk_gr_rms: 0.0,
             blk_gr_peak: 0.0,
+            host: host.shared(),
+            reported_latency,
+            restart_requested: false,
         })
     }
 
@@ -534,18 +553,17 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // Lookahead drives CLAP latency directly. Hosts only re-do PDC
         // when this value changes; a Relaxed store on a clamped knob is
         // cheap enough to send every block.
-        let look_samples_target = sr * 0.001 * lookahead_ms_target.min(MAX_LOOKAHEAD_MS);
         // An oversampled ceiling delays the wet path by the halfband pair;
         // the dry tap is read that much further back to match (see the
         // ceiling block), so the plugin as a whole is that much later too.
-        let os_latency = if ceiling_target < -0.05 {
-            OVERSAMPLE_LATENCY[os_mode as usize]
-        } else {
-            0
-        };
-        self.shared
-            .latency_samples
-            .store(look_samples_target as u32 + os_latency as u32, Ordering::Relaxed);
+        let latency = total_latency(sr, lookahead_ms_target, ceiling_target, os_mode);
+        self.shared.latency_samples.store(latency, Ordering::Relaxed);
+        if latency != self.reported_latency && !self.restart_requested {
+            // CLAP: an active plugin may not change latency in place; the
+            // host deactivates, re-reads it in activate(), and re-does PDC.
+            self.restart_requested = true;
+            self.host.request_restart();
+        }
 
         let mut max_gr_db: f32 = 0.0;
 

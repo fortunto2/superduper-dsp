@@ -331,3 +331,43 @@ fn reset_drops_the_old_tail() {
         .fold(0.0f32, f32::max);
     assert_eq!(worst, 0.0, "stale audio after reset: peak {worst}");
 }
+
+#[test]
+fn fft_scales_with_sample_rate_and_stays_aligned() {
+    use superduper_morph::engine::fft_size;
+    assert_eq!(fft_size(44_100.0), LATENCY);
+    assert_eq!(fft_size(48_000.0), LATENCY);
+    assert_eq!(fft_size(96_000.0), 2 * LATENCY);
+    assert_eq!(fft_size(192_000.0), 4 * LATENCY);
+    // At 96 kHz a 110 Hz voice morphing toward itself must still come back
+    // transparent at the (larger) reported latency.
+    let sr = 96_000.0f32;
+    let f0 = 110.0f32;
+    let n = (1.5 * sr) as usize;
+    let amps: Vec<f32> = voice_db().iter().map(|d| 10f32.powf(d / 20.0)).collect();
+    let norm = 0.5 / amps.iter().sum::<f32>();
+    let x: Vec<f32> = (0..n)
+        .map(|i| {
+            let t = i as f64 / sr as f64;
+            amps.iter()
+                .enumerate()
+                .map(|(k, a)| a * (std::f64::consts::TAU * f0 as f64 * (k + 1) as f64 * t).sin() as f32)
+                .sum::<f32>()
+                * norm
+        })
+        .collect();
+    let mut e = MorphEngine::new(sr, kubyz_model(1));
+    let lat = e.latency();
+    assert_eq!(lat, 2 * LATENCY);
+    let s = Settings { morph: 1.0, breath: 1.0, source: Source::Sidechain, ..Settings::default() };
+    let out: Vec<f32> = x.iter().map(|&v| e.process(v, v, v, v, &s).0).collect();
+    let (mut err, mut sig) = (0.0f64, 0.0f64);
+    for i in (sr as usize / 2)..n {
+        let d = (out[i] - x[i - lat]) as f64;
+        err += d * d;
+        sig += (x[i - lat] as f64).powi(2);
+    }
+    let db = 10.0 * (err / sig).log10();
+    println!("96 kHz self-morph residual {db:.1} dB");
+    assert!(db < -40.0, "96 kHz self-morph residual {db:.1} dB");
+}

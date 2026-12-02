@@ -117,6 +117,20 @@ pub fn params_from(values: &[AtomicF32], bypassed: bool, key_gain: f32) -> Doubl
     }
 }
 
+/// Bypass as the doubler should see it. `Doubler`'s own `bypassed` flag
+/// copies input to output with no delay and stops writing its ring, while the
+/// host keeps compensating the reported latency: the track played ~57 ms early
+/// and the pre-bypass ring replayed on un-bypass. So bypass is the
+/// latency-matched dry at unity — Mix 0, Dry 1, Output 1, no Tuned Lead —
+/// with the doubler's 5 ms glides fading the doubles out.
+pub fn bypass_as_dry(p: DoublerParams) -> DoublerParams {
+    if !p.bypassed {
+        return p;
+    }
+    let mode = if p.mode == DoubleMode::TunedLead { DoubleMode::Tuned } else { p.mode };
+    DoublerParams { mode, mix: 0.0, dry: 1.0, output: 1.0, bypassed: false, ..p }
+}
+
 // ===========================================================================
 // Shared params.
 // ===========================================================================
@@ -294,14 +308,15 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let frames = audio.frames_count() as usize;
         let key_gain = self.key_gain(frames);
         shared.key_gain.store(key_gain, Ordering::Relaxed);
-        let params = params_from(
+        let params = bypass_as_dry(params_from(
             &shared.params,
             shared.bypass.load(Ordering::Relaxed),
             key_gain,
-        );
+        ));
 
-        // Bypass stays the DSP's own (params.bypassed): the dry signal keeps
-        // going through the latency delay, so bypass never moves PDC.
+        // Bypass runs the doubler at Mix 0 / Dry 1 (`bypass_as_dry`): the dry
+        // signal keeps going through the latency delay, so bypass never moves
+        // PDC, and the input ring keeps being written.
         let dbl = &mut self.dbl;
         superduper_synth_core::effect::run_main_port_with(&**shared, &mut audio, |_bypassed, read_l, write_l, r| {
             match r {

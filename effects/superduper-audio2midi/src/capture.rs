@@ -4,8 +4,18 @@
 
 use rtrb::{Consumer, Producer, RingBuffer};
 
-/// Samples the ring holds: ~5 s at 48 kHz. The worker drains every 20 ms.
-pub const RING_SAMPLES: usize = 1 << 18;
+/// Smallest ring, samples (~5 s at 48 kHz).
+pub const MIN_RING_SAMPLES: usize = 1 << 18;
+/// Seconds of audio the ring holds at any sample rate.
+const RING_SECONDS: f64 = 8.0;
+// The worker drains every 20 ms, or sooner when the audio thread wakes it (a ring
+// past half full: an offline render running many times faster than realtime).
+
+/// Ring size for a sample rate: at least `RING_SECONDS` of audio, so 192 kHz has the same
+/// headroom against a stalled worker as 48 kHz.
+pub fn ring_samples(sr: u32) -> usize {
+    ((RING_SECONDS * sr.max(1) as f64).ceil() as usize).next_power_of_two().max(MIN_RING_SAMPLES)
+}
 const MARKER_SLOTS: usize = 256;
 /// Longest take kept, seconds. A longer one stops growing (the status says so).
 pub const MAX_TAKE_SECONDS: f64 = 600.0;
@@ -34,6 +44,9 @@ pub struct Tx {
     in_take: bool,
     expected: f64,
     sr: u32,
+    /// The worker thread, woken when the ring passes half full (`Thread::unpark` does not
+    /// block or allocate).
+    waker: Option<std::thread::Thread>,
 }
 
 pub struct Rx {
@@ -42,10 +55,10 @@ pub struct Rx {
 }
 
 pub fn channel(sr: u32) -> (Tx, Rx) {
-    let (sp, sc) = RingBuffer::new(RING_SAMPLES);
+    let (sp, sc) = RingBuffer::new(ring_samples(sr));
     let (mp, mc) = RingBuffer::new(MARKER_SLOTS);
     (
-        Tx { samples: sp, markers: mp, pushed: 0, in_take: false, expected: 0.0, sr },
+        Tx { samples: sp, markers: mp, pushed: 0, in_take: false, expected: 0.0, sr, waker: None },
         Rx { samples: sc, markers: mc },
     )
 }
@@ -68,6 +81,14 @@ impl Tx {
         self.in_take
     }
 
+    pub fn set_waker(&mut self, worker: Option<std::thread::Thread>) {
+        self.waker = worker;
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.samples.buffer().capacity()
+    }
+
     /// One block. `playing_pos` is the song position at the block start when the transport is
     /// playing with a seconds timeline, `None` otherwise (which closes any open take).
     pub fn block(&mut self, playing_pos: Option<f64>, tempo: f64, l: &[f32], r: &[f32]) -> Edge {
@@ -75,6 +96,10 @@ impl Tx {
         let Some(pos) = playing_pos else {
             return self.close(Edge::Stopped);
         };
+        if n == 0 {
+            // An empty block (a host flushing params) carries no audio and moves no time.
+            return Edge::None;
+        }
         let jumped = self.in_take && (pos - self.expected).abs() > JUMP_SECONDS;
         let mut edge = Edge::None;
         if jumped {
@@ -92,14 +117,15 @@ impl Tx {
                 chunk.fill_from_iter((0..n).map(|i| 0.5 * (l[i] + r[i])));
                 self.pushed += n as u64;
                 self.expected = pos + n as f64 / self.sr as f64;
+                if self.samples.slots() < self.capacity() / 2 {
+                    if let Some(w) = &self.waker {
+                        w.unpark();
+                    }
+                }
             }
             Err(_) => {
                 // The worker is behind: drop this block and restart the take after the gap, so
                 // the timeline of what was kept stays honest.
-        if n == 0 {
-            // An empty block (a host flushing params) carries no audio and moves no time.
-            return Edge::None;
-        }
                 edge = self.close(Edge::Split);
             }
         }
@@ -264,32 +290,6 @@ mod tests {
         assert!(rec.takes[0].samples.iter().all(|&s| s == 1.0) && rec.takes[1].samples.iter().all(|&s| s == 2.0));
     }
 
-    #[test]
-    fn a_full_ring_drops_the_block_and_restarts_cleanly() {
-        let (mut tx, mut rx) = channel(48000);
-        let mut rec = Recorder::default();
-        let big = vec![0.1f32; 100_000];
-        let mut pos = 0.0;
-        for _ in 0..4 {
-            tx.block(Some(pos), 120.0, &big, &big);
-            pos += 100_000.0 / 48000.0;
-        }
-        rec.drain(&mut rx);
-        let kept: usize = rec.takes.iter().map(|t| t.samples.len()).sum();
-        assert!(kept > 0 && kept < 400_000, "kept {kept}");
-        assert!(rec.takes.len() >= 2, "a gap must split the take");
-    }
-
-    #[test]
-    fn best_take_prefers_the_last_full_pass() {
-        let mut rec = Recorder::default();
-        let mk = |s: f64, secs: f64| Take { song_start: s, sr: 1000, tempo: 120.0, samples: vec![0.0; (secs * 1000.0) as usize] };
-        rec.takes = vec![mk(0.0, 8.0), mk(0.0, 8.0), mk(0.0, 3.0)];
-        let best = rec.best_take().unwrap();
-        assert!((best.seconds() - 8.0).abs() < 1e-9);
-        assert!(std::ptr::eq(best, &rec.takes[1]));
-    }
-}
     /// Only a stop may start an Auto analysis: a loop wrap, an empty block and a dropped block
     /// split the take silently.
     #[test]
@@ -314,3 +314,70 @@ mod tests {
         assert_eq!(run(&mut tx, &mut rx, &mut rec, None, 480, 0.0), Edge::Stopped);
     }
 
+    #[test]
+    fn a_full_ring_drops_the_block_and_restarts_cleanly() {
+        let (mut tx, mut rx) = channel(48000);
+        let mut rec = Recorder::default();
+        let block = tx.capacity() / 3;
+        let big = vec![0.1f32; block];
+        let mut pos = 0.0;
+        for _ in 0..5 {
+            tx.block(Some(pos), 120.0, &big, &big);
+            pos += block as f64 / 48000.0;
+        }
+        rec.drain(&mut rx);
+        let kept: usize = rec.takes.iter().map(|t| t.samples.len()).sum();
+        assert!(kept > 0 && kept < 5 * block, "kept {kept}");
+        assert!(rec.takes.len() >= 2, "a gap must split the take");
+    }
+
+    /// The ring holds the same number of seconds at every rate, and an offline burst far
+    /// faster than realtime fits between two 20 ms worker polls.
+    #[test]
+    fn ring_scales_with_sample_rate() {
+        for sr in [44_100u32, 48_000, 96_000, 192_000] {
+            let secs = ring_samples(sr) as f64 / sr as f64;
+            assert!(secs >= RING_SECONDS, "{sr} Hz: ring holds only {secs:.2} s");
+        }
+        // 30x realtime at 192 kHz for one 20 ms poll = 0.6 s of audio: no drop
+        let (mut tx, mut rx) = channel(192_000);
+        let mut rec = Recorder::default();
+        let block = vec![0.2f32; 1024];
+        let mut pos = 0.0;
+        for _ in 0..(0.6 * 192_000.0 / 1024.0) as usize {
+            assert_eq!(tx.block(Some(pos), 120.0, &block, &block), Edge::None);
+            pos += 1024.0 / 192_000.0;
+        }
+        rec.drain(&mut rx);
+        assert_eq!(rec.takes.len(), 1);
+    }
+
+    /// Past half full the audio thread wakes the worker instead of waiting for its poll.
+    #[test]
+    fn a_filling_ring_wakes_the_worker() {
+        let (mut tx, _rx) = channel(48_000);
+        let woke = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = woke.clone();
+        let worker = std::thread::spawn(move || {
+            std::thread::park_timeout(std::time::Duration::from_secs(10));
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        tx.set_waker(Some(worker.thread().clone()));
+        let t0 = std::time::Instant::now();
+        let big = vec![0.1f32; tx.capacity() / 2 + 1];
+        tx.block(Some(0.0), 120.0, &big, &big);
+        worker.join().unwrap();
+        assert!(woke.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(t0.elapsed() < std::time::Duration::from_secs(5), "worker was not woken");
+    }
+
+    #[test]
+    fn best_take_prefers_the_last_full_pass() {
+        let mut rec = Recorder::default();
+        let mk = |s: f64, secs: f64| Take { song_start: s, sr: 1000, tempo: 120.0, samples: vec![0.0; (secs * 1000.0) as usize] };
+        rec.takes = vec![mk(0.0, 8.0), mk(0.0, 8.0), mk(0.0, 3.0)];
+        let best = rec.best_take().unwrap();
+        assert!((best.seconds() - 8.0).abs() < 1e-9);
+        assert!(std::ptr::eq(best, &rec.takes[1]));
+    }
+}

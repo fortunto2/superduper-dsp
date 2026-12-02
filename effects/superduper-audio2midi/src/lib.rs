@@ -114,6 +114,8 @@ pub struct Inner {
     pub note_count: AtomicU32,
     pub pending: Mutex<Option<Arc<NoteSet>>>,
     pub retired: Mutex<Vec<Arc<NoteSet>>>,
+    /// The worker thread, so the audio thread can wake it when the capture ring fills.
+    pub worker_thread: Mutex<Option<std::thread::Thread>>,
 }
 
 impl Inner {
@@ -162,6 +164,7 @@ impl PluginShared {
                 note_count: AtomicU32::new(0),
                 pending: Mutex::new(None),
                 retired: Mutex::new(Vec::with_capacity(RETIRE_CAPACITY)),
+                worker_thread: Mutex::new(None),
             }),
         }
     }
@@ -224,7 +227,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         init_logging();
         shared.scope.set_sample_rate(cfg.sample_rate as f32);
         shared.host_sr.store(cfg.sample_rate as f32, Ordering::Relaxed);
-        let (tx, rx) = capture::channel(cfg.sample_rate as u32);
+        let (mut tx, rx) = capture::channel(cfg.sample_rate as u32);
+        tx.set_waker(shared.worker_thread.lock().clone());
         *shared.rx_slot.lock() = Some(rx);
         Ok(Self {
             shared,

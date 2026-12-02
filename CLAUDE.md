@@ -1483,6 +1483,17 @@ the release workflow read the same row.
     when lo > hi, inside the host's GUI callback (multiband crossover drag). Use
     `.max(lo).min(hi)`.
 
+38. **Fix-run pitfalls (2026-12-02, audio2midi / granular / nam).** In-place
+    hosts alias input and output: read (capture, analyse) the input BEFORE the
+    gain loop writes the output, or you record your own Thru level. Never drop
+    the last `Arc`/model on the audio thread: park it in a fixed slot and free
+    it on the worker/GUI thread. Sanitise non-finite input before any IIR or
+    recurrent state, or one NaN latches the plugin until reactivation. A
+    feedback path whose wet gain grows with grain overlap must scale feedback by
+    1/√overlap (coherent grains add in amplitude). Anything the user loads
+    (a model file) belongs in plugin state and must survive `activate()`. Run
+    tract-based tests in `--release`: tract asserts `consistent().unwrap()` in
+    debug builds and panics on valid models.
 
 ## DSP code style rules — never violate inside `process()`
 

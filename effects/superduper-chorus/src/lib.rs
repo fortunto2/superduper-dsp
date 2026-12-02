@@ -28,6 +28,8 @@
 
 pub mod gui;
 pub mod presets;
+#[cfg(test)]
+mod fix_tests;
 
 use atomic_float::AtomicF32;
 use clack_common::utils::ClapId;
@@ -173,28 +175,14 @@ pub struct PluginAudioProcessor<'a> {
     sample_rate: f32,
 }
 
-fn apply_param_events(shared: &PluginShared, events: &InputEvents) {
-    superduper_dsp_sdk::clap_helpers::apply_param_events(&shared.params, events);
-}
-
-impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMainThread<'a>>
-    for PluginAudioProcessor<'a>
-{
-    fn activate(
-        _host: HostAudioProcessorHandle<'a>,
-        _main_thread: &mut PluginMainThread<'a>,
-        shared: &'a PluginShared,
-        audio_config: PluginAudioConfiguration,
-    ) -> Result<Self, PluginError> {
-        shared.scope.set_sample_rate(audio_config.sample_rate as f32);
-        init_logging();
-        let sr = audio_config.sample_rate as f32;
-        slog!("activate sr={}", sr);
+impl<'a> PluginAudioProcessor<'a> {
+    /// Fresh state at `sr`, smoothers snapped to the current params.
+    fn new(shared: &'a PluginShared, sr: f32) -> Self {
         let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
         // Maximum delay capacity = centre + depth swing + lookahead margin.
         // 30 ms centre + 25 ms swing = ~55 ms; round to 64 ms for safety.
         let max_delay = (sr * 0.001 * 64.0).ceil() as usize;
-        Ok(Self {
+        Self {
             shared,
             delay_l: DelayLine::new(max_delay),
             delay_r: DelayLine::new(max_delay),
@@ -212,7 +200,31 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             smooth_feedback: SmoothedParam::new(load(P_FEEDBACK)),
             smooth_mix: SmoothedParam::new(load(P_MIX)),
             sample_rate: sr,
-        })
+        }
+    }
+}
+
+#[inline]
+fn finite(x: f32) -> f32 { if x.is_finite() { x } else { 0.0 } }
+
+fn apply_param_events(shared: &PluginShared, events: &InputEvents) {
+    superduper_dsp_sdk::clap_helpers::apply_param_events(&shared.params, events);
+}
+
+impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMainThread<'a>>
+    for PluginAudioProcessor<'a>
+{
+    fn activate(
+        _host: HostAudioProcessorHandle<'a>,
+        _main_thread: &mut PluginMainThread<'a>,
+        shared: &'a PluginShared,
+        audio_config: PluginAudioConfiguration,
+    ) -> Result<Self, PluginError> {
+        shared.scope.set_sample_rate(audio_config.sample_rate as f32);
+        init_logging();
+        let sr = audio_config.sample_rate as f32;
+        slog!("activate sr={}", sr);
+        Ok(Self::new(shared, sr))
     }
 
     fn process(
@@ -227,13 +239,19 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
         let sr = self.sample_rate;
 
-        let rate_t = shared.params[P_RATE].load(Ordering::Relaxed);
-        let depth_t = shared.params[P_DEPTH].load(Ordering::Relaxed);
-        let time_t = shared.params[P_TIME].load(Ordering::Relaxed);
-        let spread_t = shared.params[P_SPREAD].load(Ordering::Relaxed);
-        let width_t = shared.params[P_WIDTH].load(Ordering::Relaxed);
-        let fb_t = shared.params[P_FEEDBACK].load(Ordering::Relaxed);
-        let mix_t = shared.params[P_MIX].load(Ordering::Relaxed);
+        // The SDK stores param events unclamped: a NaN target would latch
+        // its smoother (and the loop) for good. Non-finite → the default.
+        let load = |i: usize| {
+            let v = shared.params[i].load(Ordering::Relaxed);
+            if v.is_finite() { v } else { PARAMS[i].default as f32 }
+        };
+        let rate_t = load(P_RATE);
+        let depth_t = load(P_DEPTH);
+        let time_t = load(P_TIME);
+        let spread_t = load(P_SPREAD);
+        let width_t = load(P_WIDTH);
+        let fb_t = load(P_FEEDBACK);
+        let mix_t = load(P_MIX);
 
         superduper_synth_core::effect::run_ports(&**shared, &mut audio, |l_read, l_write, r| {
             match r {
@@ -298,8 +316,10 @@ fn stereo_process(
         let tap_l_samples = tap_l_ms * 0.001 * sr;
         let tap_r_samples = tap_r_ms * 0.001 * sr;
 
-        let dry_l = l_read[i];
-        let dry_r = r_read[i];
+        // A non-finite sample would latch in the DC blockers and fb_* (NaN ×
+        // 0 is NaN, so even Feedback 0 kept it) until deactivate.
+        let dry_l = finite(l_read[i]);
+        let dry_r = finite(r_read[i]);
 
         // Write input + feedback into the delay lines BEFORE reading
         // the tap — gives us the standard one-sample loop and lets
@@ -350,7 +370,7 @@ fn mono_process(
         let mod_l = lfo_sample(p.lfo_l_phase) * depth * MAX_DEPTH_MS;
         let tap_l_samples = (time_ms + mod_l).max(0.5) * 0.001 * sr;
 
-        let dry = l_read[i];
+        let dry = finite(l_read[i]);
         p.delay_l.write(dry + p.fb_l * fb);
         let wet = p.dc_l.process(p.delay_l.read_lagrange3(tap_l_samples));
         p.fb_l = wet;

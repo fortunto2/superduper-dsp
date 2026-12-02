@@ -194,7 +194,14 @@ impl EqDsp {
     pub fn process(&mut self, shared: &SharedParamsInner, l: Io<'_>, r: Option<Io<'_>>) {
         let bypassed = shared.bypass.load(Ordering::Relaxed);
         let sr = self.sample_rate;
-        let p = |i: usize| shared.params[i].load(Ordering::Relaxed);
+        // Clamped to the table, NaN -> default: apply_param_events and state
+        // restore store raw host values, and one Mid Gain of 1000 dB or NaN
+        // made NaN coefficients that latched the biquads (review 2026-12-02).
+        let p = |i: usize| {
+            let v = shared.params[i].load(Ordering::Relaxed);
+            let d = &PARAMS[i];
+            if v.is_finite() { v.clamp(d.min as f32, d.max as f32) } else { d.default as f32 }
+        };
 
         // Coefficient update — recompute every block. Biquad coefs are cheap
         // (5 mul + 4 add) and we already had to read the atomics.

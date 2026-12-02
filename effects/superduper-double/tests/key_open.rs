@@ -50,12 +50,23 @@ fn key_open_without_a_key_plays_the_doubles_as_key_open_zero_does() {
 
 #[test]
 fn key_target_treats_no_key_as_open_and_a_quiet_key_as_closed() {
-    assert_eq!(dbl::key_target(1.0, -120.0, 24.0), 1.0, "no key: no reaction");
-    assert_eq!(dbl::key_target(0.5, -119.5, 24.0), 1.0, "the bus's 'nothing' floor counts as no key");
-    assert_eq!(dbl::key_target(1.0, -80.0, 24.0), 0.0, "a key that is quiet closes the doubles");
-    assert_eq!(dbl::key_target(1.0, -10.0, 24.0), 1.0, "a loud key opens them");
-    assert!((dbl::key_target(1.0, -38.0, 24.0) - 0.5).abs() < 1e-6, "halfway up Key Range");
-    assert_eq!(dbl::key_target(0.0, -10.0, 24.0), 0.0, "Key Open 0 glides to exactly no reaction");
+    assert_eq!(dbl::key_target(1.0, false, -120.0, 24.0), 1.0, "no key: no reaction");
+    assert_eq!(dbl::key_target(0.5, false, -119.5, 24.0), 1.0, "no key picked, whatever the bus reads");
+    assert_eq!(dbl::key_target(1.0, true, -80.0, 24.0), 0.0, "a key that is quiet closes the doubles");
+    assert_eq!(dbl::key_target(1.0, true, -10.0, 24.0), 1.0, "a loud key opens them");
+    assert!((dbl::key_target(1.0, true, -38.0, 24.0) - 0.5).abs() < 1e-6, "halfway up Key Range");
+    assert_eq!(dbl::key_target(0.0, true, -10.0, 24.0), 0.0, "Key Open 0 glides to exactly no reaction");
+}
+
+/// A picked key that goes digitally silent reads −120 dB, the same as no key.
+/// It must close the doubles (through the envelope), never snap them to full.
+#[test]
+fn a_silent_picked_key_closes_the_doubles() {
+    assert_eq!(dbl::key_target(1.0, true, -120.0, 24.0), 0.0, "silent key: target closed");
+    assert_eq!(dbl::key_gain_from(1.0, true, 0.0), 0.0, "silent key: doubles closed, not jumped to 1");
+    assert!((dbl::key_gain_from(1.0, true, 0.3) - 0.3).abs() < 1e-6, "gain follows the envelope's release");
+    assert_eq!(dbl::key_gain_from(1.0, false, 0.0), 1.0, "no key picked: no reaction");
+    assert_eq!(dbl::key_gain_from(0.0, true, 0.0), 1.0, "Key Open 0: no reaction");
 }
 
 #[test]

@@ -98,6 +98,8 @@ pub struct SharedParamsInner {
     pub lufs_short_term: AtomicF32,
     pub lufs_integrated: AtomicF32,
     pub true_peak_dbtp: AtomicF32,
+    /// GUI "reset" → the audio thread clears LUFS-I and the true-peak hold.
+    pub meter_reset: std::sync::atomic::AtomicBool,
 }
 
 pub struct PluginShared {
@@ -120,6 +122,7 @@ impl PluginShared {
                 lufs_short_term: AtomicF32::new(-100.0),
                 lufs_integrated: AtomicF32::new(-100.0),
                 true_peak_dbtp: AtomicF32::new(f32::NEG_INFINITY),
+                meter_reset: std::sync::atomic::AtomicBool::new(false),
             }),
         }
     }
@@ -215,6 +218,12 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let shared = self.shared;
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
         let (true_peak, loudness, producer) = (&mut self.true_peak, &mut self.loudness, &mut self.producer);
+        if take_meter_reset(&shared.meter_reset, loudness, true_peak) {
+            shared.lufs_momentary.store(-100.0, Ordering::Relaxed);
+            shared.lufs_short_term.store(-100.0, Ordering::Relaxed);
+            shared.lufs_integrated.store(-100.0, Ordering::Relaxed);
+            shared.true_peak_dbtp.store(f32::NEG_INFINITY, Ordering::Relaxed);
+        }
         superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |_bypassed, left, l_out, r| {
             l_out.copy_from_slice(left);
             let right: &[f32] = match r {
@@ -239,6 +248,21 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             push_mid_to_ring(producer, &left[..n], &right[..n]);
         })
     }
+}
+
+/// Clear the loudness meter and the true-peak hold if the GUI asked.
+/// Returns whether it did. Allocation-free: both resets zero fixed state.
+pub fn take_meter_reset(
+    flag: &std::sync::atomic::AtomicBool,
+    loudness: &mut superduper_synth_core::loudness::LoudnessMeter,
+    true_peak: &mut superduper_synth_core::loudness::TruePeakDetector,
+) -> bool {
+    if !flag.swap(false, Ordering::AcqRel) {
+        return false;
+    }
+    loudness.reset();
+    true_peak.reset();
+    true
 }
 
 /// Push the mid signal (L+R)/2 into the GUI ring: the analyser must see a
@@ -460,5 +484,35 @@ mod ring_tests {
         push_mid_to_ring(&mut p, &[0.0, 0.0, 0.4], &[1.0, -1.0, 0.4]);
         let got: Vec<f32> = std::iter::from_fn(|| c.pop().ok()).collect();
         assert_eq!(got, vec![0.5, -0.5, 0.4]);
+    }
+}
+
+#[cfg(test)]
+mod reset_tests {
+    use super::take_meter_reset;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use superduper_synth_core::loudness::{LoudnessMeter, TruePeakDetector};
+
+    /// A stray spike no longer pins TP for the session (review 2026-12-02,
+    /// spectrum gui.rs:191 — loudness_row got `reset: None`).
+    #[test]
+    fn reset_clears_true_peak_and_integrated() {
+        let sr = 48_000.0;
+        let mut lm = LoudnessMeter::new(sr);
+        let mut tp = TruePeakDetector::new();
+        for i in 0..sr as usize {
+            let x = if i == 1000 { 1.0 } else { 0.3 * (i as f32 * 0.13).sin() };
+            tp.process_stereo(x, x);
+            lm.process_stereo(x, x);
+        }
+        assert!(tp.dbtp() > -1.0);
+        let flag = AtomicBool::new(false);
+        assert!(!take_meter_reset(&flag, &mut lm, &mut tp), "no request, no reset");
+        assert!(tp.dbtp() > -1.0);
+        flag.store(true, Ordering::Relaxed);
+        assert!(take_meter_reset(&flag, &mut lm, &mut tp));
+        assert!(!flag.load(Ordering::Relaxed));
+        assert_eq!(tp.dbtp(), f32::NEG_INFINITY);
+        assert!(lm.integrated_lufs() < -90.0, "integrated after reset: {}", lm.integrated_lufs());
     }
 }

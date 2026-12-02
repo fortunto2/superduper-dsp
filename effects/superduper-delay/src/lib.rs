@@ -241,9 +241,23 @@ fn apply_param_events(shared: &PluginShared, events: &InputEvents) {
     for event in events {
         if let Some(core) = event.as_core_event() {
             if let clack_plugin::events::spaces::CoreEventSpace::Transport(t) = core {
-                shared.host_bpm.store(t.tempo as f32, Ordering::Relaxed);
+                store_host_tempo(shared, t);
             }
         }
+    }
+}
+
+/// The host tempo a transport carries, if it carries one (HAS_TEMPO, finite,
+/// positive). A transport without tempo has `tempo == 0`, which used to be
+/// stored and read back as 20 BPM.
+pub(crate) fn host_tempo(flags: clack_plugin::events::event_types::TransportFlags, tempo: f64) -> Option<f32> {
+    use clack_plugin::events::event_types::TransportFlags;
+    (flags.contains(TransportFlags::HAS_TEMPO) && tempo.is_finite() && tempo > 0.0).then_some(tempo as f32)
+}
+
+fn store_host_tempo(shared: &PluginShared, t: &clack_plugin::events::event_types::TransportEvent) {
+    if let Some(bpm) = host_tempo(t.flags, t.tempo) {
+        shared.host_bpm.store(bpm, Ordering::Relaxed);
     }
 }
 
@@ -308,6 +322,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // scope) and the port walk live in synth-core::effect.
         let shared = self.shared;
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
+        // Hosts deliver tempo in process.transport, not as events.
+        if let Some(t) = process.transport { store_host_tempo(shared, t); }
 
         let sr = self.sample_rate;
 

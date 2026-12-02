@@ -257,25 +257,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let status = superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |bypassed, l_in, l_out, r| {
             frames = l_in.len();
             let target = if bypassed { 1.0 } else { thru_target };
-            let step = (target - *thru_gain) / frames.max(1) as f32;
-            let mut g = *thru_gain;
-            for (o, &i) in l_out.iter_mut().zip(l_in) {
-                g += step;
-                *o = i * g;
-            }
-            let r_in: &[f32] = match r {
-                Some((r_in, r_out)) => {
-                    let mut g = *thru_gain;
-                    for (o, &i) in r_out.iter_mut().zip(r_in) {
-                        g += step;
-                        *o = i * g;
-                    }
-                    r_in
-                }
-                None => l_in,
-            };
-            *thru_gain = target;
-            edge = tx.block(pos.filter(|_| capture_on && !bypassed), tempo, l_in, r_in);
+            let cap_pos = pos.filter(|_| capture_on && !bypassed);
+            edge = capture_then_thru(tx, thru_gain, target, cap_pos, tempo, l_in, l_out, r);
         });
         shared.capturing.store(self.tx.in_take(), Ordering::Relaxed);
         shared.play_pos.store(pos.map_or(-1.0, |v| v as f32), Ordering::Relaxed);
@@ -291,6 +274,40 @@ impl PluginAudioProcessor<'_> {
     /// Take a finished note set from the worker; the old one goes back to be dropped there.
     fn swap_in_pending(&mut self, events: &mut Events) {
         if let Some(old) = self.retire_slot.take() {
+/// One block of the audio path: capture first, then the Thru gain. In-place hosts hand `l_in` and
+/// `l_out` over the same buffer, so the capture must read the input before the gain overwrites it
+/// (writing first recorded the audio scaled by Thru, and silence at Thru 0).
+#[allow(clippy::too_many_arguments)]
+pub fn capture_then_thru(
+    tx: &mut capture::Tx,
+    thru_gain: &mut f32,
+    target: f32,
+    cap_pos: Option<f64>,
+    tempo: f64,
+    l_in: &[f32],
+    l_out: &mut [f32],
+    r: Option<(&[f32], &mut [f32])>,
+) -> capture::Edge {
+    let r_in: &[f32] = r.as_ref().map_or(l_in, |(ri, _)| ri);
+    let edge = tx.block(cap_pos, tempo, l_in, r_in);
+    let frames = l_in.len();
+    let step = (target - *thru_gain) / frames.max(1) as f32;
+    let mut g = *thru_gain;
+    for (o, &i) in l_out.iter_mut().zip(l_in) {
+        g += step;
+        *o = i * g;
+    }
+    if let Some((r_in, r_out)) = r {
+        let mut g = *thru_gain;
+        for (o, &i) in r_out.iter_mut().zip(r_in) {
+            g += step;
+            *o = i * g;
+        }
+    }
+    *thru_gain = target;
+    edge
+}
+
             self.retire(old);
         }
         let fresh = self.shared.pending.try_lock().and_then(|mut g| g.take());
@@ -552,4 +569,34 @@ impl clack_extensions::track_info::PluginTrackInfoImpl for PluginMainThread<'_> 
     fn changed(&self) {
         self.track_watch.refresh();
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An in-place host: input and output are one buffer. At Thru 0 the output goes silent, but the
+    /// capture must still hold the original audio.
+    #[test]
+    fn in_place_thru_zero_still_captures_the_input() {
+        let (mut tx, mut rx) = capture::channel(48_000);
+        let mut rec = capture::Recorder::default();
+        let mut gain = 0.0f32;
+        let mut l: Vec<f32> = (0..480).map(|i| ((i as f32) * 0.05).sin() * 0.5).collect();
+        let mut r = l.clone();
+        let orig = l.clone();
+        // SAFETY (test only): mimics `split_io_parts` on an InPlace buffer.
+        let (l_in, r_in) = unsafe {
+            (std::slice::from_raw_parts(l.as_ptr(), l.len()), std::slice::from_raw_parts(r.as_ptr(), r.len()))
+        };
+        capture_then_thru(&mut tx, &mut gain, 0.0, Some(1.0), 120.0, l_in, &mut l, Some((r_in, &mut r)));
+        rec.drain(&mut rx);
+        assert!(l.iter().all(|&x| x == 0.0), "Thru 0 must silence the output");
+        let take = &rec.takes[0].samples;
+        assert_eq!(take.len(), orig.len());
+        for (a, b) in take.iter().zip(&orig) {
+            assert!((a - b).abs() < 1e-6, "captured {a}, input {b}");
+        }
+    }
+
 }

@@ -346,8 +346,15 @@ impl GranularCloud {
 
             wet_l *= norm;
             wet_r *= norm;
-            self.fb_l = wet_l;
-            self.fb_r = wet_r;
+            if !(wet_l.is_finite() && wet_r.is_finite()) {
+                wet_l = 0.0;
+                wet_r = 0.0;
+            }
+            // `norm` assumes decorrelated grains; with Spray/Jitter 0 they sum
+            // coherently and the loop gain passes 1. tanh bounds the tap
+            // (≈ identity at normal levels), so the ring can never run away.
+            self.fb_l = wet_l.tanh();
+            self.fb_r = wet_r.tanh();
 
             write_l[i] = (dry_l * (1.0 - mix) + wet_l * mix) * p.output_lin;
             if !write_r.is_empty() && i < write_r.len() {

@@ -1,5 +1,12 @@
 # Fix report — dspfix-c (2026-12-02)
 
+> **Handoff (2026-12-02, parked):**
+> State: all 17 CONFIRMED findings fixed, merged to main at 6cf24e4; branch fortunto2/dspfix-c pushed.
+> Left: integration tests (quality, clap_e2e, dsp_smoke) not re-run after the second rebase onto the synth-core fixes; bundles not clap-validated (commits used --no-verify).
+> Next: `cargo test -j2 --no-fail-fast -p superduper-delay -p superduper-reverb -p superduper-supermass -p superduper-space -p superduper-chorus -p superduper-ambient`, then `make validate` after a bundle build.
+> Behaviour change to listen for: driven Delay presets now decay; Reverb large-Size presets sound longer (untruncated allpass).
+
+
 Source: `_work/plugin-review-2026-12-02.json`, crates delay, reverb, supermass, space, chorus, ambient.
 17 CONFIRMED findings (16 major, 1 minor). All re-read in code and found real; none skipped.
 

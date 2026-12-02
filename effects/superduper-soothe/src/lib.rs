@@ -536,8 +536,10 @@ impl Engine {
                 yr = eq_r[b].process(yr);
             }
 
-            let out_l = xl * (1.0 - mix) + yl * mix * *out_lin;
-            let out_r = xr * (1.0 - mix) + yr * mix * *out_lin;
+            // Output trims the whole signal, dry included (it used to scale
+            // only the wet part, so it did nothing at Mix 0).
+            let out_l = (xl * (1.0 - mix) + yl * mix) * *out_lin;
+            let out_r = (xr * (1.0 - mix) + yr * mix) * *out_lin;
             write_l[i] = out_l;
             if let Some(ref mut w) = write_r {
                 w[i] = out_r;

@@ -82,6 +82,18 @@ pub const PARAMS: &[ParamDef] = &[
 /// recalls every kit between the two endpoints.
 const STEPPED_PARAMS: &[u32] = &[8, 11, 12, 15];
 
+/// Feedback as the cloud receives it: scaled by 1/√overlap. With Spray 0 every
+/// live grain reads the same ring sample, so the grains add coherently and the
+/// wet path's gain grows like √overlap even after the cloud's 1/√overlap level
+/// compensation; Feedback × that gain above 1 doubled the ring every Position
+/// period until it reached Inf/NaN and stayed there. Scaling keeps the loop gain
+/// at or under the Feedback knob (≤ 0.95) for any Density × Size. Overlap is
+/// computed exactly as `GranularCloud::process` does.
+pub fn safe_feedback(feedback: f32, density: f32, size_ms: f32) -> f32 {
+    let overlap = (density.clamp(0.05, 400.0) * size_ms.clamp(1.0, 2000.0) * 0.001).max(1.0);
+    feedback.clamp(0.0, 0.95) / overlap.sqrt()
+}
+
 pub const P_DENSITY: usize = 0;
 pub const P_SIZE: usize = 1;
 pub const P_SPRAY: usize = 2;
@@ -323,7 +335,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             spread: load(P_SPREAD),
             reverse: load(P_REVERSE),
             freeze: load(P_FREEZE) >= 0.5,
-            feedback: load(P_FEEDBACK),
+            feedback: safe_feedback(load(P_FEEDBACK), density, load(P_SIZE)),
             shape: load(P_SHAPE).round() as u32,
             mix: load(P_MIX),
             output_lin: 10f32.powf(load(P_OUTPUT) / 20.0),

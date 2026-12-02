@@ -320,3 +320,29 @@ fn preset_recall_names_the_preset_and_the_mailbox_door_recalls_it() {
     let g = mail::handle(&shared.inner, "preset", "get", serde_json::json!({})).expect("get");
     assert_eq!(g["name"], name);
 }
+
+/// Spray 0, Feedback at max, dense long grains: every grain reads the same ring
+/// sample, so the wet sum is coherent. Before the feedback was scaled by overlap
+/// the loop gain was ~1.4 here and the ring ran away to Inf/NaN within seconds.
+#[test]
+fn max_feedback_with_coherent_grains_stays_bounded() {
+    let (density, size_ms) = (100.0, 200.0);
+    let p = GrainParams {
+        density,
+        size_ms,
+        spray: 0.0,
+        position: 0.02,
+        jitter_semi: 0.0,
+        feedback: superduper_granular::safe_feedback(0.95, density, size_ms),
+        shape: 1,
+        mix: 1.0,
+        ..GrainParams::default()
+    };
+    let mut cloud = GranularCloud::new(SR);
+    let input = sine(220.0, (SR * 6.0) as usize, 0.5);
+    let (l, r) = run(&mut cloud, &input, &p);
+    assert!(l.iter().chain(&r).all(|v| v.is_finite()), "feedback produced Inf/NaN");
+    let tail = &l[l.len() - SR as usize..];
+    let peak = tail.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+    assert!(peak < 20.0, "feedback ran away: tail peak {peak}");
+}

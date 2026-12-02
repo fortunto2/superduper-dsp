@@ -147,7 +147,7 @@ pub fn learn_param_row(
     let response = ui.horizontal(|ui| {
         let colour = if learning { GREEN_BRIGHT } else { GREEN };
         let label_resp = ui.add_sized(
-            [120.0, 18.0],
+            [104.0, 18.0],
             egui::Label::new(
                 egui::RichText::new(&label_text).color(colour).monospace(),
             )
@@ -217,7 +217,7 @@ pub fn learn_param_row_g(
     let response = ui.horizontal(|ui| {
         let colour = if learning { GREEN_BRIGHT } else { GREEN };
         let label_resp = ui.add_sized(
-            [120.0, 18.0],
+            [104.0, 18.0],
             egui::Label::new(
                 egui::RichText::new(&label_text).color(colour).monospace(),
             )
@@ -692,33 +692,7 @@ fn key_doc_list(plugin_docs: serde_json::Value) -> serde_json::Value {
 
 /// Render the live scope inside `rect` — green polyline + centre line.
 pub fn draw_scope(ui: &mut egui::Ui, scope: &LiveScope, rect: egui::Rect, samples: usize) {
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 3.0, PANEL_BG);
-    painter.rect_stroke(
-        rect,
-        3.0,
-        egui::Stroke::new(1.0, GREEN_FAINT),
-        egui::epaint::StrokeKind::Outside,
-    );
-    let centre_y = rect.center().y;
-    painter.line_segment(
-        [egui::pos2(rect.left(), centre_y), egui::pos2(rect.right(), centre_y)],
-        egui::Stroke::new(0.5, GREEN_FAINT),
-    );
-    let mut buf = vec![0.0_f32; samples];
-    scope.snapshot(&mut buf);
-    let half_h = rect.height() * 0.45;
-    let step_x = rect.width() / (samples.saturating_sub(1).max(1) as f32);
-    let mut prev: Option<egui::Pos2> = None;
-    for (i, v) in buf.iter().copied().enumerate() {
-        let x = rect.left() + i as f32 * step_x;
-        let y = centre_y - v.clamp(-1.5, 1.5) * half_h;
-        let pt = egui::pos2(x, y);
-        if let Some(p) = prev {
-            painter.line_segment([p, pt], egui::Stroke::new(1.0, GREEN_BRIGHT));
-        }
-        prev = Some(pt);
-    }
+    crate::displays::scope_trail(ui, scope, rect, samples);
 }
 
 /// Live magnitude-spectrum strip — log-frequency X-axis, dB Y-axis.
@@ -743,10 +717,10 @@ pub fn loudness_row(
     };
     ui.horizontal(|ui| {
         if let Some(m) = momentary {
-            ui.label(egui::RichText::new(format!("M {} LUFS", fmt(m))).color(GREEN).monospace());
+            ui.label(egui::RichText::new(format!("M {} LUFS", fmt(m))).color(crate::ui_kit::tokens().text2).monospace());
             ui.add_space(8.0);
         }
-        ui.label(egui::RichText::new(format!("S {} LUFS", fmt(short_term))).color(GREEN).monospace());
+        ui.label(egui::RichText::new(format!("S {} LUFS", fmt(short_term))).color(crate::ui_kit::tokens().text2).monospace());
         ui.add_space(8.0);
         ui.label(
             egui::RichText::new(format!("I {} LUFS", fmt(integrated))).color(GREEN_BRIGHT).monospace(),
@@ -774,84 +748,10 @@ pub fn draw_spectrum_strip(
     rect: egui::Rect,
     sr: f32,
 ) {
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 3.0, PANEL_BG);
-    painter.rect_stroke(
-        rect,
-        3.0,
-        egui::Stroke::new(1.0, GREEN_FAINT),
-        egui::epaint::StrokeKind::Outside,
-    );
-    // FFT size — must be a power of two; 1024 covers 20 Hz – 20 kHz with
-    // ~47 Hz bin width which is more than enough for a visualiser.
-    const FFT_N: usize = 1024;
-    let mut buf = vec![0.0_f32; FFT_N];
-    scope.snapshot(&mut buf);
-    // Skip the FFT cost when the signal is silent (zero RMS) — saves
-    // 60 Hz × 1024-point FFTs on inactive plugins.
-    let rms: f32 = (buf.iter().map(|x| x * x).sum::<f32>() / FFT_N as f32).sqrt();
-    if rms < 1e-5 {
-        // Just paint a dim baseline and bail.
-        let y = rect.bottom() - 4.0;
-        painter.line_segment(
-            [egui::pos2(rect.left() + 2.0, y), egui::pos2(rect.right() - 2.0, y)],
-            egui::Stroke::new(1.0, GREEN_FAINT),
-        );
-        return;
-    }
-    let mag_db = crate::analysis::magnitude_spectrum_db(&buf);
-
-    // X axis maps log frequency (20 Hz .. 20 kHz) onto rect.left..right.
-    // Y axis maps -80 dB .. 0 dB onto rect.bottom..top.
-    let f_min = 20.0_f32;
-    let f_max = 20_000.0_f32.min(sr * 0.5);
-    let db_min = -80.0_f32;
-    let db_max = 0.0_f32;
-    let to_x = |freq: f32| {
-        let f = freq.max(f_min);
-        rect.left()
-            + ((f.ln() - f_min.ln()) / (f_max.ln() - f_min.ln())) * rect.width()
-    };
-    let to_y = |db: f32| {
-        let db = db.clamp(db_min, db_max);
-        rect.bottom() - ((db - db_min) / (db_max - db_min)) * rect.height()
-    };
-
-    // Faint grid — log-decade lines at 100 / 1000 / 10000 Hz.
-    for &g in &[100.0_f32, 1000.0, 10000.0] {
-        let x = to_x(g);
-        if x > rect.left() + 1.0 && x < rect.right() - 1.0 {
-            painter.line_segment(
-                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                egui::Stroke::new(0.5, GREEN_FAINT),
-            );
-        }
-    }
-    // -40 dB line for reference.
-    let mid_y = to_y(-40.0);
-    painter.line_segment(
-        [egui::pos2(rect.left(), mid_y), egui::pos2(rect.right(), mid_y)],
-        egui::Stroke::new(0.5, GREEN_FAINT),
-    );
-
-    // Polyline over the bins (skip DC bin 0 — log scale doesn't reach 0).
-    let n_bins = mag_db.len();
-    let mut prev: Option<egui::Pos2> = None;
-    for bin in 1..n_bins {
-        let freq = bin as f32 * sr / (FFT_N as f32);
-        if freq < f_min {
-            continue;
-        }
-        if freq > f_max {
-            break;
-        }
-        let db = mag_db[bin];
-        let pt = egui::pos2(to_x(freq), to_y(db));
-        if let Some(p) = prev {
-            painter.line_segment([p, pt], egui::Stroke::new(1.0, GREEN_BRIGHT));
-        }
-        prev = Some(pt);
-    }
+    // Now a Winamp-style analyzer with peak hold, same call for every plugin.
+    // `sr` is a hint; the scope knows the real rate.
+    let real = scope.sample_rate.load(Ordering::Relaxed);
+    crate::displays::analyzer(ui, scope, rect, if real > 1000.0 { real } else { sr });
 }
 
 // ---------------------------------------------------------------------------
@@ -862,14 +762,19 @@ pub fn draw_spectrum_strip(
 // blobs the simple_state helper can't serialise alone).
 // ---------------------------------------------------------------------------
 
+/// `~/.superduper-dsp` (Windows: `%USERPROFILE%\.superduper-dsp`) — where
+/// every plugin keeps its user files, same root as the bus and the logs.
+pub fn superduper_home() -> std::path::PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(".superduper-dsp")
+}
+
 /// Folder where a plugin keeps its user presets. Auto-created on first save.
 pub fn user_preset_dir(plugin_slug: &str) -> std::path::PathBuf {
-    let home = std::env::var_os("HOME")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("/tmp"));
-    home.join(".superduper-dsp")
-        .join(plugin_slug)
-        .join("presets")
+    superduper_home().join(plugin_slug).join("presets")
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1117,9 +1022,9 @@ pub fn dirty_param_row_g(
             .unwrap_or("?")
             .trim_end_matches('\0');
         ui.add_sized(
-            [120.0, 18.0],
+            [104.0, 18.0],
             egui::Label::new(
-                egui::RichText::new(name).color(GREEN).monospace(),
+                egui::RichText::new(name).color(crate::ui_kit::tokens().text2).monospace(),
             ),
         );
         let mut value = atom.load(Ordering::Relaxed);
@@ -1158,23 +1063,16 @@ pub fn dirty_param_row_g(
 /// - `dirty_toggle_row` — mark dirty on click so host automation records
 /// - `dirty_toggle_row_g` — also fires CLAP gesture Begin/End
 pub fn toggle_row(ui: &mut egui::Ui, atom: &AtomicF32, def: &ParamDef) -> egui::Response {
-    let name = std::str::from_utf8(def.name)
-        .unwrap_or("?")
-        .trim_end_matches('\0');
-    let mut on = atom.load(Ordering::Relaxed) >= 0.5;
+    let name = crate::ui_kit::param_name(def);
+    let on = atom.load(Ordering::Relaxed) >= 0.5;
     let resp = ui
         .horizontal(|ui| {
-            ui.add_sized(
-                [90.0, 18.0],
-                egui::Label::new(egui::RichText::new(name).color(GREEN).monospace()),
-            );
-            let label = if on { "[●] ON " } else { "[ ] OFF" };
-            ui.selectable_label(on, egui::RichText::new(label).color(GREEN).monospace())
+            crate::ui_kit::row_label(ui, name);
+            crate::ui_kit::switch(ui, on, if on { "ON" } else { "OFF" })
         })
         .inner;
     if resp.clicked() {
-        on = !on;
-        atom.store(if on { 1.0 } else { 0.0 }, Ordering::Relaxed);
+        atom.store(if on { 0.0 } else { 1.0 }, Ordering::Relaxed);
     }
     resp
 }
@@ -1229,32 +1127,14 @@ pub fn choice_row(
     def: &ParamDef,
     options: &[&str],
 ) -> bool {
-    let name = std::str::from_utf8(def.name)
-        .unwrap_or("?")
-        .trim_end_matches('\0');
-    let current = atom.load(Ordering::Relaxed).round() as i32;
-    let mut clicked: Option<usize> = None;
-    ui.horizontal(|ui| {
-        ui.add_sized(
-            [90.0, 18.0],
-            egui::Label::new(egui::RichText::new(name).color(GREEN).monospace()),
-        );
-        for (i, label) in options.iter().enumerate() {
-            let is_selected = current == i as i32;
-            let text = if is_selected {
-                format!("●{}", label)
-            } else {
-                format!("○{}", label)
-            };
-            if ui
-                .selectable_label(is_selected, egui::RichText::new(text).color(GREEN).monospace())
-                .clicked()
-            {
-                clicked = Some(i);
-            }
-        }
-    });
-    if let Some(i) = clicked {
+    let current = atom.load(Ordering::Relaxed).round().max(0.0) as usize;
+    let picked = ui
+        .horizontal_wrapped(|ui| {
+            crate::ui_kit::row_label(ui, crate::ui_kit::param_name(def));
+            crate::ui_kit::chips(ui, current, options)
+        })
+        .inner;
+    if let Some(i) = picked {
         atom.store(i as f32, Ordering::Relaxed);
         true
     } else {
@@ -1551,88 +1431,18 @@ pub const SECTION_COLOR: egui::Color32 = GREEN_BRIGHT;
 /// green-on-black "old terminal" look. One-shot — call from the
 /// egui-baseview `build` closure.
 pub fn install_default_style(ctx: &egui::Context) {
-    let mut style = (*ctx.style()).clone();
-    use egui::{FontFamily::Monospace, FontId, TextStyle};
-    style.text_styles = [
-        (TextStyle::Heading, FontId::new(15.0, Monospace)),
-        (TextStyle::Body, FontId::new(12.0, Monospace)),
-        (TextStyle::Button, FontId::new(12.0, Monospace)),
-        (TextStyle::Small, FontId::new(10.0, Monospace)),
-        (TextStyle::Monospace, FontId::new(12.0, Monospace)),
-    ]
-    .into();
-    style.spacing.item_spacing = egui::vec2(6.0, 4.0);
-    style.spacing.slider_width = 200.0;
-    style.spacing.button_padding = egui::vec2(6.0, 3.0);
-
-    let v = &mut style.visuals;
-    v.dark_mode = true;
-    v.override_text_color = Some(GREEN);
-    v.window_fill = BG;
-    v.panel_fill = BG;
-    v.extreme_bg_color = PANEL_BG;
-    v.faint_bg_color = PANEL_BG;
-    v.code_bg_color = PANEL_BG;
-    v.window_stroke = egui::Stroke::new(1.0, GREEN_DIM);
-
-    let widgets = &mut v.widgets;
-
-    // `noninteractive` colours backgrounds of labels, panels, separators.
-    widgets.noninteractive.bg_fill = PANEL_BG;
-    widgets.noninteractive.weak_bg_fill = PANEL_BG;
-    widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, GREEN_FAINT);
-    widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, GREEN);
-
-    // `inactive` = a slider/button/combobox at rest. The slider TRACK uses
-    // weak_bg_fill, the THUMB and outline use bg_fill + bg_stroke. We make
-    // both visible against the dark panel.
-    widgets.inactive.bg_fill = GREEN_DIM;            // thumb / button face
-    widgets.inactive.weak_bg_fill = TRACK_BG;        // slider track
-    widgets.inactive.bg_stroke = egui::Stroke::new(1.0, GREEN);
-    widgets.inactive.fg_stroke = egui::Stroke::new(1.0, GREEN_BRIGHT);
-
-    widgets.hovered.bg_fill = GREEN;
-    widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(44, 60, 50);
-    widgets.hovered.bg_stroke = egui::Stroke::new(1.5, GREEN_BRIGHT);
-    widgets.hovered.fg_stroke = egui::Stroke::new(1.5, GREEN_BRIGHT);
-
-    widgets.active.bg_fill = GREEN_BRIGHT;
-    widgets.active.weak_bg_fill = egui::Color32::from_rgb(60, 80, 70);
-    widgets.active.bg_stroke = egui::Stroke::new(1.5, GREEN_BRIGHT);
-    widgets.active.fg_stroke = egui::Stroke::new(1.5, GREEN_BRIGHT);
-
-    widgets.open.bg_fill = GREEN_DIM;
-    widgets.open.weak_bg_fill = TRACK_BG;
-    widgets.open.bg_stroke = egui::Stroke::new(1.0, GREEN_BRIGHT);
-    widgets.open.fg_stroke = egui::Stroke::new(1.0, GREEN_BRIGHT);
-
-    v.selection.bg_fill = egui::Color32::from_rgb(40, 80, 56);
-    v.selection.stroke = egui::Stroke::new(1.0, GREEN_BRIGHT);
-    v.hyperlink_color = GREEN_BRIGHT;
-
-    ctx.set_style(style);
+    // The design system lives in `ui_kit`; the header re-applies it with the
+    // plugin's family once it knows the title.
+    crate::ui_kit::apply_style(ctx, crate::ui_kit::family(ctx));
 }
 
 // ---------------------------------------------------------------------------
 // Layout helpers
 // ---------------------------------------------------------------------------
 
-/// Render an ASCII-style section header followed by the body closure.
-/// Looks like `== TITLE =====================`, very-old-terminal-flavored.
+/// A section: bevelled panel with a caps title (see `ui_kit::card`).
 pub fn section<R>(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    ui.add_space(4.0);
-    // Build a fixed-width header: "== TITLE " padded with '=' out to ~60 cols.
-    let upper = title.to_uppercase();
-    let pad_len = 56_usize.saturating_sub(upper.len() + 4);
-    let header = format!("══ {upper} {}", "═".repeat(pad_len));
-    ui.label(
-        egui::RichText::new(header)
-            .color(SECTION_COLOR)
-            .monospace(),
-    );
-    let r = body(ui);
-    ui.add_space(2.0);
-    r
+    crate::ui_kit::card(ui, title, body)
 }
 
 /// Render one parameter row: monospace label (90 px) + slider + value + unit.
@@ -1645,8 +1455,8 @@ pub fn param_row(ui: &mut egui::Ui, atom: &AtomicF32, def: &ParamDef) {
 
     ui.horizontal(|ui| {
         ui.add_sized(
-            [90.0, 18.0],
-            egui::Label::new(egui::RichText::new(name).color(GREEN).monospace()),
+            [104.0, 18.0],
+            egui::Label::new(egui::RichText::new(name).color(crate::ui_kit::tokens().text2).monospace()),
         );
         let slider = egui::Slider::new(&mut value, (def.min as f32)..=(def.max as f32))
             .show_value(true)
@@ -1732,58 +1542,43 @@ fn top_bar_inner(
     ui: &mut egui::Ui,
     title: &str,
     build_num: &str,
-    build_date: &str,
+    _build_date: &str,
     bypass: &AtomicBool,
     combo_id: &str,
     preset_names: &[&'static str],
     selected_preset: &mut Option<usize>,
 ) -> Option<usize> {
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new(format!("sdsp> {}", title.to_uppercase()))
-                .color(GREEN_BRIGHT)
-                .monospace()
-                .strong(),
-        );
-        ui.add_space(8.0);
-        ui.label(
-            egui::RichText::new(format!("b{build_num} {build_date}"))
-                .color(GREEN_DIM)
-                .monospace(),
-        );
-    });
+    // Older call shape (title + combo); `preset_bar::preset_header` is the
+    // full bar with search, user presets, A/B and undo.
+    let fam = crate::ui_kit::Family::of(title);
+    crate::ui_kit::apply_style(ui.ctx(), fam);
+    crate::preset_bar::title_row(ui, scope, title, build_num, bypass, fam);
     let mut new_selection = None;
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("preset:").color(GREEN).monospace());
+        let n = preset_names.len();
+        if n > 0 {
+            let step = |d: isize, sel: &Option<usize>| -> usize {
+                sel.map(|i| (i as isize + d).rem_euclid(n as isize) as usize).unwrap_or(0)
+            };
+            if ui.button("◀").on_hover_text("previous preset").clicked() {
+                let i = step(-1, selected_preset);
+                *selected_preset = Some(i);
+                new_selection = Some(i);
+            }
+            if ui.button("▶").on_hover_text("next preset").clicked() {
+                let i = step(1, selected_preset);
+                *selected_preset = Some(i);
+                new_selection = Some(i);
+            }
+        }
         if preset_combo(ui, combo_id, preset_names, selected_preset) {
             new_selection = *selected_preset;
-        }
-        ui.add_space(12.0);
-        let mut bypassed = bypass.load(Ordering::Relaxed);
-        let label = if bypassed { "[X] bypass" } else { "[ ] bypass" };
-        if ui
-            .selectable_label(bypassed, egui::RichText::new(label).color(GREEN).monospace())
-            .clicked()
-        {
-            bypassed = !bypassed;
-            bypass.store(bypassed, Ordering::Relaxed);
-        }
-        if scope.is_some() {
-            ui.add_space(12.0);
-            crate::mix_view::mix_toggle(ui);
         }
     });
     if let Some(scope) = scope {
         crate::mix_view::mix_strip(ui, scope);
     }
-    // Full-width separator line in green dim.
-    let rect = ui.available_rect_before_wrap();
-    let y = rect.top() + 2.0;
-    ui.painter().line_segment(
-        [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
-        egui::Stroke::new(1.0, GREEN_DIM),
-    );
-    ui.add_space(8.0);
+    ui.add_space(4.0);
     new_selection
 }
 

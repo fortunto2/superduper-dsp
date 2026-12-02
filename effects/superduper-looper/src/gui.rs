@@ -29,6 +29,8 @@ struct GuiState {
     shared: SharedParams,
     resize: ResizeBridge,
     applied_size: (u32, u32),
+    selected_preset: Option<usize>,
+    bar: Option<superduper_synth_core::preset_bar::PresetBar>,
 }
 
 pub fn open_window<P: HasRawWindowHandle>(
@@ -41,7 +43,10 @@ pub fn open_window<P: HasRawWindowHandle>(
         scale: WindowScalePolicy::SystemScaleFactor,
         gl_config: Some(Default::default()),
     };
-    let state = GuiState { shared, resize, applied_size: (initial_w, initial_h) };
+    let state = GuiState { shared, resize, applied_size: (initial_w, initial_h),
+        selected_preset: None,
+        bar: None,
+    };
     EguiWindow::open_parented(
         parent, settings, GraphicsConfig::default(), state,
         |ctx, _, _| core_gui::install_default_style(ctx),
@@ -59,16 +64,7 @@ pub fn open_window<P: HasRawWindowHandle>(
 
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     egui::CentralPanel::default().show(ctx, |ui| {
-        let _ = core_gui::top_bar_mix(&state.shared.scope, 
-            ui, "SuperDuper Looper",
-            env!("SDSP_BUILD_NUM"), env!("SDSP_BUILD_DATE"),
-            &state.shared.bypass,
-            "looper_dummy_combo", &[""][..], &mut None::<usize>,
-        );
-        core_gui::ab_init_bar(
-            ui, &state.shared.ab_snapshot,
-            &state.shared.params, PARAMS, &state.shared.dirty_params,
-        );
+        let _ = superduper_synth_core::preset_bar::header_compat(ui, Some(&state.shared.scope), "SuperDuper Looper", env!("SDSP_BUILD_NUM"), &mut state.bar, &[], &mut state.selected_preset, superduper_synth_core::preset_bar::PresetIo { params: &state.shared.params, defs: PARAMS, dirty: &state.shared.dirty_params, ab: &state.shared.ab_snapshot, bypass: &state.shared.bypass, ignore: &[] });
 
         // Header info — BPM, sync mode.
         let bpm = state.shared.host_bpm.load(Ordering::Relaxed);

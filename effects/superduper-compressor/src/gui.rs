@@ -78,12 +78,14 @@ struct GuiState {
     applied_size: (u32, u32),
     selected_preset: Option<usize>,
     preset_names: Vec<&'static str>,
+    bar: Option<superduper_synth_core::preset_bar::PresetBar>,
     /// Toggle for the scope panel — collapsing it hides the waveform,
     /// histogram, curve plot, and GR meter so the window can shrink to
     /// just the param sliders. GUI-local state, doesn't round-trip
     /// through CLAP params on purpose: it's a viewing preference, not
     /// part of the patch.
     show_scope: bool,
+    gr_history: superduper_synth_core::displays::History,
     /// Scratch buffers for scope snapshot. Allocated once at GUI build
     /// time so per-frame draws don't churn the allocator. Triple buffer
     /// matches the audio side's ScopeBuf layout (input / output / GR).
@@ -118,8 +120,10 @@ pub fn open_window<P: HasRawWindowHandle>(
         resize,
         applied_size: (initial_w, initial_h),
         selected_preset: Some(initial_preset_idx),
+        bar: None,
         preset_names: PRESETS.iter().map(|p| p.name).collect(),
         show_scope: true,
+        gr_history: superduper_synth_core::displays::History::new(240),
         scope_in: vec![SCOPE_DB_FLOOR; SCOPE_LEN],
         scope_out: vec![SCOPE_DB_FLOOR; SCOPE_LEN],
         scope_gr: vec![0.0; SCOPE_LEN],
@@ -148,139 +152,61 @@ pub fn open_window<P: HasRawWindowHandle>(
 
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     egui::CentralPanel::default().show(ctx, |ui| {
-        if let Some(i) = core_gui::top_bar_mix(&state.shared.scope, 
-            ui,
-            "SuperDuper Compressor",
-            env!("SDSP_BUILD_NUM"),
-            env!("SDSP_BUILD_DATE"),
-            &state.shared.bypass,
-            "comp_preset_combo",
-            &state.preset_names,
-            &mut state.selected_preset,
-        ) {
+        if let Some(i) = superduper_synth_core::preset_bar::header_compat(ui, Some(&state.shared.scope), "SuperDuper Compressor", env!("SDSP_BUILD_NUM"), &mut state.bar, &state.preset_names, &mut state.selected_preset, superduper_synth_core::preset_bar::PresetIo { params: &state.shared.params, defs: PARAMS, dirty: &state.shared.dirty_params, ab: &state.shared.ab_snapshot, bypass: &state.shared.bypass, ignore: &[] }) {
             if let Some(preset) = PRESETS.get(i) {
                 crate::presets::apply(&state.shared, preset);
                 state.shared.active_preset.store(i as u32, std::sync::atomic::Ordering::Relaxed);
             }
         }
-        core_gui::ab_init_bar(
-            ui,
-            &state.shared.ab_snapshot,
-            &state.shared.params,
-            PARAMS,
-            &state.shared.dirty_params,
-        );
         // Compressor has its own dedicated scope view further down — no
         // spectrum strip here.
 
-        // Toggle row — scope on/off + numeric GR readout next to it so
-        // users who collapse the scope still see compression activity.
+        // Scope on/off; the GR history is always there (it is the
+        // compressor's heartbeat: 4 s of gain reduction, scrolling).
+        let gr_db = state.shared.gain_reduction_db.load(Ordering::Relaxed).clamp(-24.0, 0.0);
+        state.gr_history.push(-gr_db / 24.0);
         ui.horizontal(|ui| {
-            let label = if state.show_scope { "[X] scope" } else { "[ ] scope" };
-            if ui
-                .selectable_label(
-                    state.show_scope,
-                    egui::RichText::new(label).color(core_gui::GREEN).monospace(),
-                )
-                .clicked()
-            {
+            if superduper_synth_core::ui_kit::switch(ui, state.show_scope, "scope").clicked() {
                 state.show_scope = !state.show_scope;
             }
-            ui.add_space(8.0);
-            let gr_db = state.shared.gain_reduction_db.load(Ordering::Relaxed);
-            ui.label(
-                egui::RichText::new(format!("{:>5.1} dB GR", gr_db.max(-24.0).min(0.0)))
-                    .color(core_gui::GREEN_BRIGHT)
-                    .monospace(),
-            );
         });
-
         if state.show_scope {
             draw_scope(ui, state);
             ui.add_space(2.0);
             draw_gr_meter(ui, &state.shared);
             ui.add_space(4.0);
         }
+        state.gr_history.draw(ui, 56.0, true, "GAIN REDUCTION", &format!("{gr_db:>5.1} DB"));
+        ui.add_space(4.0);
 
+        let sh = state.shared.clone();
+        let ctl = superduper_synth_core::ui_kit::Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
+        use superduper_synth_core::ui_kit::card;
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Compression", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_THRESHOLD], &PARAMS[P_THRESHOLD], &state.shared.dirty_params[P_THRESHOLD], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_THRESHOLD);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_RATIO], &PARAMS[P_RATIO], &state.shared.dirty_params[P_RATIO], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_RATIO);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_KNEE], &PARAMS[P_KNEE], &state.shared.dirty_params[P_KNEE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_KNEE);
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_CURVE],
-                    &PARAMS[P_CURVE],
-                    &CURVE_NAMES,
-                    &state.shared.dirty_params[P_CURVE],
-                    core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end },
-                    P_CURVE,
-                );
+            card(ui, "Compression", |ui| {
+                ctl.knobs_lead(ui, 2, &[P_THRESHOLD, P_RATIO, P_KNEE, P_ATTACK, P_RELEASE]);
+                ctl.chips_row(ui, P_CURVE, &CURVE_NAMES);
             });
-
-            core_gui::section(ui, "Envelope", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_ATTACK], &PARAMS[P_ATTACK], &state.shared.dirty_params[P_ATTACK], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_ATTACK);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_HOLD], &PARAMS[P_HOLD], &state.shared.dirty_params[P_HOLD], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_HOLD);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_RELEASE], &PARAMS[P_RELEASE], &state.shared.dirty_params[P_RELEASE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_RELEASE);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_RANGE], &PARAMS[P_RANGE], &state.shared.dirty_params[P_RANGE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_RANGE);
-                core_gui::dirty_toggle_row_g(
-                    ui,
-                    &state.shared.params[P_AUTO_REL],
-                    &PARAMS[P_AUTO_REL],
-                    &state.shared.dirty_params[P_AUTO_REL],
-                    core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end },
-                    P_AUTO_REL,
-                );
-            });
-
-            core_gui::section(ui, "Detector", |ui| {
-                ui.horizontal(|ui| {
-                    ui.add_sized(
-                        [90.0, 18.0],
-                        egui::Label::new(
-                            egui::RichText::new("SC HPF").color(core_gui::GREEN).monospace(),
-                        ),
-                    );
-                    let cur = state.shared.params[P_SC_HPF]
-                        .load(Ordering::Relaxed)
-                        .round() as usize;
-                    let cur = cur.min(HPF_NAMES.len() - 1);
-                    egui::ComboBox::from_id_salt("comp_hpf_combo")
-                        .selected_text(HPF_NAMES[cur])
-                        .width(120.0)
-                        .show_ui(ui, |ui| {
-                            for (i, name) in HPF_NAMES.iter().enumerate() {
-                                if ui.selectable_label(cur == i, *name).clicked() {
-                                    state.shared.params[P_SC_HPF]
-                                        .store(i as f32, Ordering::Relaxed);
-                                }
-                            }
-                        });
+            ui.columns(2, |c| {
+                card(&mut c[0], "Envelope", |ui| {
+                    ctl.knobs(ui, &[P_HOLD, P_RANGE]);
+                    ctl.toggle(ui, P_AUTO_REL);
                 });
-                core_gui::dirty_toggle_row_g(ui, &state.shared.params[P_LINK], &PARAMS[P_LINK], &state.shared.dirty_params[P_LINK], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_LINK);
-                core_gui::dirty_toggle_row_g(ui, &state.shared.params[P_MS_MODE], &PARAMS[P_MS_MODE], &state.shared.dirty_params[P_MS_MODE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MS_MODE);
+                card(&mut c[1], "Output", |ui| ctl.knobs(ui, &[P_MAKEUP, P_MIX, P_CEILING]));
+            });
+            card(ui, "Detector", |ui| {
+                ctl.chips_row(ui, P_SC_HPF, &HPF_NAMES);
+                ui.horizontal_wrapped(|ui| {
+                    ctl.toggle(ui, P_LINK);
+                    ui.add_space(12.0);
+                    ctl.toggle(ui, P_MS_MODE);
+                });
+                ctl.slider(ui, P_LOOKAHEAD);
+                ctl.chips_row(ui, P_OS, &OS_NAMES);
             });
 
             draw_dual_and_key(ui, state);
 
-            core_gui::section(ui, "Lookahead", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_LOOKAHEAD], &PARAMS[P_LOOKAHEAD], &state.shared.dirty_params[P_LOOKAHEAD], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_LOOKAHEAD);
-            });
-
-            core_gui::section(ui, "Output", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MAKEUP], &PARAMS[P_MAKEUP], &state.shared.dirty_params[P_MAKEUP], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MAKEUP);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_CEILING], &PARAMS[P_CEILING], &state.shared.dirty_params[P_CEILING], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_CEILING);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MIX], &PARAMS[P_MIX], &state.shared.dirty_params[P_MIX], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MIX);
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_OS],
-                    &PARAMS[P_OS],
-                    &OS_NAMES,
-                    &state.shared.dirty_params[P_OS],
-                    core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end },
-                    P_OS,
-                );
-            });
             core_gui::help_block(
                 ui,
                 "comp_help",

@@ -42,6 +42,7 @@ struct GuiState {
     folder_input: String,
     selected_preset: Option<usize>,
     preset_names: Vec<&'static str>,
+    bar: Option<superduper_synth_core::preset_bar::PresetBar>,
     /// Whether the "Sample Folders" panel is expanded — collapsed
     /// by default to stay out of the way during normal play.
     folders_expanded: bool,
@@ -89,6 +90,7 @@ pub fn open_window<P: HasRawWindowHandle>(
         folder_input: String::new(),
         folders_expanded: false,
         selected_preset: None,
+        bar: None,
         preset_names: crate::presets::PRESETS.iter().map(|p| p.name).collect(),
     };
     EguiWindow::open_parented(
@@ -110,18 +112,9 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
     egui::CentralPanel::default().show(ctx, |ui| {
         // Factory presets = playback character; the sample itself keeps its
         // own dropdown below (a preset never swaps the loaded sample).
-        if let Some(i) = core_gui::top_bar_mix(&state.shared.scope, 
-            ui, "SuperDuper Sampler",
-            env!("SDSP_BUILD_NUM"), env!("SDSP_BUILD_DATE"),
-            &state.shared.bypass,
-            "sampler_preset_combo", &state.preset_names, &mut state.selected_preset,
-        ) {
+        if let Some(i) = superduper_synth_core::preset_bar::header_compat(ui, Some(&state.shared.scope), "SuperDuper Sampler", env!("SDSP_BUILD_NUM"), &mut state.bar, &state.preset_names, &mut state.selected_preset, superduper_synth_core::preset_bar::PresetIo { params: &state.shared.params, defs: PARAMS, dirty: &state.shared.dirty_params, ab: &state.shared.ab_snapshot, bypass: &state.shared.bypass, ignore: &[] }) {
             crate::apply_preset(&state.shared, i);
         }
-        core_gui::ab_init_bar(
-            ui, &state.shared.ab_snapshot,
-            &state.shared.params, PARAMS, &state.shared.dirty_params,
-        );
 
         // Big waveform display with trim + loop markers, ADSR overlay.
         // Takes up most of the top half of the GUI — central focus of

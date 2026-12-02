@@ -45,6 +45,12 @@ pub mod timbre; // harmonic + envelope timbre analysis and morph gains (superdup
 #[cfg(feature = "gui")]
 pub mod gui;
 #[cfg(feature = "gui")]
+pub mod ui_kit; // design system: green tokens + LCD, knob / switch / chips / meters, Ctl
+#[cfg(feature = "gui")]
+pub mod displays; // live LCD displays: analyzer + peak hold, phosphor scope, history, waterfall
+#[cfg(feature = "gui")]
+pub mod preset_bar; // shared header + preset bar: browser, user presets, favourites, A/B, undo
+#[cfg(feature = "gui")]
 pub mod bus_timeline; // the bus key on the song timeline: key frames written and read on audio threads
 #[cfg(feature = "gui")]
 pub mod bus_key; // reacting to the bus key: span level, factor, duck gain, smoothed envelope (Reverb/Delay/Filter/Vocal)

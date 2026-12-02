@@ -10,8 +10,8 @@ use crate::{
     P_SUSTAIN, P_WIDTH, SharedParams,
 };
 
-pub const DEFAULT_WIDTH: u32 = 560;
-pub const DEFAULT_HEIGHT: u32 = 620;
+pub const DEFAULT_WIDTH: u32 = 580;
+pub const DEFAULT_HEIGHT: u32 = 760;
 pub const MIN_WIDTH: u32 = 420;
 pub const MIN_HEIGHT: u32 = 460;
 pub const MAX_WIDTH: u32 = 1400;
@@ -28,6 +28,7 @@ struct GuiState {
     applied_size: (u32, u32),
     selected_preset: Option<usize>,
     preset_names: Vec<&'static str>,
+    bar: Option<superduper_synth_core::preset_bar::PresetBar>,
 }
 
 pub fn open_window<P: HasRawWindowHandle>(
@@ -49,6 +50,7 @@ pub fn open_window<P: HasRawWindowHandle>(
         resize,
         applied_size: (initial_w, initial_h),
         selected_preset: Some(initial_preset_idx),
+        bar: None,
         preset_names: PRESETS.iter().map(|p| p.name).collect(),
     };
     EguiWindow::open_parented(
@@ -71,16 +73,7 @@ pub fn open_window<P: HasRawWindowHandle>(
 
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     egui::CentralPanel::default().show(ctx, |ui| {
-        if let Some(i) = core_gui::top_bar_mix(&state.shared.scope, 
-            ui,
-            "SuperDuper Pad",
-            env!("SDSP_BUILD_NUM"),
-            env!("SDSP_BUILD_DATE"),
-            &state.shared.bypass,
-            "pad_preset_combo",
-            &state.preset_names,
-            &mut state.selected_preset,
-        ) {
+        if let Some(i) = superduper_synth_core::preset_bar::header_compat(ui, Some(&state.shared.scope), "SuperDuper Pad", env!("SDSP_BUILD_NUM"), &mut state.bar, &state.preset_names, &mut state.selected_preset, superduper_synth_core::preset_bar::PresetIo { params: &state.shared.params, defs: PARAMS, dirty: &state.shared.dirty_params, ab: &state.shared.ab_snapshot, bypass: &state.shared.bypass, ignore: &[] }) {
             // Route through the shared recall so GUI + host stay consistent
             // (writes values, marks dirty, reflects the P_PRESET selector,
             // records active_preset). Safe to allocate — GUI is main thread.
@@ -88,51 +81,57 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         }
 
         // Every frame, not only the frame a preset was picked.
-        core_gui::ab_init_bar(
-            ui,
-            &state.shared.ab_snapshot,
-            &state.shared.params,
-            PARAMS,
-            &state.shared.dirty_params,
-        );
-        let (sdsp_scope_rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), 60.0),
-            egui::Sense::hover(),
-        );
+        // Phosphor scope of the output + the analyzer: what the pad is doing.
+        let (scope_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), egui::Sense::hover());
+        core_gui::draw_scope(ui, &state.shared.scope, scope_rect, 1024);
+        ui.add_space(4.0);
+        let (sdsp_scope_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::hover());
         core_gui::draw_spectrum_strip(ui, &state.shared.scope, sdsp_scope_rect, 48_000.0);
 
-        // Live polyphony readout — saves a console dive when debugging
-        // why a held chord stops sounding (voice steal can be quiet).
         let active = state.shared.active_voices.load(Ordering::Relaxed);
-        ui.horizontal(|ui| {
-            ui.label(format!("Voices: {active} / {}", crate::VOICE_COUNT));
-        });
+        let sh = &state.shared;
+        let ctl = superduper_synth_core::ui_kit::Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+            .with_learn(&sh.midi_learn);
+        use superduper_synth_core::ui_kit::card;
         ui.add_space(4.0);
-
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Filter", |ui| {
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_CUTOFF], &PARAMS[P_CUTOFF], &state.shared.dirty_params[P_CUTOFF], &state.shared.midi_learn, P_CUTOFF, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_RESONANCE], &PARAMS[P_RESONANCE], &state.shared.dirty_params[P_RESONANCE], &state.shared.midi_learn, P_RESONANCE, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
+            card(ui, "Filter", |ui| ctl.knobs_lead(ui, 2, &[P_CUTOFF, P_RESONANCE, P_DRIVE]));
+            card(ui, "Envelope (DAHDSR)", |ui| {
+                draw_envelope(ui, &ctl);
+                ctl.knobs(ui, &[P_ENV_DELAY, P_ATTACK, P_ENV_HOLD, P_DECAY, P_SUSTAIN, P_RELEASE]);
             });
-            core_gui::section(ui, "Motion", |ui| {
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_MODULATION], &PARAMS[P_MODULATION], &state.shared.dirty_params[P_MODULATION], &state.shared.midi_learn, P_MODULATION, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_DRIVE], &PARAMS[P_DRIVE], &state.shared.dirty_params[P_DRIVE], &state.shared.midi_learn, P_DRIVE, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_WIDTH], &PARAMS[P_WIDTH], &state.shared.dirty_params[P_WIDTH], &state.shared.midi_learn, P_WIDTH, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-            });
-            core_gui::section(ui, "Envelope (DAHDSR)", |ui| {
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_ENV_DELAY], &PARAMS[P_ENV_DELAY], &state.shared.dirty_params[P_ENV_DELAY], &state.shared.midi_learn, P_ENV_DELAY, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_ATTACK], &PARAMS[P_ATTACK], &state.shared.dirty_params[P_ATTACK], &state.shared.midi_learn, P_ATTACK, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_ENV_HOLD], &PARAMS[P_ENV_HOLD], &state.shared.dirty_params[P_ENV_HOLD], &state.shared.midi_learn, P_ENV_HOLD, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_DECAY], &PARAMS[P_DECAY], &state.shared.dirty_params[P_DECAY], &state.shared.midi_learn, P_DECAY, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_SUSTAIN], &PARAMS[P_SUSTAIN], &state.shared.dirty_params[P_SUSTAIN], &state.shared.midi_learn, P_SUSTAIN, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_RELEASE], &PARAMS[P_RELEASE], &state.shared.dirty_params[P_RELEASE], &state.shared.midi_learn, P_RELEASE, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-            });
-            core_gui::section(ui, "Voice", |ui| {
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_POLYPHONY], &PARAMS[P_POLYPHONY], &state.shared.dirty_params[P_POLYPHONY], &state.shared.midi_learn, P_POLYPHONY, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-            });
-            core_gui::section(ui, "Output", |ui| {
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_OUTPUT], &PARAMS[P_OUTPUT], &state.shared.dirty_params[P_OUTPUT], &state.shared.midi_learn, P_OUTPUT, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
+            ui.columns(2, |c| {
+                card(&mut c[0], "Motion", |ui| ctl.knobs(ui, &[P_MODULATION, P_WIDTH]));
+                card(&mut c[1], "Voice", |ui| {
+                    ctl.knobs(ui, &[P_POLYPHONY, P_OUTPUT]);
+                    ui.label(egui::RichText::new(format!("voices {active} / {}", crate::VOICE_COUNT)).small());
+                });
             });
         });
     });
+}
+
+/// The DAHDSR shape from the live params, on LCD glass. Times share one
+/// axis (sustain drawn as a fixed plateau) so the shape reads at a glance.
+fn draw_envelope(ui: &mut egui::Ui, ctl: &superduper_synth_core::ui_kit::Ctl<'_>) {
+    let r = superduper_synth_core::ui_kit::lcd_frame(ui, 60.0).shrink(4.0);
+    let t = |i: usize| ctl.get(i).max(0.0);
+    let (d, a, h, dc, rl) = (t(P_ENV_DELAY), t(P_ATTACK), t(P_ENV_HOLD), t(P_DECAY), t(P_RELEASE));
+    let sus = ctl.get(P_SUSTAIN).clamp(0.0, 1.0);
+    let plateau = (d + a + h + dc + rl).max(1e-3) * 0.25;
+    let total = d + a + h + dc + plateau + rl;
+    let x = |v: f32| r.left() + v / total * r.width();
+    let y = |lv: f32| r.bottom() - lv * r.height();
+    let mut acc = 0.0;
+    let mut pts = vec![egui::pos2(x(0.0), y(0.0))];
+    acc += d; pts.push(egui::pos2(x(acc), y(0.0)));
+    acc += a; pts.push(egui::pos2(x(acc), y(1.0)));
+    acc += h; pts.push(egui::pos2(x(acc), y(1.0)));
+    acc += dc; pts.push(egui::pos2(x(acc), y(sus)));
+    acc += plateau; pts.push(egui::pos2(x(acc), y(sus)));
+    acc += rl; pts.push(egui::pos2(x(acc), y(0.0)));
+    let p = ui.painter_at(r.expand(2.0));
+    let ink = superduper_synth_core::ui_kit::tokens().lcd_ink;
+    superduper_synth_core::displays::fill_under(&p, &pts, r.bottom(), ink.gamma_multiply(0.12));
+    superduper_synth_core::displays::glow_line(&p, pts, ink, 1.6);
 }

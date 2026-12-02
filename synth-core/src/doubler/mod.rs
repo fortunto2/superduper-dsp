@@ -368,9 +368,19 @@ impl Doubler {
     ) {
         let n = in_l.len().min(out_l.len()).min(in_r.len()).min(self.lead_l.len());
         if p.bypassed {
-            out_l[..n].copy_from_slice(&in_l[..n]);
-            let rn = n.min(out_r.len());
-            out_r[..rn].copy_from_slice(&in_r[..rn]);
+            // Bypass keeps the dry on the latency delay (PDC must not move)
+            // and keeps the rings running, so un-bypass reads current audio,
+            // not the block before bypass was engaged.
+            self.lead_warm = 0;
+            for i in 0..n {
+                self.write_input(in_l[i], in_r[i]);
+                let (dl, dr) = self.dry_at(self.write_pos - self.latency as i64);
+                out_l[i] = dl;
+                if let Some(o) = out_r.get_mut(i) {
+                    *o = dr;
+                }
+                self.write_pos += 1;
+            }
             return;
         }
         self.run_lead(in_l, in_r, n, p);

@@ -137,6 +137,9 @@ pub fn apply(shared: &crate::SharedParamsInner, preset: &Preset) {
     for (i, v) in preset.values.iter().enumerate() {
         if let Some(atom) = shared.params.get(i) {
             atom.store(*v, Ordering::Relaxed);
+            // Lesson 21d: without the dirty bit the host never hears the
+            // preset, and a recorded preset switch reverts on playback.
+            if let Some(d) = shared.dirty_params.get(i) { d.store(true, Ordering::Relaxed); }
         }
     }
 }

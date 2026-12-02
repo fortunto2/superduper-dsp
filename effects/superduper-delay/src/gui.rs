@@ -87,6 +87,8 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             state.shared.active_preset.store(i as u32, std::sync::atomic::Ordering::Relaxed);
             }
 
+        }
+
         core_gui::ab_init_bar(
             ui,
             &state.shared.ab_snapshot,
@@ -99,7 +101,6 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             egui::Sense::hover(),
         );
         core_gui::draw_spectrum_strip(ui, &state.shared.scope, sdsp_scope_rect, 48_000.0);
-        }
 
         egui::ScrollArea::vertical().show(ui, |ui| {
             core_gui::section(ui, "Time", |ui| {

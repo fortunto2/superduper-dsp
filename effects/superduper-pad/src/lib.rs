@@ -312,6 +312,10 @@ pub struct PluginAudioProcessor<'a> {
     smooth_width: SmoothedParam,
     smooth_output: SmoothedParam,
     sample_rate: f32,
+    /// Output gain that ramps to 0 / 1 over ~5 ms when Bypass toggles.
+    /// While bypassed the voices keep running and every event is still
+    /// handled, so a note released during bypass does not come back stuck.
+    bypass_gain: f32,
 }
 
 /// Match against a `Match<u16>` field — `Match::All` matches any key, a
@@ -355,6 +359,9 @@ impl<'a> PluginAudioProcessor<'a> {
                 v.velocity = velocity;
                 v.age_stamp = stamp;
                 v.choke_remaining = 0;
+                // The fade it cancels was for a parked note; that note would
+                // otherwise start later, unreleased, on the next fade.
+                v.pending_key = NOTE_FREE;
                 v.pitch_offset_st = 0.0;
                 return;
             }
@@ -442,8 +449,31 @@ impl<'a> PluginAudioProcessor<'a> {
         v.age_stamp = stamp;
     }
 
+    fn apply_bypass_ramp(&mut self, l: &mut [f32], r: &mut [f32], bypassed: bool) {
+        let target = if bypassed { 0.0 } else { 1.0 };
+        if self.bypass_gain == target && target == 1.0 { return; }
+        let step = 1.0 / (self.sample_rate * 0.005).max(1.0);
+        for (a, b) in l.iter_mut().zip(r.iter_mut()) {
+            self.bypass_gain = if target > self.bypass_gain {
+                (self.bypass_gain + step).min(target)
+            } else {
+                (self.bypass_gain - step).max(target)
+            };
+            *a *= self.bypass_gain;
+            *b *= self.bypass_gain;
+        }
+    }
+
     fn release_voice(&mut self, key_match: Match<u16>, note_id_match: Match<u32>) {
         for v in self.voices.iter_mut() {
+            // A note parked behind a steal fade is released before it starts:
+            // drop it, or it sounds forever once the fade ends.
+            if v.pending_key != NOTE_FREE
+                && matches_key(key_match, v.pending_key)
+                && matches_note_id(note_id_match, v.pending_note_id)
+            {
+                v.pending_key = NOTE_FREE;
+            }
             if v.key == NOTE_FREE {
                 continue;
             }
@@ -463,6 +493,13 @@ impl<'a> PluginAudioProcessor<'a> {
         // ramp; render_subblock frees the slot when choke_remaining reaches 0.
         let fade_samples = (self.sample_rate * 0.005) as u32;
         for v in self.voices.iter_mut() {
+            // "All sound off" must not resurrect a parked note after the fade.
+            if v.pending_key != NOTE_FREE
+                && (matches!(key_match, Match::All)
+                    || (matches_key(key_match, v.pending_key) && matches_note_id(note_id_match, v.pending_note_id)))
+            {
+                v.pending_key = NOTE_FREE;
+            }
             if v.key == NOTE_FREE && v.choke_remaining == 0 {
                 continue;
             }
@@ -758,6 +795,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             smooth_width: SmoothedParam::new(load(P_WIDTH)),
             smooth_output: SmoothedParam::new(load(P_OUTPUT)),
             sample_rate: sr,
+            bypass_gain: if shared.bypass.load(Ordering::Relaxed) { 0.0 } else { 1.0 },
         })
     }
 
@@ -802,12 +840,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 continue;
             };
             let frames = out_l.len().min(out_r.len());
-
-            if bypassed {
-                out_l[..frames].fill(0.0);
-                out_r[..frames].fill(0.0);
-                continue;
-            }
 
             // Sample-accurate event batching. Each batch only has events at
             // its first sample; the sub-block in between is event-free so we
@@ -868,6 +900,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                     env_delay,
                     env_hold,
                 );
+                self.apply_bypass_ramp(&mut out_l[start..end], &mut out_r[start..end], bypassed);
             }
 
             // Quiet any extra output channels (we only render L/R; if the

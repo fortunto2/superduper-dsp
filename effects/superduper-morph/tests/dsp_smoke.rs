@@ -314,3 +314,20 @@ fn cpu_cost() {
     let el = t.elapsed().as_secs_f64();
     println!("10 s of stereo audio in {:.3} s → {:.2} % of one core (checksum {})", el, el * 10.0, out[out.len() / 2]);
 }
+
+#[test]
+fn reset_drops_the_old_tail() {
+    // CLAP reset (transport stop/jump) must not replay pre-stop audio: after
+    // reset, silence in is silence out from the first sample.
+    let main = tone(F0, &voice_db(), 1.0);
+    let s = settings(0.5, Source::Model);
+    let (_, mut e) = run(&main, &[], &s, kubyz_model(1), None);
+    e.reset();
+    let worst = (0..2 * LATENCY)
+        .map(|_| {
+            let (l, r) = e.process(0.0, 0.0, 0.0, 0.0, &s);
+            l.abs().max(r.abs())
+        })
+        .fold(0.0f32, f32::max);
+    assert_eq!(worst, 0.0, "stale audio after reset: peak {worst}");
+}

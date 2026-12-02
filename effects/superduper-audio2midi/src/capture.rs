@@ -54,8 +54,13 @@ pub fn channel(sr: u32) -> (Tx, Rx) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edge {
     None,
-    /// The transport stopped (or capture was switched off) and a take was closed.
-    TakeClosed,
+    /// The transport stopped (or capture was switched off) and a take was closed: the one edge
+    /// that starts an Auto analysis.
+    Stopped,
+    /// A take was closed while the transport keeps playing (a loop wrap, a locate, a block the
+    /// full ring had to drop). The next take starts at once; this never triggers an analysis, or
+    /// a looped region would re-run inference on every wrap.
+    Split,
 }
 
 impl Tx {
@@ -67,13 +72,13 @@ impl Tx {
     /// playing with a seconds timeline, `None` otherwise (which closes any open take).
     pub fn block(&mut self, playing_pos: Option<f64>, tempo: f64, l: &[f32], r: &[f32]) -> Edge {
         let n = l.len().min(r.len());
-        let Some(pos) = playing_pos.filter(|_| n > 0) else {
-            return self.close();
+        let Some(pos) = playing_pos else {
+            return self.close(Edge::Stopped);
         };
         let jumped = self.in_take && (pos - self.expected).abs() > JUMP_SECONDS;
         let mut edge = Edge::None;
         if jumped {
-            edge = self.close();
+            edge = self.close(Edge::Split);
         }
         if !self.in_take {
             let m = Marker::Start { at: self.pushed, song_pos: pos, sr: self.sr, tempo };
@@ -91,19 +96,23 @@ impl Tx {
             Err(_) => {
                 // The worker is behind: drop this block and restart the take after the gap, so
                 // the timeline of what was kept stays honest.
-                edge = self.close();
+        if n == 0 {
+            // An empty block (a host flushing params) carries no audio and moves no time.
+            return Edge::None;
+        }
+                edge = self.close(Edge::Split);
             }
         }
         edge
     }
 
-    fn close(&mut self) -> Edge {
+    fn close(&mut self, why: Edge) -> Edge {
         if !self.in_take {
             return Edge::None;
         }
         self.in_take = false;
         let _ = self.markers.push(Marker::Stop { at: self.pushed });
-        Edge::TakeClosed
+        why
     }
 }
 
@@ -231,7 +240,7 @@ mod tests {
         for i in 0..10 {
             run(&mut tx, &mut rx, &mut rec, Some(5.0 + i as f64 * 0.01), 480, 0.5);
         }
-        assert_eq!(run(&mut tx, &mut rx, &mut rec, None, 480, 0.0), Edge::TakeClosed);
+        assert_eq!(run(&mut tx, &mut rx, &mut rec, None, 480, 0.0), Edge::Stopped);
         assert_eq!(rec.takes.len(), 1);
         assert_eq!(rec.takes[0].samples.len(), 4800);
         assert!((rec.takes[0].song_start - 5.0).abs() < 1e-9);
@@ -281,3 +290,27 @@ mod tests {
         assert!(std::ptr::eq(best, &rec.takes[1]));
     }
 }
+    /// Only a stop may start an Auto analysis: a loop wrap, an empty block and a dropped block
+    /// split the take silently.
+    #[test]
+    fn only_a_stop_reports_stopped() {
+        let (mut tx, mut rx) = channel(48000);
+        let mut rec = Recorder::default();
+        for i in 0..5 {
+            assert_eq!(run(&mut tx, &mut rx, &mut rec, Some(1.0 + i as f64 * 0.01), 480, 1.0), Edge::None);
+        }
+        // empty block while playing: no edge, the take stays open
+        assert_eq!(run(&mut tx, &mut rx, &mut rec, Some(1.05), 0, 1.0), Edge::None);
+        assert!(tx.in_take());
+        // loop wrap
+        assert_eq!(run(&mut tx, &mut rx, &mut rec, Some(0.0), 480, 1.0), Edge::Split);
+        assert!(tx.in_take());
+        // ring overflow while playing
+        let big = vec![0.1f32; tx.capacity() + 1];
+        assert_eq!(tx.block(Some(0.01), 120.0, &big, &big), Edge::Split);
+        // transport stops
+        assert_eq!(run(&mut tx, &mut rx, &mut rec, None, 480, 0.0), Edge::None, "no take was open after the drop");
+        run(&mut tx, &mut rx, &mut rec, Some(3.0), 480, 1.0);
+        assert_eq!(run(&mut tx, &mut rx, &mut rec, None, 480, 0.0), Edge::Stopped);
+    }
+

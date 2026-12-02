@@ -256,6 +256,9 @@ impl PluginShared {
         // which is why cranking `Effect ▼` was writing to the previously-
         // loaded effect's DRIVE knob.
         s.slot.rescan_needed.store(true, Ordering::Release);
+        // Defaults now, not "when the audio thread wins a race": count() at
+        // scan time clears rescan_needed before process() ever runs.
+        sync_effect_param_defaults(&s);
         s
     }
 
@@ -333,6 +336,9 @@ impl<'a> PluginMainThread<'a> {
         {
             return;
         }
+        // A swap landed (watcher / Reload / new()): the new effect starts at
+        // its declared defaults, synced here before the host re-reads VALUES.
+        sync_effect_param_defaults(self.shared);
         let Some(host_params) = self.host.shared().get_extension::<HostParams>() else {
             return;
         };
@@ -383,6 +389,8 @@ impl<'a> PluginMainThread<'a> {
         if let Err(e) = self.shared.slot.swap(dest) {
             dlog!("effect_select: explicit slot.swap failed: {}", e);
         }
+        // The new effect must not run with the old effect's values.
+        sync_effect_param_defaults(self.shared);
         // Two-step refresh: INFO rescan (always safe), AND request a
         // deactivate→reactivate cycle. REAPER won't refresh visible param
         // names from INFO alone — it keeps the labels it pulled at the
@@ -480,11 +488,14 @@ fn apply_param_events(shared: &PluginShared, events: &InputEvents) {
 }
 
 /// Reset every effect param atomic to the loaded effect's declared default.
-/// Called from non-audio threads after a fresh swap; cheap atomic stores.
+/// Main thread only, right after a swap lands (never from `process()`: it
+/// clones and may drop the last `Arc<EffectMeta>`). Slots past the effect's
+/// param count go to 0.
 fn sync_effect_param_defaults(shared: &PluginShared) {
     let meta = shared.slot.meta();
-    for (idx, p) in meta.params.iter().enumerate().take(MAX_EFFECT_PARAMS) {
-        shared.effect_params[idx].store(p.default, Ordering::Relaxed);
+    for (idx, atom) in shared.effect_params.iter().enumerate() {
+        let v = meta.params.get(idx).map_or(0.0, |p| p.default);
+        atom.store(v, Ordering::Relaxed);
     }
 }
 
@@ -511,15 +522,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         mut audio: Audio,
         events: Events,
     ) -> Result<ProcessStatus, PluginError> {
-        // After a fresh swap, sync defaults from the new metadata before we
-        // read effect_params for this block. Cheap: just N atomic stores.
-        if self.shared.slot.rescan_needed.load(Ordering::Acquire) {
-            sync_effect_param_defaults(self.shared);
-            // We don't clear `rescan_needed` here — that's the main thread's
-            // job once it's done re-querying params. Atomic stores above are
-            // idempotent, so a few redundant syncs are fine.
-        }
-
+        // Effect-param defaults are synced on the main thread at swap time
+        // (`sync_effect_param_defaults`); the audio thread only reads atomics.
         // Counter only; no logging here (dbg_log locks a mutex + writes a file).
         self.shared.process_calls.fetch_add(1, Ordering::Relaxed);
         apply_param_events(self.shared, events.input);
@@ -934,6 +938,20 @@ mod tests {
         assert_eq!(after, before, "apply_param_events logged on the audio path");
         assert_eq!(s.gain_db.load(Ordering::Relaxed), -3.0);
         assert_eq!(s.effect_params[0].load(Ordering::Relaxed), 0.25);
+    }
+
+    #[test]
+    fn effect_params_start_at_declared_defaults() {
+        let s = PluginShared::new();
+        let meta = s.slot.meta();
+        for (i, atom) in s.effect_params.iter().enumerate() {
+            let want = meta.params.get(i).map_or(0.0, |p| p.default);
+            assert_eq!(atom.load(Ordering::Relaxed), want, "param {i}");
+        }
+        // A user value must survive until the next swap: nothing on the
+        // audio path resets it any more.
+        s.effect_params[0].store(0.123, Ordering::Relaxed);
+        assert_eq!(s.effect_params[0].load(Ordering::Relaxed), 0.123);
     }
 
     #[test]

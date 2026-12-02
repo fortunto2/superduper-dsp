@@ -9,7 +9,7 @@
 //! 3. Compute a "baseline" per band — the mean of its neighbours' envelopes
 //!    in dB. Represents how loud this slice of the spectrum *should* be
 //!    relative to its surroundings.
-//! 4. If a band exceeds baseline + sensitivity, apply a negative-gain
+//! 4. If a band exceeds baseline + |sensitivity|, apply a negative-gain
 //!    peaking-EQ cut at that band's centre. Cut depth = excess × amount.
 //! 5. Smooth each cut through the attack/release time-constants so the
 //!    suppression feels musical, not pumping.
@@ -67,8 +67,8 @@ fn band_freq(idx: usize, lo: f32, hi: f32) -> f32 {
 pub const PARAMS: &[ParamDef] = &[
     // Depth of the cuts in dB. 0 dB = bypass-ish, 24 dB = heavy.
     ParamDef { id: 0, name: b"Amount",   min: 0.0,    max: 24.0,    default: 6.0,    unit: "dB" },
-    // How much a band must exceed its neighbours' baseline before
-    // suppression kicks in. Lower = more aggressive.
+    // Trigger threshold: a band is cut once it exceeds its neighbours'
+    // baseline by -Sens dB (-6 → 6 dB above). Closer to 0 = more aggressive.
     ParamDef { id: 1, name: b"Sens",     min: -24.0,  max: 0.0,     default: -6.0,   unit: "dB" },
     // Peaking-EQ Q for the cut filters. Higher = narrower / surgical.
     ParamDef { id: 2, name: b"Q",        min: 2.0,    max: 12.0,    default: 5.0,    unit: ""   },
@@ -472,7 +472,9 @@ impl Engine {
 
             // 3) Per-band excess → cut. Smoothed through att/rel.
             for b in 0..N_BANDS {
-                let excess = env_db[b] - baseline_db[b] - sens;
+                // Sens ≤ 0: the band must stand |Sens| dB above its baseline,
+                // so a flat spectrum (or silence) is never cut.
+                let excess = env_db[b] - baseline_db[b] + sens;
                 let resonance_cut = if excess > 0.0 {
                     -(excess * p.ratio * (amount / 12.0)).min(amount)
                 } else {

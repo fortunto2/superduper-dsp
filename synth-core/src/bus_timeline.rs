@@ -84,8 +84,15 @@ pub struct Timeline {
     clock_ms: AtomicU64,
     wanted: AtomicBool,
     key_blocks: AtomicU64,
+    /// What the host said about rendering (CLAP `render` extension):
+    /// `RENDER_UNKNOWN`, `RENDER_REALTIME` or `RENDER_OFFLINE`.
+    render_mode: std::sync::atomic::AtomicU8,
     state: parking_lot::Mutex<State>,
 }
+
+const RENDER_UNKNOWN: u8 = 0;
+const RENDER_REALTIME: u8 = 1;
+const RENDER_OFFLINE: u8 = 2;
 
 struct State {
     fft: Arc<dyn RealToComplex<f32>>,
@@ -142,6 +149,7 @@ impl Timeline {
             clock_ms: AtomicU64::new(0),
             wanted: AtomicBool::new(false),
             key_blocks: AtomicU64::new(0),
+            render_mode: std::sync::atomic::AtomicU8::new(RENDER_UNKNOWN),
             state: parking_lot::Mutex::new(state),
         }
     }
@@ -172,6 +180,21 @@ impl Timeline {
         let (slot, owner) = src.unwrap_or((0, 0));
         self.key_slot.store(slot, Ordering::Relaxed);
         self.key_owner.store(owner, Ordering::Release);
+    }
+
+    /// The host's render mode, from the CLAP `render` extension's `set()`:
+    /// `Some(true)` offline, `Some(false)` real time, `None` not told.
+    /// Real time never waits for a key frame on the audio thread (look-ahead
+    /// hosts feed blocks faster than real time too, and a wait there is a
+    /// dropout). Offline always may. Not told: blocks arriving faster than
+    /// real time are taken for a render, as before.
+    pub fn set_render_offline(&self, offline: Option<bool>) {
+        let m = match offline {
+            None => RENDER_UNKNOWN,
+            Some(false) => RENDER_REALTIME,
+            Some(true) => RENDER_OFFLINE,
+        };
+        self.render_mode.store(m, Ordering::Relaxed);
     }
 
     /// Counts blocks whose key came from frames. While it moves, the audio
@@ -240,6 +263,14 @@ impl Timeline {
         st.flushed = head;
     }
 
+    fn may_wait(&self, st: &State) -> bool {
+        match self.render_mode.load(Ordering::Relaxed) {
+            RENDER_REALTIME => false,
+            RENDER_OFFLINE => true,
+            _ => st.fast >= FAST_BLOCKS,
+        }
+    }
+
     fn key_for_block(&self, scope: &LiveScope, st: &mut State, t: f64) {
         let owner = self.key_owner.load(Ordering::Acquire);
         let Some(fr) = self.frames.get() else { return };
@@ -262,7 +293,7 @@ impl Timeline {
         if st.serial && !one_block_behind(st) { st.serial = false; }
         if good(&pick) {
             st.serial = false;
-        } else if st.fast >= FAST_BLOCKS && !st.serial && !st.absent && !ahead {
+        } else if self.may_wait(st) && !st.serial && !st.absent && !ahead {
             let start = Instant::now();
             let (mut seen, mut moved) = (written, start);
             loop {

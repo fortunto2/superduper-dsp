@@ -162,6 +162,30 @@ pub struct PluginAudioProcessor<'a> {
     sample_rate: f32,
 }
 
+impl PluginAudioProcessor<'_> {
+    /// Silence the fundsp tails, filters and envelopes and snap the
+    /// smoothers. The Net is ordered and allocated in activate(), so its
+    /// reset() only clears buffers.
+    fn clear_state(&mut self) {
+        use fundsp::audiounit::AudioUnit;
+        self.net.reset();
+        self.dc_l = DcBlocker::default();
+        self.dc_r = DcBlocker::default();
+        self.tilt_l = Tilt::default();
+        self.tilt_r = Tilt::default();
+        self.ducker = Ducker::default();
+        let load = |i: usize| self.shared.params[i].load(Ordering::Relaxed);
+        self.smooth_mix = SmoothedParam::new(load(P_MIX));
+        self.smooth_width = SmoothedParam::new(load(P_WIDTH));
+        self.smooth_drive = SmoothedParam::new(load(P_DRIVE));
+        self.smooth_tilt = SmoothedParam::new(load(P_TILT));
+        self.smooth_duck = SmoothedParam::new(load(P_DUCK_AMOUNT));
+    }
+}
+
+#[inline]
+fn finite(x: f32) -> f32 { if x.is_finite() { x } else { 0.0 } }
+
 fn apply_param_events(shared: &PluginShared, events: &InputEvents) {
     superduper_dsp_sdk::clap_helpers::apply_param_events(&shared.params, events);
 }
@@ -185,6 +209,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // this its reverb delay lines are sized for fundsp's default 44100.
         use fundsp::audiounit::AudioUnit;
         net.set_sample_rate(audio_config.sample_rate);
+        // set_sample_rate orders the graph only when the rate differs from
+        // fundsp's 44100 default; at 44.1 kHz the first tick() did it on the
+        // audio thread, allocating. allocate() orders it (and pre-sizes every
+        // unit) here instead.
+        net.allocate();
 
         let max_frames = audio_config.max_frames_count as usize;
         // Snap smoothers to host-loaded values so first block isn't a fade-in.
@@ -205,6 +234,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             sc: SidechainSnapshot::new(max_frames),
             sample_rate: audio_config.sample_rate as f32,
         })
+    }
+
+    /// Host reset (stop, relocate, render start): no tail from before.
+    fn reset(&mut self) {
+        self.clear_state();
     }
 
     fn process(
@@ -294,8 +328,8 @@ fn stereo_process(
             let tilt = smooth_tilt.step(tilt_target, sr);
             let duck_amount = smooth_duck.step(duck_amount_target, sr);
 
-            let dry = *inp;
-            let key = sc.map(|(s, _)| s.get(i).copied().unwrap_or(0.0)).unwrap_or(dry);
+            let dry = finite(*inp);
+            let key = finite(sc.map(|(s, _)| s.get(i).copied().unwrap_or(0.0)).unwrap_or(dry));
             let duck_gain = ducker.process(key, key, sr, duck_amount, duck_attack, duck_release);
             // DC block first, then drive — order matters because tanh on a
             // DC offset adds harmonics around DC that ALSO accumulate in the FDN.
@@ -303,6 +337,9 @@ fn stereo_process(
             let driven = drive_sample(cleaned, drive);
             in_buf[0] = driven; in_buf[1] = driven;
             net.tick(&in_buf, &mut out_buf);
+            if !(out_buf[0].is_finite() && out_buf[1].is_finite()) {
+                recover(net, dc_l, dc_r, tilt_l, tilt_r, &mut out_buf);
+            }
             let wet = tilt_l.process((out_buf[0] + out_buf[1]) * 0.5, sr, tilt);
             let final_out = dry * (1.0 - mix) + wet * width * duck_gain * mix;
             *o = final_out;
@@ -321,12 +358,14 @@ fn stereo_process(
         let tilt = smooth_tilt.step(tilt_target, sr);
         let duck_amount = smooth_duck.step(duck_amount_target, sr);
 
-        let dl = l_read[i];
-        let dr = r_read[i];
+        // A non-finite sample would latch in the DC blocker and the FDN
+        // loops forever (and NaN × (1 − Mix) kills the dry even at Mix 0).
+        let dl = finite(l_read[i]);
+        let dr = finite(r_read[i]);
         let (key_l, key_r) = match sc {
             Some((sl, sr_buf)) => (
-                sl.get(i).copied().unwrap_or(0.0),
-                sr_buf.get(i).copied().unwrap_or(0.0),
+                finite(sl.get(i).copied().unwrap_or(0.0)),
+                finite(sr_buf.get(i).copied().unwrap_or(0.0)),
             ),
             None => (dl, dr),
         };
@@ -338,6 +377,9 @@ fn stereo_process(
         in_buf[0] = drive_sample(cl, drive);
         in_buf[1] = drive_sample(cr, drive);
         net.tick(&in_buf, &mut out_buf);
+        if !(out_buf[0].is_finite() && out_buf[1].is_finite()) {
+            recover(net, dc_l, dc_r, tilt_l, tilt_r, &mut out_buf);
+        }
 
         let wet_l = tilt_l.process(out_buf[0], sr, tilt);
         let wet_r = tilt_r.process(out_buf[1], sr, tilt);
@@ -351,6 +393,19 @@ fn stereo_process(
         let out_r_sample = dr * (1.0 - mix) + final_wr * duck_gain * mix;
         r_write[i] = out_r_sample;
     }
+}
+
+/// Last line of defence (a non-finite param reached the graph): clear the
+/// tails rather than recirculate NaN until the next activate().
+#[cold]
+fn recover(net: &mut Net, dc_l: &mut DcBlocker, dc_r: &mut DcBlocker, tilt_l: &mut Tilt, tilt_r: &mut Tilt, out: &mut [f32; 2]) {
+    use fundsp::audiounit::AudioUnit;
+    net.reset();
+    *dc_l = DcBlocker::default();
+    *dc_r = DcBlocker::default();
+    *tilt_l = Tilt::default();
+    *tilt_r = Tilt::default();
+    *out = [0.0; 2];
 }
 
 #[inline]
@@ -591,5 +646,42 @@ clack_export_entry!(SinglePluginEntry<SuperDuperSupermass>);
 impl clack_extensions::track_info::PluginTrackInfoImpl for PluginMainThread<'_> {
     fn changed(&self) {
         self.track_watch.refresh();
+    }
+}
+
+#[cfg(test)]
+mod fix_tests {
+    use super::*;
+    use fundsp::audiounit::AudioUnit;
+
+    /// reset() (clear_state) silences the 15 s / 28 s tails.
+    #[test]
+    fn clear_state_silences_the_tail() {
+        let shared = PluginShared::new();
+        let mut net = supermass::build_wet();
+        net.set_sample_rate(48_000.0);
+        net.allocate();
+        let mut p = PluginAudioProcessor {
+            shared: &shared, net,
+            dc_l: DcBlocker::default(), dc_r: DcBlocker::default(),
+            tilt_l: Tilt::default(), tilt_r: Tilt::default(), ducker: Ducker::default(),
+            smooth_mix: SmoothedParam::new(1.0), smooth_width: SmoothedParam::new(1.0),
+            smooth_drive: SmoothedParam::new(0.0), smooth_tilt: SmoothedParam::new(0.0),
+            smooth_duck: SmoothedParam::new(0.0),
+            sc: SidechainSnapshot::new(512), sample_rate: 48_000.0,
+        };
+        let mut out = [0.0f32; 2];
+        for i in 0..4800 {
+            let x = if i % 2 == 0 { 0.5 } else { -0.5 } * if i < 2400 { 1.0 } else { 0.0 };
+            p.net.tick(&[x, x], &mut out);
+        }
+        let mut tail = 0.0f32;
+        for _ in 0..96_000 { p.net.tick(&[0.0, 0.0], &mut out); tail = tail.max(out[0].abs()); }
+        assert!(tail > 1e-4, "no tail to clear ({tail})");
+        p.clear_state();
+        for _ in 0..4800 {
+            p.net.tick(&[0.0, 0.0], &mut out);
+            assert!(out[0].abs() < 1e-9 && out[1].abs() < 1e-9, "tail survived reset: {out:?}");
+        }
     }
 }

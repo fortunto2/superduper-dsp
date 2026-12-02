@@ -76,3 +76,27 @@ fn process_does_not_allocate() {
     let _ = render_effect::<Target>(SR, &noise, &noise);
     sdsp_test_kit::alloc::assert_rt_clean("superduper-supermass", frames / 512);
 }
+
+/// At 44.1 kHz fundsp's set_sample_rate is a no-op (its default rate), so the
+/// graph used to be ordered — and allocated — on the first process() call.
+#[test]
+fn process_does_not_allocate_at_44k1() {
+    let frames = 1 << 14;
+    let noise = probes::noise(frames, 0.3);
+    sdsp_test_kit::alloc::reset();
+    let _ = render_effect::<Target>(44_100.0, &noise, &noise);
+    sdsp_test_kit::alloc::assert_rt_clean("superduper-supermass @44.1k", frames / 512);
+}
+
+/// One NaN / Inf input sample used to latch the DC blocker and the FDN: the
+/// output stayed NaN for good, dry included.
+#[test]
+fn non_finite_input_does_not_latch() {
+    let frames = 1 << 14;
+    let mut noise = probes::noise(frames, 0.3);
+    noise[100] = f32::NAN;
+    noise[101] = f32::INFINITY;
+    let (l, r) = render_effect::<Target>(SR, &noise, &noise);
+    assert!(l.iter().chain(r.iter()).all(|x| x.is_finite()), "non-finite output");
+    assert!(l[frames / 2..].iter().any(|x| x.abs() > 1e-4), "output went dead");
+}

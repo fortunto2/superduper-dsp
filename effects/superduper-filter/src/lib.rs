@@ -218,6 +218,11 @@ fn transport_bpm(t: Option<&TransportEvent>) -> Option<f32> {
         .filter(|&bpm| bpm.is_finite() && bpm > 0.0)
 }
 
+#[inline]
+fn finite_or_zero(x: f32) -> f32 {
+    if x.is_finite() { x } else { 0.0 }
+}
+
 /// Drive knob range: 0..1 maps to 0..+24 dB of pre-clip gain.
 const DRIVE_MAX_DB: f32 = 24.0;
 
@@ -411,8 +416,10 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                         let lfo_st = lfo * lfo_dpt;
 
                         // Envelope follower — average of |L| and |R|.
-                        let dry_l = l_read[i];
-                        let dry_r = r_read[i];
+                        // Non-finite input reads as silence: it would latch
+                        // NaN in the SVF and envelope state for good.
+                        let dry_l = finite_or_zero(l_read[i]);
+                        let dry_r = finite_or_zero(r_read[i]);
                         let sc = (dry_l.abs() + dry_r.abs()) * 0.5;
                         let env_lvl = self.env.process(sc, sr, env_atk_ms, env_rel_ms);
                         let env_st = env_lvl.clamp(0.0, 1.0) * env_dpt;
@@ -446,7 +453,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                         if self.lfo_phase >= 1.0 { self.lfo_phase -= 1.0; }
                         let lfo = lfo_shape(lfo_shp, self.lfo_phase);
                         let lfo_st = lfo * lfo_dpt;
-                        let dry = l_read[i];
+                        let dry = finite_or_zero(l_read[i]);
                         let env_lvl = self.env.process(dry.abs(), sr, env_atk_ms, env_rel_ms);
                         let env_st = env_lvl.clamp(0.0, 1.0) * env_dpt;
                         let cutoff_hz = self.modulated_cutoff_hz(cutoff_u, lfo_st + env_st, sr);

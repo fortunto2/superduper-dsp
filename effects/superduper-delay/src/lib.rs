@@ -297,6 +297,33 @@ impl<'a> PluginAudioProcessor<'a> {
     }
 }
 
+impl PluginAudioProcessor<'_> {
+    /// Zero both delay lines and every filter / envelope in place (no
+    /// allocation), and snap the smoothers and time slews to the params.
+    fn clear_state(&mut self) {
+        self.delay_l.clear();
+        self.delay_r.clear();
+        self.dc_l = DcBlocker::default();
+        self.dc_r = DcBlocker::default();
+        self.tone_l = OnePoleLp::default();
+        self.tone_r = OnePoleLp::default();
+        self.fb_l = 0.0;
+        self.fb_r = 0.0;
+        self.ducker = Ducker::default();
+        self.key = key::KeyEnvelope::default();
+        let sr = self.sample_rate;
+        let load = |i: usize| self.shared.params[i].load(Ordering::Relaxed);
+        let (time, width) = (load(P_TIME), load(P_WIDTH));
+        self.slew_time_l = SlewLimiter2Pole::new(time * 0.001 * sr);
+        self.slew_time_r = SlewLimiter2Pole::new((time + width).max(1.0) * 0.001 * sr);
+        self.smooth_feedback = SmoothedParam::new(load(P_FEEDBACK));
+        self.smooth_tone = SmoothedParam::new(load(P_TONE));
+        self.smooth_drive = SmoothedParam::new(load(P_DRIVE));
+        self.smooth_mix = SmoothedParam::new(load(P_MIX));
+        self.smooth_duck = SmoothedParam::new(load(P_DUCK_AMOUNT));
+    }
+}
+
 impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMainThread<'a>>
     for PluginAudioProcessor<'a>
 {
@@ -310,6 +337,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         slog!("activate sr={}", audio_config.sample_rate);
         let sr = audio_config.sample_rate as f32;
         Ok(Self::new(shared, sr, audio_config.max_frames_count as usize))
+    }
+
+    /// Host reset (stop, relocate, render start): no echoes from before.
+    fn reset(&mut self) {
+        self.clear_state();
     }
 
     fn process(

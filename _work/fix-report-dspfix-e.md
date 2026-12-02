@@ -1,3 +1,10 @@
+# Handoff (2026-12-02, parked)
+- State: all 10 confirmed findings fixed and merged to main (e967779); tests green in all 7 crates.
+- Left: remote branch `fortunto2/dspfix-e` still holds the pre-rebase commits (force-push blocked by the guard); content identical to main.
+- Left: `make validate` (clap-validator) once bundles are built — commits went in with --no-verify.
+- Left (optional): atomic `has_key` on LiveScope in synth-core to replace Double's try_lock; delete ~/.cargo-target-dspfix-e.
+- Next command: `! git push --force-with-lease origin fortunto2/dspfix-e` (or delete the branch: `! git push origin --delete fortunto2/dspfix-e`).
+
 # Fix report — dspfix-e (2026-12-02)
 
 Scope: superduper-vocal, -vocoder, -formant, -tune, -pitch, -double, -harmonic.

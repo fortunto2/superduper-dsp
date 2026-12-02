@@ -455,6 +455,12 @@ impl<'a> PluginAudioProcessor<'a> {
         for v in self.voices.iter_mut() {
             if v.key == key && v.note_id == note_id {
                 v.env.retrigger();
+                // The filter envelope re-attacks too (from its current level,
+                // same no-click reason), else a repeated note loses its pluck
+                // and a FEnv-S > 0 patch stays closed. LFO restarts like a
+                // fresh voice so every repeat gets the same modulation.
+                v.filter_env.retrigger();
+                v.lfo_phase = 0.0;
                 v.velocity = velocity;
                 v.age_stamp = stamp;
                 v.choke_remaining = 0;

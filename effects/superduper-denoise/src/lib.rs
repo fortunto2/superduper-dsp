@@ -197,6 +197,9 @@ pub struct PluginAudioProcessor<'a> {
     restorer: Restorer,
     output: OutputGain,
     sample_rate: f32,
+    /// A learned profile waiting to be copied for `save`: retried every
+    /// block until the GUI/main thread lets go of the slot.
+    save_pending: bool,
 }
 
 /// The Output knob: a 5 ms one-pole slew in dB (the `SmoothedParam` curve), with the
@@ -266,6 +269,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             restorer,
             output: OutputGain::new(shared.params[P_OUTPUT].load(Ordering::Relaxed), sr),
             sample_rate: sr,
+            save_pending: false,
         })
     }
 
@@ -292,12 +296,19 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         if learn != self.restorer.denoiser().is_learning() {
             self.restorer.learn(learn);
             if !learn {
-                // A user action, once per learn: the copy for `save` may allocate here.
-                if let (Some(bins), Some(mut slot)) = (self.restorer.denoiser().profile(), shared.saved_profile.try_lock()) {
-                    *slot = Some(SavedProfile { sample_rate: sr, bins });
-                }
+                self.save_pending = true;
             }
             shared.has_profile.store(self.restorer.denoiser().has_profile(), Ordering::Relaxed);
+        }
+        if self.save_pending {
+            // A user action, once per learn: the copy for `save` may allocate here.
+            // A contended slot is retried next block instead of dropping the profile.
+            if let Some(mut slot) = shared.saved_profile.try_lock() {
+                if let Some(bins) = self.restorer.denoiser().profile() {
+                    *slot = Some(SavedProfile { sample_rate: sr, bins });
+                }
+                self.save_pending = false;
+            }
         }
         if let Some(p) = shared.incoming_profile.try_lock().and_then(|mut s| s.take()) {
             if p.sample_rate == sr {

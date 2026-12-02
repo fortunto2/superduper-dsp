@@ -275,3 +275,42 @@ fn denormal_silence_stays_finite() {
     println!("denormal decay tail rms={r:.8}");
     assert!(r < 1e-3, "output didn't settle to silence (rms={r})");
 }
+
+/// One NaN / Inf sample on the input or the carrier must not poison the
+/// recursive state: the vocoder still sounds a second later, in both modes.
+#[test]
+fn nan_input_recovers() {
+    for mode in [MODE_CLASSIC, superduper_vocoder::dsp::MODE_SPECTRAL] {
+        for source in [SRC_INTERNAL, SRC_SIDECHAIN] {
+            let n = (SR * 1.5) as usize;
+            let mut modulator = voice_like(n);
+            modulator[2000] = f32::NAN;
+            modulator[2001] = f32::INFINITY;
+            let mut sc: Vec<f32> = (0..n).map(|i| ((i as f32 * 0.05).sin()) * 0.3).collect();
+            sc[3000] = f32::NAN;
+            let mut out_l = vec![0.0f32; n];
+            let mut out_r = vec![0.0f32; n];
+            let mut params = base_params();
+            params.mode = mode;
+            params.source = source;
+            let mut voc = Vocoder::new(SR);
+            for b in (0..n).step_by(512) {
+                let e = (b + 512).min(n);
+                voc.process_stereo(&modulator[b..e], &modulator[b..e], &mut out_l[b..e], &mut out_r[b..e], &sc[b..e], &sc[b..e], &params);
+            }
+            assert!(all_finite(&out_l), "mode {mode} src {source}: NaN reached the output");
+            let mut clean = Vocoder::new(SR);
+            let ref_in = voice_like(n);
+            let ref_sc: Vec<f32> = (0..n).map(|i| ((i as f32 * 0.05).sin()) * 0.3).collect();
+            let mut rl = vec![0.0f32; n];
+            let mut rr = vec![0.0f32; n];
+            for b in (0..n).step_by(512) {
+                let e = (b + 512).min(n);
+                clean.process_stereo(&ref_in[b..e], &ref_in[b..e], &mut rl[b..e], &mut rr[b..e], &ref_sc[b..e], &ref_sc[b..e], &params);
+            }
+            let (a, r) = (rms(&out_l[n / 2..]), rms(&rl[n / 2..]));
+            println!("mode {mode} src {source}: tail rms {a:.5} vs clean {r:.5}");
+            assert!(a > r * 0.5, "mode {mode} src {source}: wet dead after NaN (rms {a} vs {r})");
+        }
+    }
+}

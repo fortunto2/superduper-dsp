@@ -56,6 +56,11 @@ const STFT_HOP: usize = 512;
 /// One whole window: the STFT's measured delay (`StftProcessor::latency`).
 /// `STFT_N - STFT_HOP` here reported 512 samples too little to the host and
 /// delayed the dry by 512 too few, so Mix 0.5 comb-filtered (2026-10-21).
+#[inline]
+fn finite_or_zero(x: f32) -> f32 {
+    if x.is_finite() { x } else { 0.0 }
+}
+
 pub const STFT_LATENCY: usize = STFT_N;
 
 /// Ceiling on the cross-synthesis gain — stops the mod/carrier envelope ratio
@@ -889,8 +894,10 @@ impl Vocoder {
         let mut viz_bar = [0.0f32; MAX_BANDS];
 
         for i in 0..n {
-            let xl = in_l[i];
-            let xr = *in_r.get(i).unwrap_or(&xl);
+            // One NaN/Inf from upstream would live forever in the recursive
+            // biquads, envelopes and the spectral smoother — sanitise at entry.
+            let xl = finite_or_zero(in_l[i]);
+            let xr = finite_or_zero(*in_r.get(i).unwrap_or(&xl));
             let m = (xl + xr) * 0.5;
 
             // ---- Carrier (stereo, polyphonic) ------------------------------
@@ -947,7 +954,9 @@ impl Vocoder {
                 }
                 (cl * voice_norm, cr * voice_norm)
             } else {
-                let s = (*sc_l.get(i).unwrap_or(&0.0) + *sc_r.get(i).unwrap_or(&0.0)) * 0.5;
+                let s = finite_or_zero(*sc_l.get(i).unwrap_or(&0.0))
+                    + finite_or_zero(*sc_r.get(i).unwrap_or(&0.0));
+                let s = s * 0.5;
                 (s, s)
             };
 

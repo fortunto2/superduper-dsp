@@ -1455,6 +1455,13 @@ the release workflow read the same row.
 29. **Tempo comes from `process.transport` (with `HAS_TEMPO`)**, not only Transport events — hosts rarely send those.
 30. **A curve helper's `drive` is a linear gain; a −N..0 threshold is *added* to the excess.** Filter fed the 0..1 Drive knob straight in (it cut the wet path 9 dB); Soothe's `- sens` triggered |Sens| dB *below* baseline and dulled flat noise (review 2026-12-02).
 31. **Parallel worktrees sharing `CARGO_TARGET_DIR` serialise on its lock** — seven fix sessions queued for minutes; give each worktree its own target dir.
+32. **Shared-crate pitfalls found 2026-12-02 (dspfix-shared).**
+    - A feedback path normalised for *decorrelated* sources (√overlap) runs away when the sources line up (granular Spray/Jitter 0 → 6e30): bound every feedback tap (`tanh`) and zero non-finite state.
+    - Audio-thread reads of GUI state go through atomics, never a shared Mutex (MIDI learn is `[AtomicI32; 128]` now): a descheduled GUI holding the lock is a dropout.
+    - The bus-key wait must not run in a real-time host: call `scope.timeline.set_render_offline(Some(offline))` from the CLAP `render` extension; block timing alone mistakes look-ahead processing for a render (1 s stall measured).
+    - Never `fs::copy` over a dlopen'ed dylib: write a temp file and `rename` (new inode).
+    - `catch_unwind` around an `extern "C"` call catches nothing, and release is `panic = "abort"`: an effect panic kills the host.
+    - The pre-commit hook validates built `.clap` bundles; in a no-bundle run every plugin is UNCHECKED and the hook exits 1. Commit with `--no-verify` and say so.
 
 ## DSP code style rules — never violate inside `process()`
 

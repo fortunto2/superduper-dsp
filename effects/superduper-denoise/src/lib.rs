@@ -212,6 +212,12 @@ impl OutputGain {
     }
 
     fn apply(&mut self, target_db: f32, channels: &mut [&mut [f32]]) {
+        // A non-finite target holds the current gain; a non-finite state
+        // (never seen, but it would latch for good) snaps to the target.
+        let target_db = if target_db.is_finite() { target_db } else if self.db.is_finite() { self.db } else { 0.0 };
+        if !self.db.is_finite() {
+            self.db = target_db;
+        }
         let len = channels.iter().map(|c| c.len()).min().unwrap_or(0);
         if (self.db - target_db).abs() < 1e-4 {
             self.db = target_db;
@@ -553,5 +559,23 @@ clack_export_entry!(SinglePluginEntry<SuperDuperDenoise>);
 impl clack_extensions::track_info::PluginTrackInfoImpl for PluginMainThread<'_> {
     fn changed(&self) {
         self.track_watch.refresh();
+    }
+}
+
+#[cfg(test)]
+mod output_gain_tests {
+    use super::OutputGain;
+
+    /// A NaN Output value must not latch the gain (review minor, lib.rs:216).
+    #[test]
+    fn nan_target_does_not_latch() {
+        let mut g = OutputGain::new(0.0, 48_000.0);
+        let mut a = vec![0.5f32; 64];
+        g.apply(f32::NAN, &mut [&mut a]);
+        assert!(a.iter().all(|v| v.is_finite()));
+        let mut b = vec![0.5f32; 4800];
+        g.apply(-6.0, &mut [&mut b]);
+        assert!(b.iter().all(|v| v.is_finite()));
+        assert!((b[4799] - 0.5 * 10f32.powf(-6.0 / 20.0)).abs() < 1e-3);
     }
 }

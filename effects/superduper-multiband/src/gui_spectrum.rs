@@ -108,10 +108,7 @@ fn interact(
         if resp.dragged() {
             // Keep ½ octave from the neighbours (what the engine enforces) so
             // bands never cross and the shelves can deliver their gains.
-            let r = crate::dsp::MIN_XOVER_RATIO;
-            let lo = if c == 0 { F_MIN } else { xover[c - 1] * r };
-            let hi = if c + 2 >= bands { F_MAX } else { xover[c + 1] / r };
-            set_param(&sh, P_XOVER[c], x2f(p.x, rect).clamp(lo, hi).round());
+            set_param(&sh, P_XOVER[c], drag_target(c, bands, xover, x2f(p.x, rect)));
         }
     }
     if resp.drag_stopped() {
@@ -122,5 +119,35 @@ fn interact(
             let f = x2f(p.x, rect);
             state.selected_band = (0..bands).find(|&b| f < band_range(bands, xover, b).1).unwrap_or(bands - 1).min(MAX_BANDS - 1);
         }
+    }
+}
+
+/// Where a dragged crossover handle lands: ½ octave from its neighbours, as
+/// the engine enforces. The neighbours are raw params (automation, state, the
+/// sliders allow any 20..20000), so `lo` can exceed `hi`; `f32::clamp`
+/// panics on that inside the host's window callback (review 2026-12-02).
+/// max-then-min never panics, and the final clamp has constant bounds.
+fn drag_target(c: usize, bands: usize, xover: &[f32], f: f32) -> f32 {
+    let r = crate::dsp::MIN_XOVER_RATIO;
+    let lo = if c == 0 { F_MIN } else { xover.get(c - 1).map_or(F_MIN, |x| x * r) };
+    let hi = if c + 2 >= bands { F_MAX } else { xover.get(c + 1).map_or(F_MAX, |x| x / r) };
+    f.max(lo).min(hi).clamp(F_MIN, F_MAX).round()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_never_panics_when_neighbours_are_closer_than_half_an_octave() {
+        // Bands 3, Xover 2 = 25 Hz, drag handle 0: hi = 17.7 < lo = 20.
+        let v = drag_target(0, 3, &[100.0, 25.0, 5000.0], 300.0);
+        assert!((F_MIN..=F_MAX).contains(&v), "{v}");
+        // Xover 1 = 15 kHz, drag handle 1 of 3 bands: lo = 21.2 k > hi = 20 k.
+        let v = drag_target(1, 3, &[15_000.0, 16_000.0, 5000.0], 300.0);
+        assert!((F_MIN..=F_MAX).contains(&v), "{v}");
+        // The ordinary case still keeps the ½-octave gap.
+        let v = drag_target(1, 4, &[100.0, 1000.0, 10_000.0], 105.0);
+        assert!(v >= 100.0 * crate::dsp::MIN_XOVER_RATIO - 1.0, "{v}");
     }
 }

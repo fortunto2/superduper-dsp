@@ -1,3 +1,9 @@
+> **Handoff (02.12, wind down)**
+> State: all 24 commits merged to main at 33c49af. Rebased branch: `fortunto2/dspfix-d-final`. The old `fortunto2/dspfix-d` on origin is pre-rebase and can be deleted.
+> Left: the Soothe default Sens decision (−6 → −3?). Skipped minors are listed below. `make validate` has not been run on these crates.
+> Next command: `make validate` (needs bundles: `./scripts/build_plugin_bundle.sh spectrum soothe denoise midside filter`, which also installs them).
+> Checks: `CARGO_TARGET_DIR=~/.cargo-target-dspfix-d cargo test -j2 -p superduper-{denoise,filter,soothe,spectrum,midside}` passes.
+
 # Fix report — dspfix-d (spectrum, soothe, denoise, midside, filter)
 
 Source: `_work/plugin-review-2026-12-02.json`. Branch `fortunto2/dspfix-d`, 23 commits on `dd724f8`.

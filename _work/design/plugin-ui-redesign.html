@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SuperDuper DSP — plugin UI redesign</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* ---------- tokens: the same names live in synth-core/src/ui_kit.rs ---------- */
+:root, [data-theme="dark"] {
+  --bg:        #0d0f12;   /* window */
+  --surface:   #14171c;   /* section card */
+  --raised:    #1b1f26;   /* buttons, fields, knob body */
+  --border:    #262b33;
+  --border-hi: #353b46;
+  --text:      #e7e9ed;
+  --text-2:    #9aa1ad;   /* labels */
+  --text-3:    #646b78;   /* hints, units */
+  --track:     #2a2f38;   /* knob/slider track */
+  --accent:    #5be3a0;   /* family accent, set per plugin */
+  --accent-ink:#06150e;   /* text on accent */
+  --ok:        #4ade80;
+  --warn:      #fbbf24;
+  --hot:       #f87171;
+  --shadow:    0 1px 0 rgba(255,255,255,.03) inset, 0 8px 24px rgba(0,0,0,.35);
+}
+[data-theme="light"] {
+  --bg:        #eef0f3;
+  --surface:   #ffffff;
+  --raised:    #f3f4f6;
+  --border:    #dfe2e7;
+  --border-hi: #c9ced6;
+  --text:      #14171c;
+  --text-2:    #4b5260;
+  --text-3:    #858c98;
+  --track:     #e1e4e9;
+  --accent-ink:#ffffff;
+  --ok:        #16a34a;
+  --warn:      #d97706;
+  --hot:       #dc2626;
+  --shadow:    0 1px 2px rgba(20,23,28,.06), 0 6px 18px rgba(20,23,28,.06);
+}
+/* family accents — one hue per family, everything else is neutral */
+.fam-instr   { --accent:#5be3a0; }
+.fam-dyn     { --accent:#f5b14c; --accent-ink:#1d1405; }
+.fam-space   { --accent:#a594ff; --accent-ink:#120c2a; }
+.fam-tone    { --accent:#4cc9f0; --accent-ink:#04161d; }
+.fam-voice   { --accent:#ff7ab6; --accent-ink:#2a0717; }
+[data-theme="light"] .fam-instr { --accent:#0f9f63; }
+[data-theme="light"] .fam-dyn   { --accent:#c47a0a; }
+[data-theme="light"] .fam-space { --accent:#6d55f0; }
+[data-theme="light"] .fam-tone  { --accent:#0a8fb8; }
+[data-theme="light"] .fam-voice { --accent:#d13d82; }
+
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+a{color:var(--accent)}
+.page{max-width:1180px;margin:0 auto;padding:32px 20px 80px}
+header.top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:28px}
+h1{font-size:28px;margin:0 0 6px;letter-spacing:-.02em}
+h2{font-size:19px;margin:48px 0 6px;letter-spacing:-.01em}
+h3{font-size:13px;margin:0 0 10px;color:var(--text-2);font-weight:600;text-transform:uppercase;letter-spacing:.08em}
+p.lede{color:var(--text-2);max-width:720px;margin:0}
+.note{color:var(--text-2);max-width:760px;margin:4px 0 18px}
+.btn{appearance:none;border:1px solid var(--border);background:var(--raised);color:var(--text);
+  height:28px;padding:0 10px;border-radius:7px;font:500 12px Inter,sans-serif;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn:hover{border-color:var(--border-hi)}
+.btn.icon{width:28px;padding:0;justify-content:center}
+.btn.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--text-2)}
+.btn.ghost:hover{color:var(--text);background:var(--raised)}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:7px;overflow:hidden;background:var(--raised)}
+.seg .btn{border:0;border-radius:0;height:26px}
+.seg .btn + .btn{border-left:1px solid var(--border)}
+
+/* ---------- design system board ---------- */
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px;box-shadow:var(--shadow)}
+.swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}
+.sw{border:1px solid var(--border);border-radius:8px;overflow:hidden;font-size:11px}
+.sw i{display:block;height:36px}
+.sw span{display:block;padding:5px 7px;color:var(--text-2)}
+.spacing{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
+.spacing div{background:var(--accent);opacity:.75;border-radius:2px}
+.spacing small{display:block;text-align:center;color:var(--text-3);margin-top:4px}
+.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+
+/* ---------- plugin window ---------- */
+.plugin{background:var(--bg);border:1px solid var(--border-hi);border-radius:14px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+[data-theme="light"] .plugin{box-shadow:0 14px 40px rgba(20,23,28,.12)}
+.ph{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--border);background:var(--surface)}
+.ph .dot{width:10px;height:10px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+.ph .name{font-weight:650;letter-spacing:-.01em}
+.ph .name b{font-weight:400;color:var(--text-3);margin-left:2px}
+.ph .build{color:var(--text-3);font-size:11px}
+.ph .sp{flex:1}
+.power{width:28px;height:28px;border-radius:50%;border:1px solid var(--border);background:var(--raised);display:grid;place-items:center;cursor:pointer;color:var(--accent)}
+.power.off{color:var(--text-3)}
+
+/* preset bar */
+.pb{display:flex;align-items:center;gap:6px;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--surface);flex-wrap:wrap;position:relative}
+.pname{flex:1 1 180px;min-width:150px;height:30px;border:1px solid var(--border);background:var(--raised);border-radius:7px;
+  display:flex;align-items:center;gap:8px;padding:0 10px;cursor:pointer;position:relative}
+.pname:hover{border-color:var(--border-hi)}
+.pname .cat{font-size:10px;color:var(--text-3);text-transform:uppercase;letter-spacing:.08em}
+.pname .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pname .mod{width:7px;height:7px;border-radius:50%;background:var(--warn);display:none;flex:none}
+.pname.dirty .mod{display:block}
+.pname.dirty .t::after{content:" · modified";font-weight:400;color:var(--text-3)}
+.pname .chev{margin-left:auto;color:var(--text-3)}
+.star{color:var(--text-3)} .star.on,.btn.star.on{color:var(--warn);background:var(--raised);border-color:var(--border)}
+.vsep{width:1px;height:20px;background:var(--border);margin:0 4px}
+
+/* browser popover */
+.browser{position:absolute;left:12px;right:12px;top:calc(100% - 2px);z-index:20;background:var(--surface);border:1px solid var(--border-hi);
+  border-radius:10px;box-shadow:0 18px 40px rgba(0,0,0,.4);display:none;max-width:460px}
+.browser.open{display:block}
+.browser .search{display:flex;gap:6px;padding:10px;border-bottom:1px solid var(--border)}
+.browser input{flex:1;height:30px;border-radius:7px;border:1px solid var(--border);background:var(--raised);color:var(--text);padding:0 10px;font:13px Inter}
+.browser .tabs{display:flex;gap:4px;padding:8px 10px 0;flex-wrap:wrap}
+.browser .tabs .btn{height:24px}
+.browser ul{list-style:none;margin:0;padding:6px;max-height:260px;overflow:auto}
+.browser li{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer}
+.browser li:hover{background:var(--raised)}
+.browser li.cur{background:color-mix(in srgb,var(--accent) 16%,transparent)}
+.browser li .k{font-size:10px;color:var(--text-3);text-transform:uppercase;letter-spacing:.06em;margin-left:auto}
+.browser li .u{font-size:10px;padding:1px 5px;border-radius:4px;border:1px solid var(--border);color:var(--text-2)}
+.browser .foot{border-top:1px solid var(--border);padding:8px 10px;color:var(--text-3);font-size:11px}
+
+/* body */
+.pbody{padding:12px;display:grid;gap:12px}
+.sec{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px 12px}
+.sec h4{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:.09em;color:var(--text-2);font-weight:600;display:flex;align-items:center;gap:8px}
+.sec h4::after{content:"";flex:1;height:1px;background:var(--border)}
+.knobs{display:flex;flex-wrap:wrap;gap:6px 4px}
+.knob{width:76px;display:flex;flex-direction:column;align-items:center;gap:2px;user-select:none;touch-action:none;cursor:ns-resize}
+.knob.L{width:96px}
+.knob svg{display:block}
+.knob .lab{font-size:11px;color:var(--text-2);text-align:center;line-height:1.2}
+.knob .val{font-size:11px;color:var(--text);opacity:.9}
+.knob:hover .val{color:var(--accent)}
+.toggle{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;color:var(--text-2)}
+.toggle i{width:30px;height:17px;border-radius:9px;background:var(--track);position:relative;transition:.15s}
+.toggle i::after{content:"";position:absolute;width:13px;height:13px;border-radius:50%;background:var(--text-3);left:2px;top:2px;transition:.15s}
+.toggle.on i{background:var(--accent)} .toggle.on i::after{left:15px;background:var(--accent-ink)}
+.chips{display:inline-flex;gap:0;border:1px solid var(--border);border-radius:7px;overflow:hidden}
+.chips span{padding:4px 10px;font-size:12px;cursor:pointer;color:var(--text-2);background:var(--raised)}
+.chips span+span{border-left:1px solid var(--border)}
+.chips span.on{background:var(--accent);color:var(--accent-ink);font-weight:600}
+.srow{display:grid;grid-template-columns:96px 1fr 64px;align-items:center;gap:10px;font-size:12px;color:var(--text-2)}
+.slider{height:6px;border-radius:3px;background:var(--track);position:relative;cursor:ew-resize}
+.slider b{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--accent)}
+.slider em{position:absolute;top:50%;width:14px;height:14px;border-radius:50%;background:var(--text);transform:translate(-50%,-50%);box-shadow:0 1px 3px rgba(0,0,0,.4)}
+.meter{width:12px;height:120px;border-radius:3px;background:var(--track);position:relative;overflow:hidden}
+.meter b{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(to top,var(--ok) 0 60%,var(--warn) 60% 85%,var(--hot) 85%)}
+.meter.gr b{top:0;bottom:auto;background:var(--accent)}
+.hmeter{height:8px;border-radius:4px;background:var(--track);overflow:hidden}
+.hmeter b{display:block;height:100%;background:linear-gradient(to right,var(--ok) 0 60%,var(--warn) 60% 85%,var(--hot) 85%)}
+.viz{background:var(--raised);border:1px solid var(--border);border-radius:8px;height:120px;position:relative;overflow:hidden}
+.viz svg{width:100%;height:100%;display:block}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.foot-strip{display:flex;align-items:center;gap:12px;padding:8px 12px;border-top:1px solid var(--border);background:var(--surface);font-size:11px;color:var(--text-3)}
+.foot-strip .hmeter{flex:1}
+.mocks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:24px;align-items:start}
+.cap{font-size:12px;color:var(--text-3);margin:8px 2px 0}
+.kbd{font:11px "JetBrains Mono";border:1px solid var(--border);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--text-2)}
+table.spec{border-collapse:collapse;width:100%;font-size:13px}
+table.spec td,table.spec th{text-align:left;padding:7px 8px;border-bottom:1px solid var(--border);vertical-align:top}
+table.spec th{color:var(--text-2);font-weight:600;font-size:12px}
+@media (max-width:520px){
+  .page{padding:20px 12px 60px}
+  h1{font-size:23px}
+  .knob{width:68px} .knob.L{width:84px}
+  .pb .hide-s{display:none}
+  .srow{grid-template-columns:72px 1fr 54px}
+}
+</style>
+</head>
+<body>
+<div class="page">
+
+<header class="top">
+  <div>
+    <h1>SuperDuper DSP — one look for 37 plugins</h1>
+    <p class="lede">Graphite surfaces, one accent colour per plugin family, knobs for the sound and sliders for the routing. Every window shares one header and one preset bar, so learning one plugin teaches all of them.</p>
+  </div>
+  <div class="row">
+    <span class="note" style="margin:0">Theme</span>
+    <div class="seg"><button class="btn on" data-th="dark">Dark</button><button class="btn" data-th="light">Light</button></div>
+  </div>
+</header>
+
+<h2>1 · The preset bar</h2>
+<p class="note">Same row in every plugin, under the header. Try it on the mockups below: turn a knob and the amber dot says the sound is no longer the preset. <span class="kbd">◀ ▶</span> step through presets without opening anything; <span class="kbd">↶</span> takes back the last knob move or an Init.</p>
+<div class="card">
+  <table class="spec">
+    <tr><th>Control</th><th>Does</th><th>Today</th></tr>
+    <tr><td>◀ ▶</td><td>previous / next in the current list (filter respected)</td><td>open combo, click, repeat</td></tr>
+    <tr><td>Name ▾</td><td>browser: search, tabs All · Factory · User · ★, category per row, ★ toggles a favourite</td><td>flat 180 px combo</td></tr>
+    <tr><td>● dot</td><td>shown while any parameter differs from the loaded preset</td><td>nothing — the combo keeps the old name</td></tr>
+    <tr><td>Save / Save as</td><td>Save overwrites a <b>user</b> preset; factory presets are read-only, so Save on one becomes Save as</td><td>Wave and Kubyz only</td></tr>
+    <tr><td>A | B · A→B</td><td>two scratch slots; A→B copies the slot you hear into the other</td><td><span class="mono">[A] B copy →</span></td></tr>
+    <tr><td>↶ ↷ · Init</td><td>64-step undo of knob moves, preset loads and Init</td><td>Init with no way back</td></tr>
+  </table>
+  <p class="cap">Files: <span class="mono">~/.superduper-dsp/&lt;plugin&gt;/presets/&lt;name&gt;.json</span> (same folder Wave and Kubyz already use), favourites in <span class="mono">favourites.json</span> next to them. Plain JSON, shareable.</p>
+</div>
+
+<h2>2 · Design system</h2>
+<div class="grid2">
+  <div class="card">
+    <h3>Neutrals</h3>
+    <div class="swatches" id="sw-neutral"></div>
+  </div>
+  <div class="card">
+    <h3>Family accents</h3>
+    <div class="swatches">
+      <div class="sw fam-instr"><i style="background:var(--accent)"></i><span>Instruments</span></div>
+      <div class="sw fam-dyn"><i style="background:var(--accent)"></i><span>Dynamics</span></div>
+      <div class="sw fam-space"><i style="background:var(--accent)"></i><span>Space / time</span></div>
+      <div class="sw fam-tone"><i style="background:var(--accent)"></i><span>EQ / tone</span></div>
+      <div class="sw fam-voice"><i style="background:var(--accent)"></i><span>Voice / pitch</span></div>
+    </div>
+    <p class="cap">Meters always use ok / warn / hot, never the accent, so red means "too loud" in every window.</p>
+    <div class="swatches" style="margin-top:8px">
+      <div class="sw"><i style="background:var(--ok)"></i><span>ok</span></div>
+      <div class="sw"><i style="background:var(--warn)"></i><span>warn · modified</span></div>
+      <div class="sw"><i style="background:var(--hot)"></i><span>hot · clip</span></div>
+    </div>
+  </div>
+  <div class="card">
+    <h3>Spacing · 4 px grid</h3>
+    <div class="spacing" id="spacing"></div>
+    <p class="cap">Window padding 12, section gap 12, control gap 4–8. Radii 7 (controls) · 10 (sections) · 14 (window).</p>
+    <h3 style="margin-top:14px">Type</h3>
+    <div style="font-weight:650;font-size:15px">Plugin name 15/650</div>
+    <div style="font-size:11px;text-transform:uppercase;letter-spacing:.09em;color:var(--text-2);font-weight:600">Section 11/600 caps</div>
+    <div style="font-size:12px;color:var(--text-2)">Label 12/400 secondary</div>
+    <div class="mono" style="font-size:12px">Value −12.0 dB · mono tabular</div>
+  </div>
+  <div class="card fam-space">
+    <h3>Controls</h3>
+    <div class="row" style="align-items:flex-start">
+      <div data-knob="Size L|0.62|%|L"></div>
+      <div data-knob="Medium|0.4|ms"></div>
+      <div class="meter"><b style="height:64%"></b></div>
+      <div class="meter gr"><b style="height:22%"></b></div>
+    </div>
+    <div style="display:grid;gap:10px;margin-top:10px">
+      <div class="row"><span class="toggle on" data-toggle><i></i>Freeze</span><span class="toggle" data-toggle><i></i>Sync</span></div>
+      <div class="chips" data-chips><span class="on">Tape</span><span>Tube</span><span>Soft</span></div>
+      <div class="srow"><span>Key range</span><div class="slider" data-slider="0.45"><b></b><em></em></div><span class="mono">−9.0 dB</span></div>
+    </div>
+    <p class="cap">Knob = sound (drag up/down, double-click = default, shift = fine). Slider = routing and ranges. Toggle = on/off. Chips = enum.</p>
+  </div>
+</div>
+
+<h2>3 · Four plugins in the new look</h2>
+<p class="note">A synth, a compressor, a reverb and an EQ. Same header, same preset bar, same spectrum strip at the bottom; the body is the only part that changes. Every window still resizes and shrinks to 360 px wide.</p>
+
+<div class="mocks">
+  <!-- PAD -->
+  <div>
+  <div class="plugin fam-instr" data-plugin="pad">
+    <div class="ph"><span class="dot"></span><span class="name">Pad <b>SuperDuper</b></span><span class="build mono hide-s">b01487</span><span class="sp"></span>
+      <button class="btn ghost hide-s">Mix map</button><span class="power" title="bypass">⏻</span></div>
+    <div class="pb"></div>
+    <div class="pbody">
+      <div class="sec"><h4>Filter</h4><div class="knobs"><div data-knob="Cutoff|0.72|Hz|L"></div><div data-knob="Resonance|0.3|%|L"></div><div data-knob="Drive|0.2|%"></div></div></div>
+      <div class="sec"><h4>Envelope</h4>
+        <div class="viz" style="height:70px;margin-bottom:8px"><svg viewBox="0 0 300 70" preserveAspectRatio="none"><path d="M0 68 L30 68 L60 8 L80 8 L120 30 L220 30 L300 68" fill="none" stroke="var(--accent)" stroke-width="2"/><path d="M0 68 L30 68 L60 8 L80 8 L120 30 L220 30 L300 68 Z" fill="var(--accent)" opacity=".12"/></svg></div>
+        <div class="knobs"><div data-knob="Delay|0|ms"></div><div data-knob="Attack|0.35|ms"></div><div data-knob="Hold|0.1|ms"></div><div data-knob="Decay|0.4|ms"></div><div data-knob="Sustain|0.7|%"></div><div data-knob="Release|0.6|ms"></div></div></div>
+      <div class="cols">
+        <div class="sec"><h4>Motion</h4><div class="knobs"><div data-knob="Mod|0.25|%"></div><div data-knob="Width|0.8|%"></div></div></div>
+        <div class="sec"><h4>Voice</h4><div class="knobs"><div data-knob="Poly|0.5|"></div><div data-knob="Output|0.6|dB"></div></div><div class="cap mono">voices 3 / 8</div></div>
+      </div>
+    </div>
+    <div class="foot-strip"><span>OUT</span><div class="hmeter"><b style="width:58%"></b></div><span class="mono">−14.2 LUFS</span></div>
+  </div>
+  <p class="cap">Synth: envelope drawn above its knobs. MIDI-learn stays on right-click.</p>
+  </div>
+
+  <!-- COMPRESSOR -->
+  <div>
+  <div class="plugin fam-dyn" data-plugin="comp">
+    <div class="ph"><span class="dot"></span><span class="name">Compressor <b>SuperDuper</b></span><span class="build mono hide-s">b01487</span><span class="sp"></span>
+      <button class="btn ghost hide-s">Mix map</button><span class="power">⏻</span></div>
+    <div class="pb"></div>
+    <div class="pbody">
+      <div class="sec" style="display:grid;grid-template-columns:1fr auto;gap:12px;align-items:stretch">
+        <div class="viz" style="height:auto;min-height:130px"><svg viewBox="0 0 200 130" preserveAspectRatio="none">
+          <g stroke="var(--border)" stroke-width="1"><line x1="0" y1="32" x2="200" y2="32"/><line x1="0" y1="65" x2="200" y2="65"/><line x1="0" y1="97" x2="200" y2="97"/><line x1="50" y1="0" x2="50" y2="130"/><line x1="100" y1="0" x2="100" y2="130"/><line x1="150" y1="0" x2="150" y2="130"/></g>
+          <path d="M0 130 L120 50 Q132 42 150 40 L200 33" fill="none" stroke="var(--accent)" stroke-width="2.2"/>
+          <circle cx="138" cy="43" r="4" fill="var(--text)"/></svg></div>
+        <div class="row" style="align-items:stretch;gap:8px"><div class="meter"><b style="height:72%"></b></div><div class="meter gr"><b style="height:30%"></b></div><div class="meter"><b style="height:61%"></b></div></div>
+      </div>
+      <div class="sec"><h4>Detector</h4><div class="knobs"><div data-knob="Threshold|0.55|dB|L"></div><div data-knob="Ratio|0.4|:1|L"></div><div data-knob="Knee|0.3|dB"></div><div data-knob="Attack|0.2|ms"></div><div data-knob="Release|0.45|ms"></div></div>
+        <div style="margin-top:8px" class="row"><span class="chips" data-chips><span class="on">Clean</span><span>Pump</span><span>Smooth</span></span><span class="toggle" data-toggle><i></i>Lookahead</span></div></div>
+      <div class="cols">
+        <div class="sec"><h4>Output</h4><div class="knobs"><div data-knob="Makeup|0.3|dB"></div><div data-knob="Mix|1|%"></div></div></div>
+        <div class="sec"><h4>Sidechain</h4><div class="srow"><span>HPF</span><div class="slider" data-slider="0.3"><b></b><em></em></div><span class="mono">90 Hz</span></div><div class="srow" style="margin-top:8px"><span>Range</span><div class="slider" data-slider="0.7"><b></b><em></em></div><span class="mono">−18 dB</span></div></div>
+      </div>
+    </div>
+    <div class="foot-strip"><span>GR</span><div class="hmeter"><b style="width:30%;background:var(--accent)"></b></div><span class="mono">−4.6 dB</span></div>
+  </div>
+  <p class="cap">Dynamics: transfer curve with the live operating point, in / GR / out meters beside it.</p>
+  </div>
+
+  <!-- REVERB -->
+  <div>
+  <div class="plugin fam-space" data-plugin="reverb">
+    <div class="ph"><span class="dot"></span><span class="name">Reverb <b>SuperDuper</b></span><span class="build mono hide-s">b01487</span><span class="sp"></span>
+      <button class="btn ghost hide-s">Mix map</button><span class="power">⏻</span></div>
+    <div class="pb"></div>
+    <div class="pbody">
+      <div class="sec"><h4>Space</h4><div class="knobs"><div data-knob="Size|0.6|%|L"></div><div data-knob="Decay|0.65|s|L"></div><div data-knob="Damp|0.3|%"></div><div data-knob="Pre-delay|0.25|ms"></div><div data-knob="Mod|0.3|%"></div></div>
+        <div class="row" style="margin-top:8px"><span class="toggle" data-toggle><i></i>Sync pre-delay</span><span class="toggle" data-toggle><i></i>Freeze</span></div></div>
+      <div class="cols">
+        <div class="sec"><h4>Output</h4><div class="knobs"><div data-knob="Width|1|%"></div><div data-knob="Mix|0.22|%|L"></div></div></div>
+        <div class="sec"><h4>Duck</h4><div class="knobs"><div data-knob="Amount|0.4|dB"></div><div data-knob="Attack|0.2|ms"></div><div data-knob="Release|0.5|ms"></div></div></div>
+      </div>
+      <div class="sec"><h4>Key · duck under another track</h4><div class="row"><span class="btn">Lead Vox ▾</span></div><div class="srow" style="margin-top:8px"><span>Key duck</span><div class="slider" data-slider="0.5"><b></b><em></em></div><span class="mono">0.50</span></div></div>
+    </div>
+    <div class="foot-strip"><span>OUT</span><div class="hmeter"><b style="width:44%"></b></div><span class="mono">−18.0 LUFS</span></div>
+  </div>
+  <p class="cap">Space: the two knobs people reach for (Decay, Mix) are large; ducking folds into its own card.</p>
+  </div>
+
+  <!-- EQ -->
+  <div>
+  <div class="plugin fam-tone" data-plugin="eq">
+    <div class="ph"><span class="dot"></span><span class="name">EQ <b>SuperDuper</b></span><span class="build mono hide-s">b01487</span><span class="sp"></span>
+      <button class="btn ghost hide-s">Mix map</button><span class="power">⏻</span></div>
+    <div class="pb"></div>
+    <div class="pbody">
+      <div class="viz" style="height:150px"><svg viewBox="0 0 400 150" preserveAspectRatio="none">
+        <g stroke="var(--border)" stroke-width="1"><line x1="0" y1="75" x2="400" y2="75"/><line x1="0" y1="37" x2="400" y2="37" stroke-dasharray="2 4"/><line x1="0" y1="112" x2="400" y2="112" stroke-dasharray="2 4"/><line x1="100" y1="0" x2="100" y2="150"/><line x1="200" y1="0" x2="200" y2="150"/><line x1="300" y1="0" x2="300" y2="150"/></g>
+        <path d="M0 150 L0 120 L30 105 L60 98 L100 96 L130 100 L160 108 L200 120 L230 115 L260 112 L300 118 L340 128 L400 140 L400 150Z" fill="var(--text-3)" opacity=".18"/>
+        <path d="M0 140 C25 70 40 62 70 60 C100 58 120 74 150 76 C180 78 190 98 210 98 C230 98 240 76 270 72 C320 66 360 50 400 46" fill="none" stroke="var(--accent)" stroke-width="2.4"/>
+        <circle cx="70" cy="60" r="6" fill="var(--accent)"/><circle cx="210" cy="98" r="6" fill="var(--accent)"/><circle cx="330" cy="60" r="6" fill="var(--accent)"/>
+        <g font-size="10" fill="var(--text-3)" font-family="JetBrains Mono"><text x="102" y="146">100</text><text x="202" y="146">1k</text><text x="302" y="146">10k</text></g></svg></div>
+      <div class="cols">
+        <div class="sec"><h4>Low shelf</h4><div class="knobs"><div data-knob="Freq|0.25|Hz"></div><div data-knob="Gain|0.6|dB"></div></div></div>
+        <div class="sec"><h4>Mid</h4><div class="knobs"><div data-knob="Freq|0.5|Hz"></div><div data-knob="Gain|0.35|dB"></div><div data-knob="Q|0.4|"></div></div></div>
+        <div class="sec"><h4>High shelf</h4><div class="knobs"><div data-knob="Freq|0.8|Hz"></div><div data-knob="Gain|0.62|dB"></div></div></div>
+      </div>
+      <div class="sec"><h4>Filters · output</h4><div class="knobs"><div data-knob="HP|0.1|Hz"></div><div data-knob="LP|0.95|Hz"></div><div data-knob="Trim|0.5|dB"></div></div></div>
+    </div>
+    <div class="foot-strip"><span>OUT</span><div class="hmeter"><b style="width:52%"></b></div><span class="mono">−15.1 LUFS</span></div>
+  </div>
+  <p class="cap">Tone: curve over the live spectrum; one card per band, knobs in band order.</p>
+  </div>
+</div>
+
+<h2>4 · How it lands in code</h2>
+<div class="card">
+<table class="spec">
+  <tr><th>Piece</th><th>Where</th><th>Effect</th></tr>
+  <tr><td>Tokens + theme (dark/light)</td><td class="mono">synth-core/src/ui_kit.rs</td><td>restyles all 37 windows through <span class="mono">install_default_style</span>; legacy <span class="mono">GREEN*</span> consts become aliases of the dark tokens</td></tr>
+  <tr><td>Knob, toggle, chips, <span class="mono">Ctl</span></td><td class="mono">ui_kit.rs</td><td>a control is <span class="mono">ctl.knob(ui, P_DECAY)</span> instead of a 230-char line; gestures, dirty flags and MIDI-learn inside</td></tr>
+  <tr><td>Preset bar + browser + store</td><td class="mono">synth-core/src/preset_bar.rs</td><td>one <span class="mono">preset_header(...)</span> replaces <span class="mono">top_bar_mix</span> + <span class="mono">ab_init_bar</span>; returns the factory index so each plugin's own <span class="mono">apply_preset</span> still runs</td></tr>
+  <tr><td>Audio thread</td><td>—</td><td>untouched: the GUI writes atomics + dirty flags as before, file I/O happens on the GUI thread only</td></tr>
+</table>
+</div>
+</div>
+
+<script>
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+// theme
+$$('[data-th]').forEach(b=>b.onclick=()=>{document.documentElement.dataset.theme=b.dataset.th;$$('[data-th]').forEach(x=>x.classList.toggle('on',x===b));renderSwatches();});
+function renderSwatches(){const cs=getComputedStyle(document.documentElement);
+  $('#sw-neutral').innerHTML=['bg','surface','raised','border','track','text','text-2','text-3'].map(n=>`<div class="sw"><i style="background:var(--${n})"></i><span>--${n}<br><span class="mono">${cs.getPropertyValue('--'+n).trim()}</span></span></div>`).join('');}
+renderSwatches();
+$('#spacing').innerHTML=[4,8,12,16,24,32].map(n=>`<div><div style="width:${n}px;height:${n}px"></div><small>${n}</small></div>`).join('');
+
+// knob
+const A0=-135, A1=135;
+function arc(cx,cy,r,a0,a1){const p=a=>[cx+r*Math.sin(a*Math.PI/180),cy-r*Math.cos(a*Math.PI/180)];const [x0,y0]=p(a0),[x1,y1]=p(a1);return `M${x0} ${y0} A${r} ${r} 0 ${a1-a0>180?1:0} 1 ${x1} ${y1}`;}
+function fmt(v,u){if(u==='Hz'){const hz=20*Math.pow(1000,v);return hz>=1000?(hz/1000).toFixed(1)+' kHz':hz.toFixed(0)+' Hz';}
+  if(u==='dB')return (v*24-12).toFixed(1)+' dB'; if(u==='ms')return (v*500).toFixed(0)+' ms'; if(u==='s')return (0.2+v*9.8).toFixed(1)+' s';
+  if(u===':1')return (1+v*19).toFixed(1)+':1'; if(u==='%')return Math.round(v*100)+'%'; return (v*8).toFixed(0);}
+function mkKnob(el){const [label,v0,unit,size]=el.dataset.knob.split('|');let v=+v0;const def=v;const big=size==='L';const S=big?64:48,r=S/2-5;
+  el.className='knob'+(big?' L':'');
+  el.innerHTML=`<svg width="${S}" height="${S}" viewBox="0 0 ${S} ${S}"><circle cx="${S/2}" cy="${S/2}" r="${r-6}" fill="var(--raised)" stroke="var(--border-hi)"/><path class="tr" fill="none" stroke="var(--track)" stroke-width="4" stroke-linecap="round"/><path class="va" fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round"/><line class="pt" stroke="var(--text)" stroke-width="2" stroke-linecap="round"/></svg><div class="lab">${label}</div><div class="val mono"></div>`;
+  const tr=$('.tr',el),va=$('.va',el),pt=$('.pt',el),vl=$('.val',el);tr.setAttribute('d',arc(S/2,S/2,r,A0,A1));
+  const draw=()=>{const a=A0+(A1-A0)*v;va.setAttribute('d',v>0.002?arc(S/2,S/2,r,A0,a):'');const rad=a*Math.PI/180,ri=r-10;
+    pt.setAttribute('x1',S/2+ri*0.35*Math.sin(rad));pt.setAttribute('y1',S/2-ri*0.35*Math.cos(rad));pt.setAttribute('x2',S/2+ri*Math.sin(rad));pt.setAttribute('y2',S/2-ri*Math.cos(rad));vl.textContent=fmt(v,unit);};
+  draw();el.getValue=()=>v;el.setValue=x=>{v=x;draw();};
+  let y0=null,vs=0,before=0;
+  el.addEventListener('pointerdown',e=>{y0=e.clientY;vs=v;before=v;el.setPointerCapture(e.pointerId);});
+  el.addEventListener('pointermove',e=>{if(y0===null)return;const k=e.shiftKey?0.001:0.005;v=Math.min(1,Math.max(0,vs+(y0-e.clientY)*k));draw();});
+  el.addEventListener('pointerup',()=>{if(y0!==null&&v!==before)el.dispatchEvent(new CustomEvent('edit',{bubbles:true,detail:{el,before}}));y0=null;});
+  el.addEventListener('dblclick',()=>{const b=v;v=def;draw();el.dispatchEvent(new CustomEvent('edit',{bubbles:true,detail:{el,before:b}}));});
+}
+$$('[data-knob]').forEach(mkKnob);
+$$('[data-toggle]').forEach(t=>t.onclick=()=>{t.classList.toggle('on');t.dispatchEvent(new CustomEvent('edit',{bubbles:true,detail:{}}));});
+$$('[data-chips]').forEach(c=>$$('span',c).forEach(s=>s.onclick=()=>{$$('span',c).forEach(x=>x.classList.toggle('on',x===s));c.dispatchEvent(new CustomEvent('edit',{bubbles:true,detail:{}}));}));
+$$('[data-slider]').forEach(s=>{let v=+s.dataset.slider;const b=$('b',s),m=$('em',s);const d=()=>{b.style.width=v*100+'%';m.style.left=v*100+'%';};d();
+  s.addEventListener('pointerdown',e=>{s.setPointerCapture(e.pointerId);const mv=ev=>{const r=s.getBoundingClientRect();v=Math.min(1,Math.max(0,(ev.clientX-r.left)/r.width));d();};mv(e);s.onpointermove=mv;s.onpointerup=()=>{s.onpointermove=null;s.dispatchEvent(new CustomEvent('edit',{bubbles:true,detail:{}}));};});});
+
+// presets per plugin
+const LIB={
+ pad:{f:[['Init','Basic'],['Warm Strings','Strings'],['Glass Pad','Bright'],['Dark Choir','Dark'],['Slow Swell','Evolving'],['Analog Brass','Brass'],['Wide Air','Bright'],['Sub Pad','Dark'],['Shimmer Bed','Evolving'],['Pluck Pad','Short']],u:['My Intro Pad','Verse wash']},
+ comp:{f:[['Default','Basic'],['Vocal Leveler','Vocal'],['Drum Bus Glue','Bus'],['Parallel Smash','Drums'],['Bass Tight','Bass'],['Mix Bus 2:1','Bus'],['Pump Sidechain','Creative'],['Gentle Smooth','Vocal']],u:['Kick → bass duck']},
+ reverb:{f:[['Default','Basic'],['Vocal Plate','Vocal'],['Drum Room','Drums'],['Ambient Hall','Hall'],['Bass Plate','Bass'],['Snare Bloom','Drums'],['Long Freeze','Creative'],['Tight Booth','Room'],['Cathedral','Hall'],['Slap Space','Room']],u:['Chorus vox 2.1s','Outro wash']},
+ eq:{f:[['Flat','Basic'],['Vocal Presence','Vocal'],['Kick Punch','Drums'],['Bass Clean','Bass'],['Air Lift','Master'],['Mud Cut','Mix'],['Telephone','Creative'],['Master Tilt','Master']],u:[]},
+};
+$$('[data-plugin]').forEach(win=>{
+  const id=win.dataset.plugin, L=LIB[id];
+  const all=[...L.f.map(([n,c])=>({n,c,user:false})),...L.u.map(n=>({n,c:'User',user:true}))];
+  const favs=new Set([all[1].n]); let cur=1, tab='all', q='', dirty=false; const undo=[], redo=[];
+  let slotB=false;
+  const pb=$('.pb',win);
+  pb.innerHTML=`<button class="btn icon" data-a="prev" title="previous">◀</button><button class="btn icon" data-a="next" title="next">▶</button>
+   <div class="pname"><span class="mod" title="modified"></span><span class="cat"></span><span class="t"></span><span class="chev">▾</span></div>
+   <button class="btn icon star" data-a="fav" title="favourite">★</button>
+   <button class="btn hide-s" data-a="save">Save</button><button class="btn" data-a="saveas">Save as…</button>
+   <span class="vsep hide-s"></span>
+   <div class="seg"><button class="btn on" data-a="A">A</button><button class="btn" data-a="B">B</button></div>
+   <button class="btn hide-s" data-a="copy" title="copy the slot you hear into the other">A→B</button>
+   <span class="vsep hide-s"></span>
+   <button class="btn icon" data-a="undo" title="undo">↶</button><button class="btn icon hide-s" data-a="redo" title="redo">↷</button>
+   <button class="btn" data-a="init">Init</button>
+   <div class="browser"><div class="search"><input placeholder="Search ${all.length} presets…"></div>
+     <div class="tabs"><button class="btn on" data-t="all">All</button><button class="btn" data-t="factory">Factory</button><button class="btn" data-t="user">User</button><button class="btn" data-t="fav">★ Favourites</button></div>
+     <ul></ul><div class="foot">↑↓ to move · Enter to load · ★ to pin · user presets: ~/.superduper-dsp/${id}/presets</div></div>`;
+  const knobs=$$('.knob',win), br=$('.browser',pb), ul=$('ul',br), inp=$('input',br);
+  const snap=()=>knobs.map(k=>k.getValue());
+  const restore=s=>knobs.forEach((k,i)=>k.setValue(s[i]));
+  const loadPreset=i=>{undo.push(snap());redo.length=0;cur=i;
+    let seed=(i+1)*9301; knobs.forEach(k=>{seed=(seed*49297+233280)%233280;k.setValue(i===0?0.5:0.15+0.7*seed/233280);});dirty=false;paint();};
+  const list=()=>all.map((p,i)=>({...p,i})).filter(p=>(tab==='all'||(tab==='factory'&&!p.user)||(tab==='user'&&p.user)||(tab==='fav'&&favs.has(p.n)))&&p.n.toLowerCase().includes(q.toLowerCase()));
+  function paint(){const p=all[cur];$('.pname .t',pb).textContent=p.n;$('.pname .cat',pb).textContent=p.user?'User':p.c;$('.pname',pb).classList.toggle('dirty',dirty);
+    $('[data-a=fav]',pb).classList.toggle('on',favs.has(p.n));$('[data-a=A]',pb).classList.toggle('on',!slotB);$('[data-a=B]',pb).classList.toggle('on',slotB);
+    $('[data-a=copy]',pb).textContent=slotB?'B→A':'A→B';
+    ul.innerHTML=list().map(p=>`<li data-i="${p.i}" class="${p.i===cur?'cur':''}"><span class="star ${favs.has(p.n)?'on':''}" data-fav="${p.i}">★</span>${p.n}${p.user?' <span class="u">user</span>':''}<span class="k">${p.user?'':p.c}</span></li>`).join('')||'<li style="color:var(--text-3)">nothing matches</li>';}
+  win.addEventListener('edit',e=>{if(e.detail.el){const s=snap();s[knobs.indexOf(e.detail.el)]=e.detail.before;undo.push(s);redo.length=0;}dirty=true;paint();});
+  let slotA=null,slotBv=null;
+  pb.addEventListener('click',e=>{const a=e.target.closest('[data-a]')?.dataset.a, t=e.target.closest('[data-t]')?.dataset.t, f=e.target.dataset.fav, li=e.target.closest('li[data-i]');
+    if(f!==undefined){const n=all[+f].n;favs.has(n)?favs.delete(n):favs.add(n);paint();return;}
+    if(li){loadPreset(+li.dataset.i);br.classList.remove('open');return;}
+    if(t){tab=t;$$('[data-t]',br).forEach(b=>b.classList.toggle('on',b.dataset.t===t));paint();return;}
+    if(e.target.closest('.pname')){br.classList.toggle('open');if(br.classList.contains('open'))inp.focus();return;}
+    const L2=list().map(p=>p.i);const pos=L2.indexOf(cur);
+    if(a==='prev'&&L2.length)loadPreset(L2[(pos-1+L2.length)%L2.length]);
+    if(a==='next'&&L2.length)loadPreset(L2[(pos+1)%L2.length]);
+    if(a==='fav'){const n=all[cur].n;favs.has(n)?favs.delete(n):favs.add(n);paint();}
+    if(a==='save'||a==='saveas'){if(a==='save'&&all[cur].user){dirty=false;paint();return;}const n=prompt('Save preset as',all[cur].n+' copy');if(n){all.push({n,c:'User',user:true});cur=all.length-1;dirty=false;paint();}}
+    if(a==='A'&&slotB){slotBv=snap();if(slotA)restore(slotA);slotB=false;paint();}
+    if(a==='B'&&!slotB){slotA=snap();if(slotBv)restore(slotBv);slotB=true;paint();}
+    if(a==='copy'){if(slotB)slotA=snap();else slotBv=snap();}
+    if(a==='undo'&&undo.length){redo.push(snap());restore(undo.pop());dirty=true;paint();}
+    if(a==='redo'&&redo.length){undo.push(snap());restore(redo.pop());dirty=true;paint();}
+    if(a==='init'){undo.push(snap());knobs.forEach(k=>k.setValue(0.5));dirty=true;paint();}
+  });
+  inp.addEventListener('input',()=>{q=inp.value;paint();});
+  inp.addEventListener('keydown',e=>{const L2=list().map(p=>p.i);if(e.key==='Enter'&&L2.length){loadPreset(L2.includes(cur)?cur:L2[0]);br.classList.remove('open');}
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const p=L2.indexOf(cur);const n=L2[(p+(e.key==='ArrowDown'?1:-1)+L2.length)%L2.length];if(n!==undefined){cur=n;paint();}}
+    if(e.key==='Escape')br.classList.remove('open');});
+  document.addEventListener('click',e=>{if(!pb.contains(e.target))br.classList.remove('open');});
+  $$('.power',win).forEach(p=>p.onclick=()=>p.classList.toggle('off'));
+  paint();
+});
+</script>
+</body>
+</html>

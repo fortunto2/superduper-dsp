@@ -573,6 +573,7 @@ nothing above 5 kHz, so they can never be the hats.
 | kick and bass fight | peak vs rms in the low band | no sidechain — see move 1 |
 | flat, no journey | section arc | every section at one level; automate arrangement density, not just gain |
 | harsh | presence delta, soothe meter | resonance, not overall brightness |
+| bass gone after "fixing" a droning kick | sub (30–90 Hz) minus mids (250–2000 Hz) over the loud half: club ≥ +1 dB, a tribe/rave reference +6.7 | a tail duck or HP that took the whole sub; keep a short kick **tuned to the key near 50 Hz** instead of an off-key 40 Hz tail, then a low shelf + louder limiter (KUBYZ BREAKER 2 Dec 2026: −1..+3 → +4..+7) |
 | bass looks small next to commercial tracks in a DJ app | 30–120 Hz share of the chorus | limiter crushing the low peaks; a formant bass with no sub; slow bass attack — see "low-end share" above |
 | no "blue" (top) in a DJ waveform | 5–10 and 10–20 kHz vs the reference | no bright hat source; kubyz and voice layers stop around 5 kHz |
 

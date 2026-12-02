@@ -219,6 +219,8 @@ pub struct PluginAudioProcessor<'a> {
     shared: &'a PluginShared,
     dbl: Box<Doubler>,
     key: KeyEnvelope,
+    /// A key track is picked (cached from `scope.key_track`, see `key_gain`).
+    key_picked: bool,
     sr: f32,
 }
 
@@ -226,21 +228,32 @@ fn apply_param_events(shared: &PluginShared, events: &InputEvents) {
     superduper_dsp_sdk::clap_helpers::apply_param_events(&shared.params, events);
 }
 
-/// The bus reads this (or lower) when no key track is picked: nothing is
-/// there, as opposed to a key that is quiet.
-const NO_KEY_DB: f32 = -119.0;
-
-/// The key factor Key Open reacts to. No key on the bus is no reaction
+/// The key factor Key Open reacts to. No key picked is no reaction
 /// (factor 1), not a quiet key (factor 0): "Chorus Swell" ships Key Open 1
-/// and must play its doubles until a key is picked. Key Open 0 is 0 so an
-/// unkeyed plugin glides to, and stays at, exactly no reaction.
-pub fn key_target(open: f32, key_db: f32, range: f32) -> f32 {
-    if key_db <= NO_KEY_DB {
+/// and must play its doubles until a key is picked. A key that IS picked but
+/// silent reads −120 dB on the bus, exactly like no key, so "picked" has to
+/// come from the key track's name, never from the level: reading −120 as
+/// "no key" flipped the doubles to full level in the key's silent gaps.
+/// Key Open 0 is 0 so an unkeyed plugin glides to, and stays at, exactly no
+/// reaction.
+pub fn key_target(open: f32, key_picked: bool, key_db: f32, range: f32) -> f32 {
+    if !key_picked {
         1.0
     } else if open == 0.0 {
         0.0
     } else {
         bus_key::key_factor(key_db, range)
+    }
+}
+
+/// Doubles gain from the key envelope's value `f`. Exactly 1.0 with Key Open
+/// 0 or no key picked; otherwise it follows the envelope (and its release)
+/// all the way down, a silent key included.
+pub fn key_gain_from(open: f32, key_picked: bool, f: f32) -> f32 {
+    if open == 0.0 || !key_picked {
+        1.0
+    } else {
+        1.0 - open * (1.0 - f)
     }
 }
 
@@ -251,16 +264,18 @@ impl PluginAudioProcessor<'_> {
         let open = self.shared.params[P_KEY_OPEN].load(Ordering::Relaxed).clamp(0.0, 1.0);
         let range = self.shared.params[P_KEY_RANGE].load(Ordering::Relaxed);
         let key_db = bus_key::key_level_db(&self.shared.scope);
-        self.key.set_target(key_target(open, key_db, range), self.sr);
+        // AI-NOTE: try_lock is a single CAS that never blocks or allocates; if the
+        // publisher thread holds the name this block keeps the last answer. An
+        // atomic "has key" on LiveScope (synth-core) would be cleaner.
+        if let Some(k) = self.shared.scope.key_track.try_lock() {
+            self.key_picked = !k.is_empty();
+        }
+        self.key.set_target(key_target(open, self.key_picked, key_db, range), self.sr);
         let mut f = 0.0;
         for _ in 0..frames.max(1) {
             f = self.key.tick();
         }
-        if open == 0.0 || key_db <= NO_KEY_DB {
-            1.0
-        } else {
-            1.0 - open * (1.0 - f)
-        }
+        key_gain_from(open, self.key_picked, f)
     }
 
     fn publish_readouts(&self) {
@@ -291,7 +306,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         dbl.prime(&p);
         shared.latency_samples.store(dbl.latency_samples(), Ordering::Relaxed);
         slog!("activate sr={} latency={}", sr, dbl.latency_samples());
-        Ok(Self { shared, dbl, key: KeyEnvelope::default(), sr })
+        Ok(Self { shared, dbl, key: KeyEnvelope::default(), key_picked: false, sr })
     }
 
     fn process(

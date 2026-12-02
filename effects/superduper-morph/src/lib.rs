@@ -294,13 +294,19 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let settings = self.settings();
         self.sc.capture(&mut audio, 1)?;
         let (engine, sc) = (&mut self.engine, &self.sc);
-        superduper_synth_core::effect::run_main_port(&**sh, &mut audio, |rl, wl, mut r| {
+        // Bypass still runs the engine, pinned to its latency-delayed dry
+        // (Morph 0, Mix 0, 0 dB): a straight copy would run 2048 samples
+        // early against PDC, and the idle STFT/dry lines would replay
+        // ~43 ms of pre-bypass audio on un-bypass.
+        let bypass_settings = Settings { morph: 0.0, mix: 0.0, output_db: 0.0, ..settings };
+        superduper_synth_core::effect::run_main_port_with(&**sh, &mut audio, |bypassed, rl, wl, mut r| {
+            let s = if bypassed { &bypass_settings } else { &settings };
             let n = rl.len().min(wl.len()).min(sc.l.len());
             for i in 0..n {
                 let xl = rl[i];
                 let xr = r.as_ref().and_then(|(rr, _)| rr.get(i).copied()).unwrap_or(xl);
                 let (sl, sr) = (sc.l[i], sc.r[i]);
-                let (ol, or) = engine.process(xl, xr, sl, sr, &settings);
+                let (ol, or) = engine.process(xl, xr, sl, sr, s);
                 wl[i] = ol;
                 if let Some((_, wr)) = r.as_mut() {
                     if let Some(w) = wr.get_mut(i) {

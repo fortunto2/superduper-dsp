@@ -70,9 +70,11 @@ pub fn cutoff_units_to_hz(v: f32) -> f32 {
 }
 
 use bank::{empty_sample, load_sample, scan_folders, SampleData};
-use voice::{SampleVoice, VoiceParams, NOTE_FREE};
+use voice::{PendingNote, SampleVoice, VoiceParams, NOTE_FREE};
 
 const VOICE_COUNT: usize = 8;
+/// Room in the retire lists; pushes past it wait for the next block.
+const RETIRE_CAPACITY: usize = 64;
 
 // ---------------------------------------------------------------------------
 // Logging
@@ -180,6 +182,9 @@ pub struct SharedParamsInner {
     /// clones the Arc when triggering a new voice; existing voices
     /// keep playing the previous sample until they finish.
     pub active_sample: Mutex<Arc<SampleData>>,
+    /// Samples the audio thread let go of. Dropped (freed) by the loader /
+    /// main thread, never inside process().
+    pub retired: Mutex<Vec<Arc<SampleData>>>,
     /// Snapshot of the discovered sample files, each tagged with its
     /// pack (first subfolder). The GUI picks an index from this list
     /// and triggers a load; the audio thread never touches it.
@@ -215,6 +220,7 @@ impl PluginShared {
                 ab_snapshot: superduper_synth_core::gui::AbSnapshot::new(PARAMS.len()),
                 scope: superduper_synth_core::gui::LiveScope::new(4096),
                 active_sample: Mutex::new(empty_sample()),
+                retired: Mutex::new(Vec::with_capacity(RETIRE_CAPACITY)),
                 library: Mutex::new(Vec::new()),
                 sample_roots: Mutex::new(bank::load_folders_config()),
                 current_index: std::sync::atomic::AtomicI32::new(-1),
@@ -275,7 +281,10 @@ fn load_sample_index(shared: &SharedParamsInner, idx: usize) -> Result<String, S
     drop(lib);
     let data = load_sample(&entry.path).map_err(|e| e.to_string())?;
     let label = format!("{} / {}", entry.pack, data.display_name);
-    *shared.active_sample.lock() = Arc::new(data);
+    // Swap under the lock, free the old sample after releasing it: the audio
+    // thread's try_lock must never wait behind a multi-MB dealloc.
+    let old = std::mem::replace(&mut *shared.active_sample.lock(), Arc::new(data));
+    drop(old);
     shared.current_index.store(idx as i32, Ordering::Relaxed);
     Ok(label)
 }
@@ -291,6 +300,10 @@ fn load_sample_index(shared: &SharedParamsInner, idx: usize) -> Result<String, S
 /// scanned library so an out-of-range automation value loads the last sample
 /// instead of silently doing nothing.
 pub fn maybe_load_pending_sample(shared: &SharedParamsInner) {
+    // Free what the audio thread retired (off the audio thread).
+    let freed = std::mem::take(&mut *shared.retired.lock());
+    drop(freed);
+    shared.retired.lock().reserve(RETIRE_CAPACITY);
     let want = shared.params[P_SAMPLE].load(Ordering::Relaxed).round() as i32;
     if want < 0 {
         return;
@@ -405,6 +418,14 @@ pub struct PluginAudioProcessor<'a> {
     /// default Sustain = 1.0) and the user has no way to stop it.
     audition_key: u8,
     audition_release_in: u32,
+    /// The active sample as of this block (refreshed with try_lock, so a
+    /// NoteOn never waits on the loader's lock).
+    current: Arc<SampleData>,
+    /// Arcs a voice let go of, waiting to move to `shared.retired`.
+    /// Pre-allocated; never grows on the audio thread.
+    retire_local: Vec<Arc<SampleData>>,
+    /// CC 64 is down: NoteOffs are held until pedal-up.
+    sustain_down: bool,
 }
 
 impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMainThread<'a>>
@@ -421,6 +442,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let sr = cfg.sample_rate as f32;
         slog!("activate sr={}", sr);
         shared.host_sr.store(sr, Ordering::Relaxed);
+        // Decode the project's sample here, on the main thread, so the first
+        // notes of an offline render or of playback right after project load
+        // do not hit the empty placeholder.
+        maybe_load_pending_sample(shared);
+        let current = Arc::clone(&shared.active_sample.lock());
         Ok(Self {
             shared,
             host,
@@ -429,6 +455,9 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             sample_rate: sr,
             audition_key: 0,
             audition_release_in: 0,
+            current,
+            retire_local: Vec::with_capacity(RETIRE_CAPACITY),
+            sustain_down: false,
         })
     }
 
@@ -483,45 +512,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             }
         }
 
-        // Walk events — NoteOn / NoteOff drive voice triggers.
-        for batch in events.input.batch() {
-            for ev in batch.events() {
-                if let Some(core) = ev.as_core_event() {
-                    match core {
-                        CoreEventSpace::NoteOn(n) => {
-                            let key = match n.key() {
-                                Match::Specific(k) => k as u8,
-                                _ => continue,
-                            };
-                            let velocity = n.velocity().clamp(0.0, 1.0) as f32;
-                            let note_id = match n.note_id() {
-                                Match::Specific(id) => id as i32,
-                                _ => -1,
-                            };
-                            self.trigger(key, velocity, note_id);
-                        }
-                        CoreEventSpace::NoteOff(n) => {
-                            let key = match n.key() {
-                                Match::Specific(k) => k as u8,
-                                _ => continue,
-                            };
-                            self.release(key);
-                        }
-                        CoreEventSpace::Midi(m) => {
-                            let d = m.data();
-                            let st = d[0] & 0xF0;
-                            match st {
-                                0x90 if d[2] > 0 => self.trigger(d[1], d[2] as f32 / 127.0, -1),
-                                0x90 | 0x80 => self.release(d[1]),
-                                _ => {}
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-
         // Audio render.
         let load = |i: usize| self.shared.params[i].load(Ordering::Relaxed);
         let params = VoiceParams {
@@ -545,6 +535,17 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             vel_to_cutoff_st: load(P_VEL_CUTOFF),
         };
 
+        // Pick up a new active sample without ever blocking on the lock.
+        if let Some(g) = self.shared.active_sample.try_lock() {
+            if !Arc::ptr_eq(&g, &self.current) {
+                let fresh = Arc::clone(&g);
+                drop(g);
+                let old = std::mem::replace(&mut self.current, fresh);
+                self.retire(old);
+            }
+        }
+
+        let mut rendered = false;
         for mut port_pair in &mut audio {
             let Some(channel_pairs) = port_pair.channels()?.into_f32() else { continue };
             // Two channels straight off the iterator. This used to `.collect()`
@@ -560,24 +561,33 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             };
             let frames = out_l.len().min(out_r.len());
 
-            if bypassed {
-                for i in 0..frames { out_l[i] = 0.0; out_r[i] = 0.0; }
+            if rendered {
+                out_l[..frames].fill(0.0);
+                out_r[..frames].fill(0.0);
                 continue;
             }
-
-            for i in 0..frames {
-                let mut l = 0.0_f32;
-                let mut r = 0.0_f32;
-                for v in self.voices.iter_mut() {
-                    let (vl, vr) = v.process(params);
-                    l += vl;
-                    r += vr;
+            rendered = true;
+            // Sample-accurate: render up to each event batch, then apply it.
+            for batch in events.input.batch() {
+                for ev in batch.events() {
+                    if let Some(core) = ev.as_core_event() {
+                        self.handle_event(core);
+                    }
                 }
-                out_l[i] = l;
-                out_r[i] = r;
-                self.shared.scope.push((l + r) * 0.5);
+                let start = batch.first_sample().min(frames);
+                let end = batch.next_batch_first_sample().unwrap_or(frames).min(frames);
+                if end > start {
+                    self.render(&mut out_l[start..end], &mut out_r[start..end], params, bypassed);
+                }
             }
         }
+        if !rendered {
+            // No output port this block: still apply the events.
+            for ev in events.input {
+                if let Some(core) = ev.as_core_event() { self.handle_event(core); }
+            }
+        }
+        self.flush_retired();
 
         Ok(ProcessStatus::Continue)
     }
@@ -609,16 +619,141 @@ impl<'a> PluginAudioProcessor<'a> {
             vel_to_amp: load(P_VEL_AMP),
             vel_to_cutoff_st: load(P_VEL_CUTOFF),
         };
-        let sample = Arc::clone(&self.shared.active_sample.lock());
-        let slot_idx = superduper_synth_core::dsp_blocks::pick_voice_slot(&self.voices);
-        self.voices[slot_idx].gate_on(key, velocity, note_id, stamp, sample, params);
+        let note = PendingNote { key, velocity, note_id, age_stamp: stamp, sample: Arc::clone(&self.current) };
+        let slot_idx = pick_steal_slot(&self.voices);
+        let fade = (self.sample_rate * voice::STEAL_FADE_SECONDS) as u32;
+        if let Some(old) = self.voices[slot_idx].start_or_steal(note, fade, params) {
+            self.retire(old);
+        }
+    }
+
+    fn render(&mut self, out_l: &mut [f32], out_r: &mut [f32], params: VoiceParams, bypassed: bool) {
+        for i in 0..out_l.len().min(out_r.len()) {
+            let mut l = 0.0_f32;
+            let mut r = 0.0_f32;
+            for v in 0..VOICE_COUNT {
+                let mut gone = None;
+                let (vl, vr) = self.voices[v].process(params, &mut gone);
+                if let Some(old) = gone { self.retire(old); }
+                l += vl;
+                r += vr;
+            }
+            if bypassed { l = 0.0; r = 0.0; }
+            out_l[i] = l;
+            out_r[i] = r;
+            self.shared.scope.push((l + r) * 0.5);
+        }
+    }
+
+    fn handle_event(&mut self, core: CoreEventSpace<'_>) {
+        match core {
+            CoreEventSpace::NoteOn(n) => {
+                let Match::Specific(k) = n.key() else { return };
+                let velocity = n.velocity().clamp(0.0, 1.0) as f32;
+                let note_id = match n.note_id() {
+                    Match::Specific(id) => id as i32,
+                    _ => -1,
+                };
+                self.trigger(k as u8, velocity, note_id);
+            }
+            CoreEventSpace::NoteOff(n) => match n.key() {
+                Match::Specific(k) => self.release(k as u8),
+                // Wildcard: the host releases everything.
+                _ => self.release_all(),
+            },
+            CoreEventSpace::NoteChoke(n) => match n.key() {
+                Match::Specific(k) => self.release(k as u8),
+                _ => self.release_all(),
+            },
+            CoreEventSpace::Midi(m) => {
+                let d = m.data();
+                match d[0] & 0xF0 {
+                    0x90 if d[2] > 0 => self.trigger(d[1], d[2] as f32 / 127.0, -1),
+                    0x90 | 0x80 => self.release(d[1]),
+                    0xB0 => match d[1] {
+                        64 => self.set_sustain(d[2] >= 64),
+                        120 | 123 => { self.sustain_down = false; self.release_all(); }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
     }
 
     fn release(&mut self, key: u8) {
-        for v in self.voices.iter_mut() {
-            if v.key == key { v.gate_off(); v.key = NOTE_FREE; }
+        let held = self.sustain_down;
+        let mut gone: [Option<Arc<SampleData>>; VOICE_COUNT] = Default::default();
+        for (v, slot) in self.voices.iter_mut().zip(gone.iter_mut()) {
+            if v.pending.as_ref().is_some_and(|p| p.key == key) {
+                // Released before its steal fade ended: it never starts.
+                *slot = v.cancel_pending();
+            } else if v.key == key {
+                if held { v.sustained = true; } else { v.gate_off(); v.key = NOTE_FREE; }
+            }
+        }
+        for old in gone.into_iter().flatten() { self.retire(old); }
+    }
+
+    fn release_all(&mut self) {
+        let mut gone: [Option<Arc<SampleData>>; VOICE_COUNT] = Default::default();
+        for (v, slot) in self.voices.iter_mut().zip(gone.iter_mut()) {
+            *slot = v.cancel_pending();
+            v.sustained = false;
+            if v.key != NOTE_FREE { v.gate_off(); v.key = NOTE_FREE; }
+        }
+        for old in gone.into_iter().flatten() { self.retire(old); }
+    }
+
+    fn set_sustain(&mut self, down: bool) {
+        self.sustain_down = down;
+        if !down {
+            for v in self.voices.iter_mut() {
+                if v.sustained {
+                    v.sustained = false;
+                    v.gate_off();
+                    v.key = NOTE_FREE;
+                }
+            }
         }
     }
+
+    /// Keep an Arc a voice let go of until a non-audio thread can drop it.
+    fn retire(&mut self, old: Arc<SampleData>) {
+        if self.retire_local.len() < self.retire_local.capacity() {
+            self.retire_local.push(old);
+        } else {
+            // Pathological (64 swaps in one block): better a free here than
+            // a growing Vec.
+            drop(old);
+        }
+    }
+
+    fn flush_retired(&mut self) {
+        if self.retire_local.is_empty() { return; }
+        if let Some(mut list) = self.shared.retired.try_lock() {
+            while list.len() < list.capacity() {
+                match self.retire_local.pop() {
+                    Some(a) => list.push(a),
+                    None => break,
+                }
+            }
+        }
+    }
+}
+
+/// Victim for a new note: an idle voice, else the oldest releasing one, else
+/// the oldest that is not already fading out, else the oldest.
+fn pick_steal_slot(voices: &[SampleVoice]) -> usize {
+    let oldest = |pred: &dyn Fn(&SampleVoice) -> bool| {
+        voices.iter().enumerate().filter(|(_, v)| pred(v)).min_by_key(|(_, v)| v.age_stamp).map(|(i, _)| i)
+    };
+    oldest(&|v| v.is_idle())
+        .or_else(|| oldest(&|v| v.choke_remaining == 0 && v.pending.is_none() && v.env.is_releasing()))
+        .or_else(|| oldest(&|v| v.choke_remaining == 0 && v.pending.is_none()))
+        .or_else(|| oldest(&|_| true))
+        .unwrap_or(0)
 }
 
 // ---------------------------------------------------------------------------

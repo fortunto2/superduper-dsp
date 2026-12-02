@@ -25,6 +25,13 @@ const SR: f64 = 48_000.0;
 
 #[test]
 fn quality_snapshot() {
+    // Empty library: activate() now decodes the Sample param's file before
+    // audio starts, so with a real HOME the snapshot would depend on what is in
+    // ~/Music on the machine running it. (It used to pass because the load
+    // never arrived in time — the snapshot pinned silence.)
+    let home = std::env::temp_dir().join(format!("sdsp-sampler-quality-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&home);
+    std::env::set_var("HOME", &home);
     let mut s = Suite::new("sampler", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/quality.snap"))
         .default_tolerance(1.5);
 

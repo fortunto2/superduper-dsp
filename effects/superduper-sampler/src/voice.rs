@@ -9,6 +9,21 @@ use crate::bank::SampleData;
 
 pub const NOTE_FREE: u8 = 0xff;
 
+/// Fade applied to a sounding voice before it is reused for a new note
+/// (deferred steal): 4 ms at 48 kHz. Reusing it in place dropped the old note
+/// from full level to zero in one sample.
+pub const STEAL_FADE_SECONDS: f32 = 0.004;
+
+/// A note waiting for its stolen voice to finish fading out.
+#[derive(Clone)]
+pub struct PendingNote {
+    pub key: u8,
+    pub velocity: f32,
+    pub note_id: i32,
+    pub age_stamp: u64,
+    pub sample: Arc<SampleData>,
+}
+
 #[derive(Clone)]
 pub struct SampleVoice {
     pub key: u8,
@@ -41,6 +56,14 @@ pub struct SampleVoice {
     /// trim_lo, so the user only hears the back third of the reversed
     /// sample. Most samplers behave this way in reverse mode.
     pub one_shot: bool,
+    /// Frames left in a steal fade (0 = not fading) and its length.
+    pub choke_remaining: u32,
+    pub choke_len: u32,
+    /// The note that starts when the steal fade ends.
+    pub pending: Option<PendingNote>,
+    /// Released while the sustain pedal was down: the release waits for
+    /// pedal-up.
+    pub sustained: bool,
 }
 
 impl Default for SampleVoice {
@@ -58,6 +81,10 @@ impl Default for SampleVoice {
             filter_l: SvfFilter::default(),
             filter_r: SvfFilter::default(),
             one_shot: false,
+            choke_remaining: 0,
+            choke_len: 0,
+            pending: None,
+            sustained: false,
         }
     }
 }
@@ -103,7 +130,42 @@ impl VoiceSlot for SampleVoice {
 
 impl SampleVoice {
     pub fn is_idle(&self) -> bool {
-        self.key == NOTE_FREE && self.env.is_idle()
+        self.key == NOTE_FREE && self.env.is_idle() && self.choke_remaining == 0 && self.pending.is_none()
+    }
+
+    /// Key this voice answers a NoteOff for: the parked note while a steal
+    /// fade runs, otherwise the sounding one.
+    pub fn live_key(&self) -> u8 {
+        self.pending.as_ref().map_or(self.key, |p| p.key)
+    }
+
+    /// Reuse this voice for a new note. A silent voice starts at once; a
+    /// sounding one fades out over `fade_frames` and the note is parked until
+    /// then. Returns the sample Arc this voice let go of, so the caller can
+    /// drop it off the audio thread.
+    pub fn start_or_steal(&mut self, note: PendingNote, fade_frames: u32, params: VoiceParams) -> Option<Arc<SampleData>> {
+        let sounding = !self.env.is_idle() && self.env.level() > 1e-4;
+        if sounding && fade_frames > 0 {
+            if self.choke_remaining == 0 {
+                self.choke_len = fade_frames;
+                self.choke_remaining = fade_frames;
+            }
+            self.key = NOTE_FREE;
+            self.sustained = false;
+            self.age_stamp = note.age_stamp;
+            self.pending.replace(note).map(|p| p.sample)
+        } else {
+            let leftover = self.pending.take().map(|p| p.sample);
+            self.choke_remaining = 0;
+            let old = self.gate_on(note.key, note.velocity, note.note_id, note.age_stamp, note.sample, params);
+            // At most one of them is something; hand back the one that is.
+            leftover.or(Some(old))
+        }
+    }
+
+    /// NoteOff for a parked note: it never starts.
+    pub fn cancel_pending(&mut self) -> Option<Arc<SampleData>> {
+        self.pending.take().map(|p| p.sample)
     }
 
     pub fn gate_on(
@@ -114,7 +176,8 @@ impl SampleVoice {
         age_stamp: u64,
         sample: Arc<SampleData>,
         params: VoiceParams,
-    ) {
+    ) -> Arc<SampleData> {
+        self.sustained = false;
         self.key = key;
         self.note_id = note_id;
         self.velocity = velocity;
@@ -138,7 +201,7 @@ impl SampleVoice {
             key as f32, params.root_key, params.tune_st, params.fine_cents,
             params.host_sr, sample.sample_rate as f32,
         );
-        self.sample = sample;
+        let old = std::mem::replace(&mut self.sample, sample);
         // Reset filter integrators on a fresh note so a voice-stolen
         // slot doesn't ring the previous note's tail through.
         self.filter_l.reset();
@@ -149,6 +212,7 @@ impl SampleVoice {
         // fires from inside `process()`.
         self.one_shot = params.reverse;
         self.env.gate_on();
+        old
     }
 
     /// External release request from the host (NoteOff). One-shot
@@ -160,9 +224,28 @@ impl SampleVoice {
         }
     }
 
-    /// Render one stereo sample.
-    pub fn process(&mut self, params: VoiceParams) -> (f32, f32) {
-        if self.is_idle() { return (0.0, 0.0); }
+    /// Render one stereo sample. A steal fade that ends here starts the
+    /// parked note; the sample Arc it replaced goes to `retired`.
+    pub fn process(&mut self, params: VoiceParams, retired: &mut Option<Arc<SampleData>>) -> (f32, f32) {
+        if self.choke_remaining > 0 {
+            let g = self.choke_remaining as f32 / self.choke_len.max(1) as f32;
+            self.choke_remaining -= 1;
+            let (l, r) = self.render(params);
+            if self.choke_remaining == 0 {
+                self.env = AdsrEnvelope::default();
+                self.key = NOTE_FREE;
+                if let Some(n) = self.pending.take() {
+                    let old = self.gate_on(n.key, n.velocity, n.note_id, n.age_stamp, n.sample, params);
+                    *retired = Some(old);
+                }
+            }
+            return (l * g, r * g);
+        }
+        self.render(params)
+    }
+
+    fn render(&mut self, params: VoiceParams) -> (f32, f32) {
+        if self.env.is_idle() && self.key == NOTE_FREE { return (0.0, 0.0); }
         let env_level = self.env.process(params.env);
         if env_level < 1e-5 && self.env.is_idle() {
             self.key = NOTE_FREE;
@@ -245,4 +328,74 @@ fn compute_pitch_ratio(
     // 48 k host.
     let sr_ratio = sample_sr.max(1.0) / host_sr.max(1.0);
     (pitch * sr_ratio) as f64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use superduper_synth_core::dsp_blocks::AdsrParams;
+
+    fn dc(level: f32, frames: usize) -> Arc<SampleData> {
+        Arc::new(SampleData {
+            display_name: "dc".into(),
+            source_path: Default::default(),
+            sample_rate: 48_000,
+            channels: 1,
+            samples: vec![level; frames],
+            peaks: Vec::new(),
+            detected_pitch_hz: None,
+        })
+    }
+
+    fn params() -> VoiceParams {
+        VoiceParams {
+            host_sr: 48_000.0, root_key: 60.0, tune_st: 0.0, fine_cents: 0.0,
+            loop_on: true, loop_start_frac: 0.0, loop_end_frac: 1.0,
+            trim_start_frac: 0.0, trim_end_frac: 1.0,
+            env: AdsrParams::adsr(48_000.0, 0.0005, 0.1, 1.0, 0.5),
+            output_lin: 1.0, reverse: false, filter_mode: None,
+            cutoff_hz: 20_000.0, resonance: 0.0, env_to_cutoff_st: 0.0,
+            vel_to_amp: 0.0, vel_to_cutoff_st: 0.0,
+        }
+    }
+
+    #[test]
+    fn stealing_a_sounding_voice_fades_instead_of_cutting() {
+        let p = params();
+        let mut v = SampleVoice::default();
+        let note = |key, s| PendingNote { key, velocity: 1.0, note_id: -1, age_stamp: 1, sample: s };
+        v.start_or_steal(note(60, dc(0.8, 48_000)), 192, p);
+        let mut gone = None;
+        let mut prev = 0.0;
+        for _ in 0..2000 { prev = v.process(p, &mut gone).0; }
+        assert!(prev > 0.7, "voice not sounding: {prev}");
+        // Steal it for a new note.
+        let old = v.start_or_steal(note(64, dc(0.8, 48_000)), 192, p);
+        assert!(old.is_none(), "parked note must not hand anything back yet");
+        let mut max_step = 0.0_f32;
+        for _ in 0..3000 {
+            let x = v.process(p, &mut gone).0;
+            assert!(x.is_finite());
+            max_step = max_step.max((x - prev).abs());
+            prev = x;
+        }
+        assert!(max_step < 0.05, "steal clicked: step {max_step}");
+        assert_eq!(v.key, 64, "parked note never started");
+        assert!(gone.is_some(), "old sample Arc must come back for retirement");
+    }
+
+    #[test]
+    fn noteoff_during_steal_fade_cancels_the_parked_note() {
+        let p = params();
+        let mut v = SampleVoice::default();
+        let note = |key| PendingNote { key, velocity: 1.0, note_id: -1, age_stamp: 1, sample: dc(0.5, 48_000) };
+        v.start_or_steal(note(60), 192, p);
+        let mut gone = None;
+        for _ in 0..500 { v.process(p, &mut gone); }
+        v.start_or_steal(note(64), 192, p);
+        assert_eq!(v.live_key(), 64);
+        assert!(v.cancel_pending().is_some());
+        for _ in 0..500 { v.process(p, &mut gone); }
+        assert!(v.is_idle(), "cancelled note started anyway");
+    }
 }

@@ -238,10 +238,6 @@ pub struct PluginAudioProcessor<'a> {
     shared: &'a PluginShared,
     tracks: [LoopTrack; TRACK_COUNT],
     sample_rate: f32,
-    /// When sync is on, recording auto-stops at the end of the next
-    /// whole bar. We track that here so the second Rec press just
-    /// arms the auto-stop instead of locking immediately.
-    pending_quantize_stop: [Option<usize>; TRACK_COUNT],
     /// Scratch for the mono path, sized once at activate(). It used to `vec!`
     /// two buffers per block — two mallocs and two frees inside the audio
     /// callback, on a live looper, where a dropout gets recorded into the loop
@@ -263,13 +259,19 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         init_logging();
         let sr = cfg.sample_rate as f32;
         slog!("activate sr={}", sr);
+        // Fresh processor = empty tracks: say so to the GUI.
+        for t in 0..TRACK_COUNT {
+            shared.track_state[t].store(TrackState::Empty as u32, Ordering::Relaxed);
+            shared.layer_count[t].store(0, Ordering::Relaxed);
+            shared.recording_layer[t].store(NO_LAYER, Ordering::Relaxed);
+            shared.track_progress[t].store(0.0, Ordering::Relaxed);
+        }
         let cap = (sr * MAX_LOOP_SECONDS) as usize;
         let max_frames = cfg.max_frames_count as usize;
         Ok(Self {
             shared,
             tracks: std::array::from_fn(|_| LoopTrack::new(cap)),
             sample_rate: sr,
-            pending_quantize_stop: [None; TRACK_COUNT],
             mono_in: vec![0.0; max_frames].into_boxed_slice(),
             mono_out: vec![0.0; max_frames].into_boxed_slice(),
         })
@@ -288,13 +290,17 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
         let sr = self.sample_rate;
 
+        // Host tempo lives in clap_process.transport; a TRANSPORT event in the
+        // list is optional and most hosts never send one.
+        if let Some(t) = process.transport {
+            store_tempo(&shared.host_bpm, t);
+        }
+
         // Drain transport + MIDI from the event stream.
         for ev in events.input {
             if let Some(core) = ev.as_core_event() {
                 match core {
-                    CoreEventSpace::Transport(t) => {
-                        shared.host_bpm.store(t.tempo as f32, Ordering::Relaxed);
-                    }
+                    CoreEventSpace::Transport(t) => store_tempo(&shared.host_bpm, t),
                     CoreEventSpace::Midi(m) => {
                         let d = m.data();
                         if (d[0] & 0xF0) == 0xB0 {  // CC
@@ -326,7 +332,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             let buf_cmd = self.tracks[t].take_command();
             for cmd in [gui_cmd, buf_cmd] {
                 if cmd != TrackCommand::None {
-                    self.apply_command(t, cmd, sync_on, bars_target, bar_samples);
+                    self.tracks[t].apply(cmd, sync_on, bars_target, bar_samples);
                 }
             }
         }
@@ -375,77 +381,26 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             let prog = if tr.length_frames == 0 { 0.0 }
                 else { tr.cursor as f32 / tr.length_frames as f32 };
             self.shared.track_progress[t].store(prog, Ordering::Relaxed);
+            self.shared.track_state[t].store(tr.state() as u32, Ordering::Relaxed);
+            self.shared.layer_count[t].store(tr.layer_count as u32, Ordering::Relaxed);
+            self.shared.recording_layer[t].store(
+                tr.recording_layer().map_or(NO_LAYER, |l| l as u32), Ordering::Relaxed);
         }
 
         Ok(ProcessStatus::Continue)
     }
 }
 
-impl<'a> PluginAudioProcessor<'a> {
-    fn apply_command(
-        &mut self, t: usize, cmd: TrackCommand,
-        sync_on: bool, bars_target: u32, bar_samples: usize,
-    ) {
-        let state = self.tracks[t].state();
-        match cmd {
-            TrackCommand::Rec => {
-                match state {
-                    TrackState::Empty | TrackState::Stopped => {
-                        // Start fresh recording.
-                        self.tracks[t].clear();
-                        self.tracks[t].set_state(TrackState::Recording);
-                    }
-                    TrackState::Recording => {
-                        // Second press locks the loop length.
-                        if sync_on && bars_target > 0 {
-                            // Hard length — fixed bars from now.
-                            let target = (bars_target as usize) * bar_samples;
-                            let cap = self.tracks[t].capacity();
-                            self.tracks[t].length_frames = target.min(cap);
-                            self.tracks[t].cursor = 0;
-                            self.tracks[t].layer_count = 1; // layer 0 finalised
-                            self.tracks[t].set_state(TrackState::Playing);
-                        } else if sync_on {
-                            // Auto-quantise to the NEXT bar boundary.
-                            self.pending_quantize_stop[t] = Some(bar_samples);
-                        } else {
-                            // Free-form: lock at the current cursor.
-                            self.tracks[t].length_frames = self.tracks[t].cursor.max(1);
-                            self.tracks[t].cursor = 0;
-                            self.tracks[t].layer_count = 1; // layer 0 finalised
-                            self.tracks[t].set_state(TrackState::Playing);
-                        }
-                    }
-                    _ => {} // Rec is a no-op while playing/overdubbing
-                }
-            }
-            TrackCommand::PlayStop => {
-                match state {
-                    TrackState::Playing | TrackState::Overdubbing => {
-                        self.tracks[t].set_state(TrackState::Stopped);
-                    }
-                    TrackState::Stopped => {
-                        self.tracks[t].cursor = 0;
-                        self.tracks[t].set_state(TrackState::Playing);
-                    }
-                    _ => {}
-                }
-            }
-            TrackCommand::Overdub => {
-                match state {
-                    // Opens a fresh layer at `layer_count` (no-op if the stack is full).
-                    TrackState::Playing => { self.tracks[t].begin_overdub(); }
-                    // Commit the in-progress layer into the mix.
-                    TrackState::Overdubbing => self.tracks[t].finalize_overdub(),
-                    _ => {}
-                }
-            }
-            TrackCommand::Clear => self.tracks[t].clear(),
-            TrackCommand::Undo => self.tracks[t].undo(),
-            TrackCommand::None => {}
-        }
+/// Store the host tempo when the transport carries one (a zero tempo used to
+/// clamp to 20 BPM — a 12 s bar).
+fn store_tempo(bpm: &AtomicF32, t: &clack_plugin::events::event_types::TransportEvent) {
+    use clack_plugin::events::event_types::TransportFlags;
+    if t.flags.contains(TransportFlags::HAS_TEMPO) && t.tempo.is_finite() && t.tempo > 0.0 {
+        bpm.store(t.tempo as f32, Ordering::Relaxed);
     }
+}
 
+impl<'a> PluginAudioProcessor<'a> {
     fn render_stereo(
         &mut self,
         l_read: &[f32], l_write: &mut [f32],
@@ -462,76 +417,9 @@ impl<'a> PluginAudioProcessor<'a> {
             let mut wet_r = 0.0_f32;
 
             for t in 0..TRACK_COUNT {
-                let tr = &mut self.tracks[t];
-                let state = tr.state();
-                let cap = tr.capacity();
-                let level = levels[t];
-                let fb = feedbacks[t];
-                let mute = mutes[t];
-
-                match state {
-                    TrackState::Recording => {
-                        // Append to buffer; auto-stop on quantize-pending
-                        // when we reach the next bar boundary.
-                        if tr.cursor < cap {
-                            tr.layers[0][tr.cursor * 2] = dry_l;
-                            tr.layers[0][tr.cursor * 2 + 1] = dry_r;
-                            tr.cursor += 1;
-                            tr.length_frames = tr.cursor;
-                        }
-                        if let Some(bar) = self.pending_quantize_stop[t] {
-                            // Snap when cursor crosses a bar boundary.
-                            if tr.cursor.is_multiple_of(bar) && tr.cursor > 0 {
-                                tr.length_frames = tr.cursor;
-                                tr.cursor = 0;
-                                tr.layer_count = 1; // layer 0 finalised
-                                tr.set_state(TrackState::Playing);
-                                self.pending_quantize_stop[t] = None;
-                            }
-                        }
-                    }
-                    TrackState::Playing => {
-                        if tr.length_frames > 0 && !mute {
-                            let mut l = 0.0_f32;
-                            let mut r = 0.0_f32;
-                            for k in 0..tr.layer_count {
-                                l += tr.layers[k][tr.cursor * 2];
-                                r += tr.layers[k][tr.cursor * 2 + 1];
-                            }
-                            wet_l += l * level;
-                            wet_r += r * level;
-                            tr.cursor = (tr.cursor + 1) % tr.length_frames;
-                        }
-                    }
-                    TrackState::Overdubbing => {
-                        // Read existing, mix new input on top (with feedback
-                        // attenuating the old layer so loops can fade), write
-                        // back, advance.
-                        if tr.length_frames > 0 {
-                            // Output: sum of the already-finalised layers.
-                            let mut old_l = 0.0_f32;
-                            let mut old_r = 0.0_f32;
-                            for k in 0..tr.layer_count {
-                                old_l += tr.layers[k][tr.cursor * 2];
-                                old_r += tr.layers[k][tr.cursor * 2 + 1];
-                            }
-                            // Record the new input into the fresh overdub layer at
-                            // `layer_count` (feedback attenuates its own prior content
-                            // so repeated passes can fade). Guarded to a valid slot.
-                            let od = tr.layer_count.min(MAX_LAYERS - 1);
-                            let prev_l = tr.layers[od][tr.cursor * 2];
-                            let prev_r = tr.layers[od][tr.cursor * 2 + 1];
-                            tr.layers[od][tr.cursor * 2] = (prev_l * fb + dry_l).clamp(-1.5, 1.5);
-                            tr.layers[od][tr.cursor * 2 + 1] = (prev_r * fb + dry_r).clamp(-1.5, 1.5);
-                            if !mute {
-                                wet_l += old_l * level;
-                                wet_r += old_r * level;
-                            }
-                            tr.cursor = (tr.cursor + 1) % tr.length_frames;
-                        }
-                    }
-                    _ => {}
-                }
+                let (l, r) = self.tracks[t].tick(dry_l, dry_r, feedbacks[t], mutes[t]);
+                wet_l += l * levels[t];
+                wet_r += r * levels[t];
             }
 
             let out_l = dry_l * dry_gain + wet_l;

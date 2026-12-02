@@ -233,7 +233,10 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             let mut block_rolled_over = false;
             let n = left.len().min(right.len());
             for i in 0..n {
-                let (l, r) = (left[i], right[i]);
+                // A non-finite sample would latch NaN in the K-filter and
+                // the integrated histogram for the session: meter it as 0.
+                let fin = |v: f32| if v.is_finite() { v } else { 0.0 };
+                let (l, r) = (fin(left[i]), fin(right[i]));
                 true_peak.process_stereo(l, r);
                 if loudness.process_stereo(l, r) {
                     block_rolled_over = true;

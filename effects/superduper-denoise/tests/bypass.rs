@@ -25,7 +25,7 @@ fn bypass_is_latency_aligned_dry_after_active_processing() {
     let lat = r.latency();
     let input = noise(block * 40, 7);
     let mut out = vec![0.0f32; input.len()];
-    let load = |i: usize| PARAMS[i].default;
+    let load = |i: usize| PARAMS[i].default as f32;
     for (k, (src, dst)) in input.chunks(block).zip(out.chunks_mut(block)).enumerate() {
         // Active for 20 blocks, bypassed after.
         r.set(settings_for(load, k >= 20));
@@ -45,7 +45,7 @@ fn bypass_is_latency_aligned_dry_after_active_processing() {
 
 #[test]
 fn settings_for_only_forces_mix() {
-    let load = |i: usize| PARAMS[i].default;
+    let load = |i: usize| PARAMS[i].default as f32;
     let a = settings_for(load, false);
     let b = settings_for(load, true);
     assert_eq!(b.mix_pct, 0.0);

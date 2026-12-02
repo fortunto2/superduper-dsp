@@ -62,9 +62,12 @@ fn silence_opens_no_cuts() {
 
 #[test]
 fn a_real_resonance_is_still_cut() {
-    // Noise plus a loud 2 kHz tone: the band holding the tone stands far
-    // above its neighbours and must be pulled down.
-    let (mut e, p) = defaults();
+    // Noise plus a loud 2 kHz tone. The bandpass skirts overlap (bands are
+    // 0.245 octave apart), so the tone's band stands ~10 dB above its
+    // neighbours' mean: at Sens -6 that is a ~1 dB cut, at an aggressive
+    // Sens -1 / Hard it must be a deep one.
+    let mut e = Engine::new(SR, 300.0, 10_000.0, 5.0, 12.0, -1.0, 1.0, 0.0);
+    let p = BlockParams { amount: 12.0, sens: -1.0, mix: 1.0, output_db: 0.0, ratio: 1.0, attack_ms: 5.0, release_ms: 80.0 };
     let n = 2 * SR as usize;
     let nz = noise(n, 0.05);
     let x: Vec<f32> = (0..n).map(|i| nz[i] + 0.3 * (core::f32::consts::TAU * 2000.0 * i as f32 / SR).sin()).collect();

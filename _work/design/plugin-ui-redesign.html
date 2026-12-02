@@ -6,56 +6,61 @@
 <title>SuperDuper DSP — plugin UI redesign</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=VT323&display=swap" rel="stylesheet">
 <style>
-/* ---------- tokens: the same names live in synth-core/src/ui_kit.rs ---------- */
+/* ---------- tokens: the same names live in synth-core/src/ui_kit.rs ----------
+   Base = the old phosphor-green consts (GREEN_BRIGHT / GREEN / GREEN_DIM / GREEN_FAINT,
+   BG / PANEL_BG / TRACK_BG). Winamp-ish: bevelled hardware panels, black LCD
+   readouts in a pixel font. Family colour = the LED dot only. */
 :root, [data-theme="dark"] {
-  --bg:        #0d0f12;   /* window */
-  --surface:   #14171c;   /* section card */
-  --raised:    #1b1f26;   /* buttons, fields, knob body */
-  --border:    #262b33;
-  --border-hi: #353b46;
-  --text:      #e7e9ed;
-  --text-2:    #9aa1ad;   /* labels */
-  --text-3:    #646b78;   /* hints, units */
-  --track:     #2a2f38;   /* knob/slider track */
-  --accent:    #5be3a0;   /* family accent, set per plugin */
-  --accent-ink:#06150e;   /* text on accent */
-  --ok:        #4ade80;
-  --warn:      #fbbf24;
-  --hot:       #f87171;
-  --shadow:    0 1px 0 rgba(255,255,255,.03) inset, 0 8px 24px rgba(0,0,0,.35);
+  --bg:        #0a0e0c;   /* BG */
+  --surface:   #141b17;   /* panel face */
+  --raised:    #1c2520;   /* buttons, fields */
+  --border:    #26342b;
+  --border-hi: #3a4d40;
+  --bevel-hi:  rgba(170,255,190,.10);  /* top/left light edge */
+  --bevel-lo:  rgba(0,0,0,.55);        /* bottom/right shadow */
+  --text:      #78dc8c;   /* GREEN_BRIGHT — values, names */
+  --text-2:    #5ab46e;   /* GREEN — labels */
+  --text-3:    #3c8250;   /* GREEN_DIM — hints, units */
+  --track:     #22302a;   /* TRACK_BG */
+  --accent:    #78dc8c;   /* knob arcs, active chips: phosphor */
+  --accent-ink:#04100a;
+  --lcd:       #030806;   /* LCD glass */
+  --lcd-ink:   #7cfc9a;   /* lit segment */
+  --lcd-dim:   #12301c;   /* unlit segment / grid */
+  --ok:        #5be37a;
+  --warn:      #e8d24a;
+  --hot:       #ff5a4a;
+  --shadow:    0 10px 26px rgba(0,0,0,.45);
 }
-[data-theme="light"] {
-  --bg:        #eef0f3;
-  --surface:   #ffffff;
-  --raised:    #f3f4f6;
-  --border:    #dfe2e7;
-  --border-hi: #c9ced6;
-  --text:      #14171c;
-  --text-2:    #4b5260;
-  --text-3:    #858c98;
-  --track:     #e1e4e9;
+[data-theme="light"] {   /* "daylight": grey hardware, LCD stays dark */
+  --bg:        #b9c2bc;
+  --surface:   #cfd6d1;
+  --raised:    #dde3df;
+  --border:    #98a39c;
+  --border-hi: #7f8b84;
+  --bevel-hi:  rgba(255,255,255,.75);
+  --bevel-lo:  rgba(40,55,45,.45);
+  --text:      #0e3b1c;
+  --text-2:    #1f5a31;
+  --text-3:    #4c6b56;
+  --track:     #aab4ad;
+  --accent:    #1f9a45;
   --accent-ink:#ffffff;
-  --ok:        #16a34a;
-  --warn:      #d97706;
-  --hot:       #dc2626;
-  --shadow:    0 1px 2px rgba(20,23,28,.06), 0 6px 18px rgba(20,23,28,.06);
+  --ok:        #1f9a45;
+  --warn:      #b58a00;
+  --hot:       #c8281c;
+  --shadow:    0 8px 20px rgba(30,45,35,.25);
 }
-/* family accents — one hue per family, everything else is neutral */
-.fam-instr   { --accent:#5be3a0; }
-.fam-dyn     { --accent:#f5b14c; --accent-ink:#1d1405; }
-.fam-space   { --accent:#a594ff; --accent-ink:#120c2a; }
-.fam-tone    { --accent:#4cc9f0; --accent-ink:#04161d; }
-.fam-voice   { --accent:#ff7ab6; --accent-ink:#2a0717; }
-[data-theme="light"] .fam-instr { --accent:#0f9f63; }
-[data-theme="light"] .fam-dyn   { --accent:#c47a0a; }
-[data-theme="light"] .fam-space { --accent:#6d55f0; }
-[data-theme="light"] .fam-tone  { --accent:#0a8fb8; }
-[data-theme="light"] .fam-voice { --accent:#d13d82; }
+/* family = LED tint only (window dot, the plugin's own graph) */
+.fam-instr { --tint:#78dc8c; } .fam-dyn { --tint:#f5b14c; } .fam-space { --tint:#a594ff; }
+.fam-tone  { --tint:#4cc9f0; } .fam-voice { --tint:#ff7ab6; }
 
 *{box-sizing:border-box}
-html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+html,body{margin:0;background:var(--bg);color:var(--text-2);font:14px/1.45 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+h1,h2,strong,b{color:var(--text)}
+.lcdfont{font-family:VT323,monospace;letter-spacing:.02em}
 .mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
 a{color:var(--accent)}
 .page{max-width:1180px;margin:0 auto;padding:32px 20px 80px}
@@ -65,11 +70,11 @@ h2{font-size:19px;margin:48px 0 6px;letter-spacing:-.01em}
 h3{font-size:13px;margin:0 0 10px;color:var(--text-2);font-weight:600;text-transform:uppercase;letter-spacing:.08em}
 p.lede{color:var(--text-2);max-width:720px;margin:0}
 .note{color:var(--text-2);max-width:760px;margin:4px 0 18px}
-.btn{appearance:none;border:1px solid var(--border);background:var(--raised);color:var(--text);
+.btn{appearance:none;border:1px solid var(--border);background:linear-gradient(var(--raised),var(--surface));box-shadow:inset 1px 1px 0 var(--bevel-hi),inset -1px -1px 0 var(--bevel-lo);color:var(--text);
   height:28px;padding:0 10px;border-radius:7px;font:500 12px Inter,sans-serif;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .btn:hover{border-color:var(--border-hi)}
 .btn.icon{width:28px;padding:0;justify-content:center}
-.btn.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);box-shadow:inset 1px 1px 0 var(--bevel-lo),0 0 8px color-mix(in srgb,var(--accent) 45%,transparent)}
 .btn.ghost{background:transparent;border-color:transparent;color:var(--text-2)}
 .btn.ghost:hover{color:var(--text);background:var(--raised)}
 .seg{display:inline-flex;border:1px solid var(--border);border-radius:7px;overflow:hidden;background:var(--raised)}
@@ -78,7 +83,7 @@ p.lede{color:var(--text-2);max-width:720px;margin:0}
 
 /* ---------- design system board ---------- */
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
-.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px;box-shadow:var(--shadow)}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:16px;box-shadow:inset 1px 1px 0 var(--bevel-hi),inset -1px -1px 0 var(--bevel-lo),var(--shadow)}
 .swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}
 .sw{border:1px solid var(--border);border-radius:8px;overflow:hidden;font-size:11px}
 .sw i{display:block;height:36px}
@@ -89,28 +94,29 @@ p.lede{color:var(--text-2);max-width:720px;margin:0}
 .row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 
 /* ---------- plugin window ---------- */
-.plugin{background:var(--bg);border:1px solid var(--border-hi);border-radius:14px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+.plugin{background:var(--bg);border:1px solid var(--border-hi);border-radius:6px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.35)}
 [data-theme="light"] .plugin{box-shadow:0 14px 40px rgba(20,23,28,.12)}
-.ph{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--border);background:var(--surface)}
-.ph .dot{width:10px;height:10px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+.ph{display:flex;align-items:center;gap:10px;padding:7px 12px;border-bottom:1px solid var(--bevel-lo);background:repeating-linear-gradient(to bottom,var(--raised) 0 2px,var(--surface) 2px 4px);box-shadow:inset 0 1px 0 var(--bevel-hi)}
+.ph .name{font-family:'JetBrains Mono',monospace;text-transform:uppercase;letter-spacing:.12em;font-size:13px;color:var(--text)}
+.ph .dot{width:10px;height:10px;border-radius:50%;background:var(--tint,var(--accent));box-shadow:0 0 8px var(--tint,var(--accent)),inset 0 -2px 2px rgba(0,0,0,.4)}
 .ph .name{font-weight:650;letter-spacing:-.01em}
 .ph .name b{font-weight:400;color:var(--text-3);margin-left:2px}
 .ph .build{color:var(--text-3);font-size:11px}
 .ph .sp{flex:1}
-.power{width:28px;height:28px;border-radius:50%;border:1px solid var(--border);background:var(--raised);display:grid;place-items:center;cursor:pointer;color:var(--accent)}
+.power{text-shadow:0 0 6px currentColor;width:28px;height:28px;border-radius:50%;border:1px solid var(--border);background:linear-gradient(var(--raised),var(--surface));box-shadow:inset 1px 1px 0 var(--bevel-hi),inset -1px -1px 0 var(--bevel-lo);display:grid;place-items:center;cursor:pointer;color:var(--accent)}
 .power.off{color:var(--text-3)}
 
 /* preset bar */
-.pb{display:flex;align-items:center;gap:6px;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--surface);flex-wrap:wrap;position:relative}
-.pname{flex:1 1 180px;min-width:150px;height:30px;border:1px solid var(--border);background:var(--raised);border-radius:7px;
+.pb{display:flex;align-items:center;gap:6px;padding:8px 12px;border-bottom:1px solid var(--bevel-lo);background:var(--surface);box-shadow:inset 0 1px 0 var(--bevel-hi);flex-wrap:wrap;position:relative}
+.pname{flex:1 1 180px;min-width:150px;height:30px;border:1px solid var(--bevel-lo);background:var(--lcd);border-radius:3px;box-shadow:inset 2px 2px 0 rgba(0,0,0,.6),inset -1px -1px 0 var(--bevel-hi);
   display:flex;align-items:center;gap:8px;padding:0 10px;cursor:pointer;position:relative}
 .pname:hover{border-color:var(--border-hi)}
-.pname .cat{font-size:10px;color:var(--text-3);text-transform:uppercase;letter-spacing:.08em}
-.pname .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pname .mod{width:7px;height:7px;border-radius:50%;background:var(--warn);display:none;flex:none}
+.pname .cat{font:15px VT323,monospace;color:var(--lcd-dim);text-shadow:none;filter:brightness(2.2);text-transform:uppercase}
+.pname .t{font:20px/1 VT323,monospace;color:var(--lcd-ink);text-shadow:0 0 6px color-mix(in srgb,var(--lcd-ink) 60%,transparent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase;letter-spacing:.04em}
+.pname .mod{width:7px;height:7px;border-radius:50%;background:var(--warn);box-shadow:0 0 6px var(--warn);display:none;flex:none}
 .pname.dirty .mod{display:block}
-.pname.dirty .t::after{content:" · modified";font-weight:400;color:var(--text-3)}
-.pname .chev{margin-left:auto;color:var(--text-3)}
+.pname.dirty .t::after{content:" *MOD";color:var(--warn);text-shadow:0 0 6px var(--warn)}
+.pname .chev{margin-left:auto;color:var(--lcd-ink);opacity:.6}
 .star{color:var(--text-3)} .star.on,.btn.star.on{color:var(--warn);background:var(--raised);border-color:var(--border)}
 .vsep{width:1px;height:20px;background:var(--border);margin:0 4px}
 
@@ -132,37 +138,42 @@ p.lede{color:var(--text-2);max-width:720px;margin:0}
 
 /* body */
 .pbody{padding:12px;display:grid;gap:12px}
-.sec{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px 12px}
-.sec h4{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:.09em;color:var(--text-2);font-weight:600;display:flex;align-items:center;gap:8px}
-.sec h4::after{content:"";flex:1;height:1px;background:var(--border)}
+.sec{background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:10px 12px 12px;box-shadow:inset 1px 1px 0 var(--bevel-hi),inset -1px -1px 0 var(--bevel-lo)}
+.sec h4{margin:0 0 8px;font:600 11px 'JetBrains Mono',monospace;text-transform:uppercase;letter-spacing:.14em;color:var(--text-2);display:flex;align-items:center;gap:8px}
+.sec h4::after{content:"";flex:1;height:2px;border-top:1px solid var(--bevel-lo);border-bottom:1px solid var(--bevel-hi)}
 .knobs{display:flex;flex-wrap:wrap;gap:6px 4px}
 .knob{width:76px;display:flex;flex-direction:column;align-items:center;gap:2px;user-select:none;touch-action:none;cursor:ns-resize}
 .knob.L{width:96px}
 .knob svg{display:block}
-.knob .lab{font-size:11px;color:var(--text-2);text-align:center;line-height:1.2}
-.knob .val{font-size:11px;color:var(--text);opacity:.9}
-.knob:hover .val{color:var(--accent)}
+.knob .lab{font:500 10.5px 'JetBrains Mono',monospace;color:var(--text-2);text-align:center;line-height:1.2;text-transform:uppercase;letter-spacing:.04em}
+.knob .val{font:16px/1 VT323,monospace!important;color:var(--lcd-ink);background:var(--lcd);padding:2px 5px 1px;border-radius:2px;min-width:54px;text-align:center;box-shadow:inset 1px 1px 0 rgba(0,0,0,.6);text-shadow:0 0 5px color-mix(in srgb,var(--lcd-ink) 55%,transparent)}
+.knob:hover .val{color:#c8ffd4}
 .toggle{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;color:var(--text-2)}
 .toggle i{width:30px;height:17px;border-radius:9px;background:var(--track);position:relative;transition:.15s}
 .toggle i::after{content:"";position:absolute;width:13px;height:13px;border-radius:50%;background:var(--text-3);left:2px;top:2px;transition:.15s}
 .toggle.on i{background:var(--accent)} .toggle.on i::after{left:15px;background:var(--accent-ink)}
 .chips{display:inline-flex;gap:0;border:1px solid var(--border);border-radius:7px;overflow:hidden}
-.chips span{padding:4px 10px;font-size:12px;cursor:pointer;color:var(--text-2);background:var(--raised)}
+.chips span{padding:4px 10px;font:500 11.5px 'JetBrains Mono',monospace;cursor:pointer;color:var(--text-3);background:linear-gradient(var(--raised),var(--surface));box-shadow:inset 1px 1px 0 var(--bevel-hi)}
 .chips span+span{border-left:1px solid var(--border)}
-.chips span.on{background:var(--accent);color:var(--accent-ink);font-weight:600}
+.chips span.on{background:var(--lcd);color:var(--lcd-ink);font-weight:600;text-shadow:0 0 6px var(--lcd-ink);box-shadow:inset 1px 1px 0 rgba(0,0,0,.6)}
 .srow{display:grid;grid-template-columns:96px 1fr 64px;align-items:center;gap:10px;font-size:12px;color:var(--text-2)}
 .slider{height:6px;border-radius:3px;background:var(--track);position:relative;cursor:ew-resize}
 .slider b{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--accent)}
 .slider em{position:absolute;top:50%;width:14px;height:14px;border-radius:50%;background:var(--text);transform:translate(-50%,-50%);box-shadow:0 1px 3px rgba(0,0,0,.4)}
-.meter{width:12px;height:120px;border-radius:3px;background:var(--track);position:relative;overflow:hidden}
+.meter{width:12px;height:120px;border-radius:2px;background:var(--lcd);position:relative;overflow:hidden;box-shadow:inset 1px 1px 0 rgba(0,0,0,.6)}
+.meter::after,.hmeter::after{content:"";position:absolute;inset:0;pointer-events:none}
+.meter::after{background:repeating-linear-gradient(to bottom,transparent 0 3px,var(--lcd) 3px 4px)}
+.hmeter::after{background:repeating-linear-gradient(to right,transparent 0 4px,var(--lcd) 4px 5px)}
 .meter b{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(to top,var(--ok) 0 60%,var(--warn) 60% 85%,var(--hot) 85%)}
 .meter.gr b{top:0;bottom:auto;background:var(--accent)}
-.hmeter{height:8px;border-radius:4px;background:var(--track);overflow:hidden}
+.hmeter{height:9px;border-radius:2px;background:var(--lcd);overflow:hidden;position:relative}
 .hmeter b{display:block;height:100%;background:linear-gradient(to right,var(--ok) 0 60%,var(--warn) 60% 85%,var(--hot) 85%)}
-.viz{background:var(--raised);border:1px solid var(--border);border-radius:8px;height:120px;position:relative;overflow:hidden}
-.viz svg{width:100%;height:100%;display:block}
+.viz{background:var(--lcd);border:1px solid var(--bevel-lo);border-radius:3px;box-shadow:inset 2px 2px 0 rgba(0,0,0,.6),inset -1px -1px 0 var(--bevel-hi);height:120px;position:relative;overflow:hidden}
+.viz svg,.viz canvas{width:100%;height:100%;display:block}
+.viz .tag{position:absolute;left:8px;top:5px;font:15px VT323,monospace;color:var(--lcd-ink);opacity:.75;pointer-events:none;text-transform:uppercase}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
-.foot-strip{display:flex;align-items:center;gap:12px;padding:8px 12px;border-top:1px solid var(--border);background:var(--surface);font-size:11px;color:var(--text-3)}
+.foot-strip{display:flex;align-items:center;gap:12px;padding:6px 12px;border-top:1px solid var(--bevel-hi);background:var(--lcd);font:16px VT323,monospace;color:var(--lcd-ink);text-shadow:0 0 5px color-mix(in srgb,var(--lcd-ink) 50%,transparent)}
+.foot-strip .mono{font:16px VT323,monospace}
 .foot-strip .hmeter{flex:1}
 .mocks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:24px;align-items:start}
 .cap{font-size:12px;color:var(--text-3);margin:8px 2px 0}
@@ -184,8 +195,8 @@ table.spec th{color:var(--text-2);font-weight:600;font-size:12px}
 
 <header class="top">
   <div>
-    <h1>SuperDuper DSP — one look for 37 plugins</h1>
-    <p class="lede">Graphite surfaces, one accent colour per plugin family, knobs for the sound and sliders for the routing. Every window shares one header and one preset bar, so learning one plugin teaches all of them.</p>
+    <h1>SuperDuper DSP — one look for 37 plugins <span class="lcdfont" style="font-size:22px;color:var(--lcd-ink);background:var(--lcd);padding:0 8px;border-radius:3px;vertical-align:middle">v2 · GREEN</span></h1>
+    <p class="lede">The old phosphor green stays the character — now as hardware: bevelled panels, black LCD readouts in a pixel font, segmented LED meters, a striped title bar (Winamp, not a web app). New knobs for the sound, sliders for the routing, one header and one preset bar in every window. Family colour is only the LED dot.</p>
   </div>
   <div class="row">
     <span class="note" style="margin:0">Theme</span>
@@ -215,15 +226,16 @@ table.spec th{color:var(--text-2);font-weight:600;font-size:12px}
     <div class="swatches" id="sw-neutral"></div>
   </div>
   <div class="card">
-    <h3>Family accents</h3>
+    <h3>Family LED tints (dot only)</h3>
     <div class="swatches">
-      <div class="sw fam-instr"><i style="background:var(--accent)"></i><span>Instruments</span></div>
-      <div class="sw fam-dyn"><i style="background:var(--accent)"></i><span>Dynamics</span></div>
-      <div class="sw fam-space"><i style="background:var(--accent)"></i><span>Space / time</span></div>
-      <div class="sw fam-tone"><i style="background:var(--accent)"></i><span>EQ / tone</span></div>
-      <div class="sw fam-voice"><i style="background:var(--accent)"></i><span>Voice / pitch</span></div>
+      <div class="sw fam-instr"><i style="background:var(--tint)"></i><span>Instruments</span></div>
+      <div class="sw fam-dyn"><i style="background:var(--tint)"></i><span>Dynamics</span></div>
+      <div class="sw fam-space"><i style="background:var(--tint)"></i><span>Space / time</span></div>
+      <div class="sw fam-tone"><i style="background:var(--tint)"></i><span>EQ / tone</span></div>
+      <div class="sw fam-voice"><i style="background:var(--tint)"></i><span>Voice / pitch</span></div>
     </div>
-    <p class="cap">Meters always use ok / warn / hot, never the accent, so red means "too loud" in every window.</p>
+    <p class="cap">Everything else is green. Meters always use ok / warn / hot, so red means "too loud" in every window.</p>
+    <div class="swatches" style="margin-top:8px"><div class="sw"><i style="background:var(--lcd);box-shadow:inset 0 0 0 1px var(--border)"></i><span>--lcd</span></div><div class="sw"><i style="background:var(--lcd-ink)"></i><span>--lcd-ink</span></div><div class="sw"><i style="background:var(--accent)"></i><span>--accent (phosphor)</span></div></div>
     <div class="swatches" style="margin-top:8px">
       <div class="sw"><i style="background:var(--ok)"></i><span>ok</span></div>
       <div class="sw"><i style="background:var(--warn)"></i><span>warn · modified</span></div>
@@ -235,10 +247,18 @@ table.spec th{color:var(--text-2);font-weight:600;font-size:12px}
     <div class="spacing" id="spacing"></div>
     <p class="cap">Window padding 12, section gap 12, control gap 4–8. Radii 7 (controls) · 10 (sections) · 14 (window).</p>
     <h3 style="margin-top:14px">Type</h3>
-    <div style="font-weight:650;font-size:15px">Plugin name 15/650</div>
+    <div style="font:600 13px 'JetBrains Mono';letter-spacing:.12em;color:var(--text)">PLUGIN NAME · MONO CAPS</div>
+    <div class="lcdfont" style="font-size:22px;color:var(--lcd-ink);background:var(--lcd);display:inline-block;padding:0 6px;border-radius:2px;text-shadow:0 0 6px var(--lcd-ink)">-12.0 DB  VT323 LCD</div>
     <div style="font-size:11px;text-transform:uppercase;letter-spacing:.09em;color:var(--text-2);font-weight:600">Section 11/600 caps</div>
     <div style="font-size:12px;color:var(--text-2)">Label 12/400 secondary</div>
-    <div class="mono" style="font-size:12px">Value −12.0 dB · mono tabular</div>
+    <div class="mono" style="font-size:12px">Hint / unit · mono</div>
+  </div>
+  <div class="card" style="grid-column:1/-1">
+    <h3>Displays · all live, all on the LCD glass</h3>
+    <div class="cols" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+      <div><div class="viz" style="height:110px"><canvas data-viz="bars"></canvas><span class="tag">analyzer · peak hold</span></div><p class="cap">32 log bands, falling bars + peak caps that hang 0.6 s then drop. The bus already gives every plugin 32 bands.</p></div>
+      <div><div class="viz" style="height:110px"><canvas data-viz="scope"></canvas><span class="tag">scope · phosphor</span></div><p class="cap">Trace with a fading trail: last frames are faded, not cleared, so motion leaves a glow.</p></div>
+    </div>
   </div>
   <div class="card fam-space">
     <h3>Controls</h3>
@@ -263,11 +283,12 @@ table.spec th{color:var(--text-2);font-weight:600;font-size:12px}
 <div class="mocks">
   <!-- PAD -->
   <div>
-  <div class="plugin fam-instr" data-plugin="pad">
+  <div class="plugin fam-instr" data-plugin="pad" data-live>
     <div class="ph"><span class="dot"></span><span class="name">Pad <b>SuperDuper</b></span><span class="build mono hide-s">b01487</span><span class="sp"></span>
       <button class="btn ghost hide-s">Mix map</button><span class="power" title="bypass">⏻</span></div>
     <div class="pb"></div>
     <div class="pbody">
+      <div class="viz" style="height:84px"><canvas data-viz="scope"></canvas><span class="tag">osc · 3 voices</span></div>
       <div class="sec"><h4>Filter</h4><div class="knobs"><div data-knob="Cutoff|0.72|Hz|L"></div><div data-knob="Resonance|0.3|%|L"></div><div data-knob="Drive|0.2|%"></div></div></div>
       <div class="sec"><h4>Envelope</h4>
         <div class="viz" style="height:70px;margin-bottom:8px"><svg viewBox="0 0 300 70" preserveAspectRatio="none"><path d="M0 68 L30 68 L60 8 L80 8 L120 30 L220 30 L300 68" fill="none" stroke="var(--accent)" stroke-width="2"/><path d="M0 68 L30 68 L60 8 L80 8 L120 30 L220 30 L300 68 Z" fill="var(--accent)" opacity=".12"/></svg></div>
@@ -291,11 +312,12 @@ table.spec th{color:var(--text-2);font-weight:600;font-size:12px}
     <div class="pbody">
       <div class="sec" style="display:grid;grid-template-columns:1fr auto;gap:12px;align-items:stretch">
         <div class="viz" style="height:auto;min-height:130px"><svg viewBox="0 0 200 130" preserveAspectRatio="none">
-          <g stroke="var(--border)" stroke-width="1"><line x1="0" y1="32" x2="200" y2="32"/><line x1="0" y1="65" x2="200" y2="65"/><line x1="0" y1="97" x2="200" y2="97"/><line x1="50" y1="0" x2="50" y2="130"/><line x1="100" y1="0" x2="100" y2="130"/><line x1="150" y1="0" x2="150" y2="130"/></g>
+          <g stroke="var(--lcd-dim)" stroke-width="1"><line x1="0" y1="32" x2="200" y2="32"/><line x1="0" y1="65" x2="200" y2="65"/><line x1="0" y1="97" x2="200" y2="97"/><line x1="50" y1="0" x2="50" y2="130"/><line x1="100" y1="0" x2="100" y2="130"/><line x1="150" y1="0" x2="150" y2="130"/></g>
           <path d="M0 130 L120 50 Q132 42 150 40 L200 33" fill="none" stroke="var(--accent)" stroke-width="2.2"/>
           <circle cx="138" cy="43" r="4" fill="var(--text)"/></svg></div>
         <div class="row" style="align-items:stretch;gap:8px"><div class="meter"><b style="height:72%"></b></div><div class="meter gr"><b style="height:30%"></b></div><div class="meter"><b style="height:61%"></b></div></div>
       </div>
+      <div class="viz" style="height:72px"><canvas data-viz="gr"></canvas><span class="tag">gain reduction · 4 s</span></div>
       <div class="sec"><h4>Detector</h4><div class="knobs"><div data-knob="Threshold|0.55|dB|L"></div><div data-knob="Ratio|0.4|:1|L"></div><div data-knob="Knee|0.3|dB"></div><div data-knob="Attack|0.2|ms"></div><div data-knob="Release|0.45|ms"></div></div>
         <div style="margin-top:8px" class="row"><span class="chips" data-chips><span class="on">Clean</span><span>Pump</span><span>Smooth</span></span><span class="toggle" data-toggle><i></i>Lookahead</span></div></div>
       <div class="cols">
@@ -315,6 +337,7 @@ table.spec th{color:var(--text-2);font-weight:600;font-size:12px}
       <button class="btn ghost hide-s">Mix map</button><span class="power">⏻</span></div>
     <div class="pb"></div>
     <div class="pbody">
+      <div class="viz" style="height:120px"><canvas data-viz="waterfall"></canvas><span class="tag">decay waterfall</span></div>
       <div class="sec"><h4>Space</h4><div class="knobs"><div data-knob="Size|0.6|%|L"></div><div data-knob="Decay|0.65|s|L"></div><div data-knob="Damp|0.3|%"></div><div data-knob="Pre-delay|0.25|ms"></div><div data-knob="Mod|0.3|%"></div></div>
         <div class="row" style="margin-top:8px"><span class="toggle" data-toggle><i></i>Sync pre-delay</span><span class="toggle" data-toggle><i></i>Freeze</span></div></div>
       <div class="cols">
@@ -335,12 +358,7 @@ table.spec th{color:var(--text-2);font-weight:600;font-size:12px}
       <button class="btn ghost hide-s">Mix map</button><span class="power">⏻</span></div>
     <div class="pb"></div>
     <div class="pbody">
-      <div class="viz" style="height:150px"><svg viewBox="0 0 400 150" preserveAspectRatio="none">
-        <g stroke="var(--border)" stroke-width="1"><line x1="0" y1="75" x2="400" y2="75"/><line x1="0" y1="37" x2="400" y2="37" stroke-dasharray="2 4"/><line x1="0" y1="112" x2="400" y2="112" stroke-dasharray="2 4"/><line x1="100" y1="0" x2="100" y2="150"/><line x1="200" y1="0" x2="200" y2="150"/><line x1="300" y1="0" x2="300" y2="150"/></g>
-        <path d="M0 150 L0 120 L30 105 L60 98 L100 96 L130 100 L160 108 L200 120 L230 115 L260 112 L300 118 L340 128 L400 140 L400 150Z" fill="var(--text-3)" opacity=".18"/>
-        <path d="M0 140 C25 70 40 62 70 60 C100 58 120 74 150 76 C180 78 190 98 210 98 C230 98 240 76 270 72 C320 66 360 50 400 46" fill="none" stroke="var(--accent)" stroke-width="2.4"/>
-        <circle cx="70" cy="60" r="6" fill="var(--accent)"/><circle cx="210" cy="98" r="6" fill="var(--accent)"/><circle cx="330" cy="60" r="6" fill="var(--accent)"/>
-        <g font-size="10" fill="var(--text-3)" font-family="JetBrains Mono"><text x="102" y="146">100</text><text x="202" y="146">1k</text><text x="302" y="146">10k</text></g></svg></div>
+      <div class="viz" style="height:150px"><canvas data-viz="eq"></canvas><span class="tag">curve over live spectrum</span></div>
       <div class="cols">
         <div class="sec"><h4>Low shelf</h4><div class="knobs"><div data-knob="Freq|0.25|Hz"></div><div data-knob="Gain|0.6|dB"></div></div></div>
         <div class="sec"><h4>Mid</h4><div class="knobs"><div data-knob="Freq|0.5|Hz"></div><div data-knob="Gain|0.35|dB"></div><div data-knob="Q|0.4|"></div></div></div>
@@ -358,12 +376,22 @@ table.spec th{color:var(--text-2);font-weight:600;font-size:12px}
 <div class="card">
 <table class="spec">
   <tr><th>Piece</th><th>Where</th><th>Effect</th></tr>
-  <tr><td>Tokens + theme (dark/light)</td><td class="mono">synth-core/src/ui_kit.rs</td><td>restyles all 37 windows through <span class="mono">install_default_style</span>; legacy <span class="mono">GREEN*</span> consts become aliases of the dark tokens</td></tr>
+  <tr><td>Tokens + theme (dark / daylight)</td><td class="mono">synth-core/src/ui_kit.rs</td><td>restyles all 37 windows through <span class="mono">install_default_style</span>; the <span class="mono">GREEN*</span> consts stay the base palette, LCD + bevel tokens added</td></tr>
   <tr><td>Knob, toggle, chips, <span class="mono">Ctl</span></td><td class="mono">ui_kit.rs</td><td>a control is <span class="mono">ctl.knob(ui, P_DECAY)</span> instead of a 230-char line; gestures, dirty flags and MIDI-learn inside</td></tr>
   <tr><td>Preset bar + browser + store</td><td class="mono">synth-core/src/preset_bar.rs</td><td>one <span class="mono">preset_header(...)</span> replaces <span class="mono">top_bar_mix</span> + <span class="mono">ab_init_bar</span>; returns the factory index so each plugin's own <span class="mono">apply_preset</span> still runs</td></tr>
   <tr><td>Audio thread</td><td>—</td><td>untouched: the GUI writes atomics + dirty flags as before, file I/O happens on the GUI thread only</td></tr>
 </table>
 </div>
+<h2>5 · The same displays in egui</h2>
+<p class="note">All drawn with <span class="mono">ui.painter()</span> on the GUI thread from data the plugins already publish — nothing new on the audio thread, no textures, no shaders.</p>
+<div class="card"><table class="spec">
+<tr><th>Display</th><th>Source (exists today)</th><th>egui drawing</th><th>Cost / frame</th></tr>
+<tr><td>Analyzer + peak hold</td><td><span class="mono">scope_spectrum(&amp;LiveScope)</span> → 32 bands</td><td>32 <span class="mono">rect_filled</span> segmented by a 2 px LCD gap, peaks kept in <span class="mono">GuiState</span> (hold 0.6 s, fall 18 dB/s)</td><td>~64 rects</td></tr>
+<tr><td>Scope + phosphor trail</td><td><span class="mono">LiveScope::snapshot</span> (already used by <span class="mono">draw_scope</span>)</td><td>keep the last 4 traces in a ring; draw oldest→newest as <span class="mono">Shape::line</span> with alpha 0.15 → 1, plus a 3 px wide alpha 0.2 pass under the newest = glow</td><td>5 polylines × 256 pts</td></tr>
+<tr><td>GR history</td><td>Compressor/Multiband <span class="mono">meter</span> atomics</td><td>ring of 240 samples pushed at 60 Hz; filled <span class="mono">PathShape</span> from the top + line</td><td>1 path</td></tr>
+<tr><td>Decay waterfall</td><td>Reverb output spectrum from <span class="mono">LiveScope</span></td><td>ring of 24 spectra; each drawn as a polyline offset up-right and darker with age (pseudo-3D, painter's order back→front, filled with LCD to hide lines behind)</td><td>24 polylines × 32 pts</td></tr>
+<tr><td>EQ over spectrum</td><td>EQ params + <span class="mono">LiveScope</span></td><td>spectrum as filled dim path, the RBJ magnitude response evaluated at 128 log points as the bright curve, draggable nodes</td><td>2 paths + 3 circles</td></tr>
+</table></div>
 </div>
 
 <script>
@@ -463,6 +491,57 @@ $$('[data-plugin]').forEach(win=>{
   $$('.power',win).forEach(p=>p.onclick=()=>p.classList.toggle('off'));
   paint();
 });
+
+// ---------- live displays (fake signal, requestAnimationFrame) ----------
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function hexA(h,a){h=h.replace('#','');if(h.length===3)h=h.split('').map(c=>c+c).join('');const n=parseInt(h,16);return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`;}
+const VIZ=$$('canvas[data-viz]').map(c=>({c,kind:c.dataset.viz,ctx:c.getContext('2d'),peaks:new Float32Array(32),hold:new Float32Array(32),bars:new Float32Array(32),hist:[],wf:[]}));
+function fit(v){const r=v.c.getBoundingClientRect(),d=devicePixelRatio||1;const w=Math.max(1,r.width*d|0),h=Math.max(1,r.height*d|0);if(v.c.width!==w||v.c.height!==h){v.c.width=w;v.c.height=h;}return [w,h,d];}
+// fake music: kick on the beat, a chord, hats
+function spectrum(t){const beat=(t*2)%1, kick=Math.exp(-beat*7), hat=Math.exp(-((t*4)%1)*18);
+  return Array.from({length:32},(_,b)=>{const x=b/31;let v=0.55-0.35*x; v+=kick*Math.max(0,0.5-x*2.2); v+=0.18*Math.sin(t*1.7+b*0.6)*Math.sin(t*0.9+b*0.23); v+=hat*Math.max(0,x-0.6)*0.9; v+=(Math.random()-0.5)*0.06; return Math.min(1,Math.max(0.02,v));});}
+function lcdGrid(g,w,h,d,col){g.strokeStyle=col;g.lineWidth=1*d;g.beginPath();for(let i=1;i<4;i++){const y=h*i/4;g.moveTo(0,y);g.lineTo(w,y);}for(let i=1;i<8;i++){const x=w*i/8;g.moveTo(x,0);g.lineTo(x,h);}g.stroke();}
+let last=performance.now();
+function frame(now){const dt=Math.min(0.05,(now-last)/1000);last=now;const t=now/1000;
+  const ink=css('--lcd-ink'),lcd=css('--lcd'),dim=css('--lcd-dim'),warn=css('--warn'),hot=css('--hot');
+  const spec=spectrum(t);
+  for(const v of VIZ){const [w,h,d]=fit(v),g=v.ctx;
+    if(v.kind==='bars'){g.fillStyle=lcd;g.fillRect(0,0,w,h);const n=32,bw=w/n;
+      for(let b=0;b<n;b++){v.bars[b]=Math.max(spec[b],v.bars[b]-dt*1.4);const hh=v.bars[b]*h*0.92;
+        if(v.bars[b]>=v.peaks[b]){v.peaks[b]=v.bars[b];v.hold[b]=0.6;}else if((v.hold[b]-=dt)<0)v.peaks[b]=Math.max(0,v.peaks[b]-dt*0.5);
+        const x=b*bw+1*d;const grad=g.createLinearGradient(0,h,0,0);grad.addColorStop(0,ink);grad.addColorStop(0.7,ink);grad.addColorStop(0.85,warn);grad.addColorStop(1,hot);
+        g.fillStyle=grad;for(let y=h;y>h-hh;y-=4*d){g.fillRect(x,y-3*d,bw-2*d,3*d);}
+        g.fillStyle=hexA('#ffffff',0.85);g.fillRect(x,h-v.peaks[b]*h*0.92-2*d,bw-2*d,2*d);}
+    }
+    else if(v.kind==='scope'){g.fillStyle=hexA(lcd.startsWith('#')?lcd:'#030806',0.22);g.fillRect(0,0,w,h);lcdGrid(g,w,h,d,hexA('#1f5a31',0.25));
+      g.strokeStyle=ink;g.lineWidth=1.6*d;g.shadowColor=ink;g.shadowBlur=8*d;g.beginPath();
+      const amp=0.32+0.12*Math.sin(t*0.8);for(let x=0;x<=w;x+=2*d){const p=x/w*Math.PI*6+t*9;const y=h/2+h*amp*(Math.sin(p)*0.6+Math.sin(p*1.5+t)*0.25+Math.sin(p*2.01)*0.15);x?g.lineTo(x,y):g.moveTo(x,y);}g.stroke();g.shadowBlur=0;}
+    else if(v.kind==='gr'){const beat=(t*2)%1;const gr=Math.min(1,0.15+0.55*Math.exp(-beat*4)+0.05*Math.random());v.hist.push(gr);const N=240;if(v.hist.length>N)v.hist.shift();
+      g.fillStyle=lcd;g.fillRect(0,0,w,h);lcdGrid(g,w,h,d,dim);const dx=w/(N-1);g.beginPath();g.moveTo(w-(v.hist.length-1)*dx,0);
+      v.hist.forEach((y,i)=>g.lineTo(w-(v.hist.length-1-i)*dx,y*h*0.85));g.lineTo(w,0);g.closePath();g.fillStyle=hexA('#f5b14c',0.22);g.fill();
+      g.beginPath();v.hist.forEach((y,i)=>{const x=w-(v.hist.length-1-i)*dx;i?g.lineTo(x,y*h*0.85):g.moveTo(x,y*h*0.85);});g.strokeStyle=ink;g.lineWidth=1.6*d;g.shadowColor=ink;g.shadowBlur=6*d;g.stroke();g.shadowBlur=0;
+      g.font=`${18*d}px VT323`;g.fillStyle=ink;g.textAlign='right';g.fillText('-'+(gr*12).toFixed(1)+' DB',w-6*d,h-6*d);
+      const win=v.c.closest('.plugin');if(win){const m=$$('.meter',win);if(m[0])m[0].firstElementChild.style.height=(60+30*Math.exp(-beat*4))+'%';if(m[1])m[1].firstElementChild.style.height=(gr*85)+'%';if(m[2])m[2].firstElementChild.style.height=(55+15*Math.exp(-beat*4))+'%';
+        const fs=$('.foot-strip',win);if(fs){fs.querySelector('b').style.width=(gr*85)+'%';fs.querySelector('.mono').textContent='-'+(gr*12).toFixed(1)+' dB';}}}
+    else if(v.kind==='waterfall'){v.tick=(v.tick||0)+dt;if(v.tick>0.08){v.tick=0;const beat=(t*2)%1;v.wf.unshift(spectrum(t).map((x,b)=>x*(0.35+0.65*Math.exp(-beat*1.5))*(1-b/60)));if(v.wf.length>22)v.wf.pop();}
+      g.fillStyle=lcd;g.fillRect(0,0,w,h);const L=v.wf.length;
+      for(let k=L-1;k>=0;k--){const row=v.wf[k],ox=k*w*0.012,oy=k*h*0.028,sx=w*0.72;g.beginPath();g.moveTo(ox,h-oy);
+        row.forEach((y,b)=>g.lineTo(ox+b/31*sx,h-oy-y*h*0.55));g.lineTo(ox+sx,h-oy);g.closePath();g.fillStyle=lcd;g.fill();
+        const a=1-k/L;g.strokeStyle=hexA('#a594ff',0.15+0.25*a);g.lineWidth=1*d;g.stroke();g.beginPath();row.forEach((y,b)=>{const X=ox+b/31*sx,Y=h-oy-y*h*0.55;b?g.lineTo(X,Y):g.moveTo(X,Y);});g.strokeStyle=hexA(ink.startsWith('#')?ink:'#7cfc9a',0.12+0.88*a*a);g.lineWidth=(k?1:1.8)*d;if(!k){g.shadowColor=ink;g.shadowBlur=8*d;}g.stroke();g.shadowBlur=0;}}
+    else if(v.kind==='eq'){g.fillStyle=lcd;g.fillRect(0,0,w,h);lcdGrid(g,w,h,d,dim);
+      for(let b=0;b<32;b++)v.bars[b]=Math.max(spec[b],v.bars[b]-dt*1.2);
+      g.beginPath();g.moveTo(0,h);for(let b=0;b<32;b++)g.lineTo(b/31*w,h-v.bars[b]*h*0.75);g.lineTo(w,h);g.closePath();
+      const gr=g.createLinearGradient(0,0,0,h);gr.addColorStop(0,hexA('#4cc9f0',0.35));gr.addColorStop(1,hexA('#4cc9f0',0.03));g.fillStyle=gr;g.fill();
+      const win=v.c.closest('.plugin'),k=win?$$('.knob',win).map(x=>x.getValue()):[];const lsG=((k[1]??0.6)-0.5)*24,mF=k[2]??0.5,mG=((k[3]??0.35)-0.5)*24,mQ=0.5+(k[4]??0.4)*4,hsG=((k[6]??0.62)-0.5)*24,lsF=k[0]??0.25,hsF=k[5]??0.8;
+      const resp=x=>lsG/(1+Math.exp((x-lsF)*28))+mG*Math.exp(-Math.pow((x-mF)*mQ*4,2))+hsG/(1+Math.exp(-(x-hsF)*28));const yOf=db=>h/2-db/14*h/2;
+      g.beginPath();for(let i=0;i<=128;i++){const x=i/128;const y=yOf(resp(x));i?g.lineTo(x*w,y):g.moveTo(0,y);}g.strokeStyle=ink;g.lineWidth=2.2*d;g.shadowColor=ink;g.shadowBlur=10*d;g.stroke();g.shadowBlur=0;
+      for(const [x,db] of [[lsF,lsG],[mF,mG],[hsF,hsG]]){g.beginPath();g.arc(x*w,yOf(resp(x)),5*d,0,7);g.fillStyle=lcd;g.fill();g.strokeStyle=ink;g.lineWidth=2*d;g.stroke();}
+      g.font=`${15*d}px VT323`;g.fillStyle=ink;g.globalAlpha=.6;['100','1K','10K'].forEach((s2,i)=>g.fillText(s2,(i+1)/4*w+3*d,h-4*d));g.globalAlpha=1;}
+  }
+  // output meters wobble
+  $$('.plugin').forEach((win,i)=>{const fs=$('.foot-strip',win);if(!fs||win.dataset.plugin==='comp')return;const lv=0.45+0.12*Math.sin(t*3+i)+0.08*Math.exp(-((t*2)%1)*6);fs.querySelector('b').style.width=(lv*100)+'%';fs.querySelector('.mono').textContent=(-30+lv*28).toFixed(1)+' LUFS';});
+  requestAnimationFrame(frame);}
+requestAnimationFrame(frame);
 </script>
 </body>
 </html>

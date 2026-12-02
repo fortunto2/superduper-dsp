@@ -1,5 +1,13 @@
 # Fix report — dspfix-b (compressor, limiter, multiband, saturator, eq, lineq)
 
+## Handoff (2026-12-02)
+- State: merged to main at 8a6b5cb; 19 of 21 findings fixed, six crates green after rebase.
+- Left: lineq FIR swap allocates on the audio thread (needs `DirectFirConvolver::swap_fir` in synth-core).
+- Left: lineq FIR length fixed at 2048 at 96/192 kHz (needs a partitioned FFT convolver + per-rate latency).
+- Untested fixes: compressor latency/bypass/scope, limiter/lineq bypass, limiter True Peak off (test host lacks bypass/latency).
+- Next: `CARGO_TARGET_DIR=$PWD/target cargo test -j2 --release -p superduper-lineq` after adding swap_fir in synth-core/src/linphase.rs.
+
+
 Source: `_work/plugin-review-2026-12-02.md`, 21 confirmed findings in scope.
 Fixed 19, skipped 2. Tests: `cargo test --release -j2 -p` each of the six crates, all green
 (per-worktree `CARGO_TARGET_DIR`, the shared one was queued behind ~15 sessions).

@@ -1456,6 +1456,12 @@ the release workflow read the same row.
 30. **A curve helper's `drive` is a linear gain; a −N..0 threshold is *added* to the excess.** Filter fed the 0..1 Drive knob straight in (it cut the wet path 9 dB); Soothe's `- sens` triggered |Sens| dB *below* baseline and dulled flat noise (review 2026-12-02).
 31. **Parallel worktrees sharing `CARGO_TARGET_DIR` serialise on its lock** — seven fix sessions queued for minutes; give each worktree its own target dir.
 32. **An instrument's bypass still drains note and param events** — Wave `continue`d before its event loop, so a note-off sent while bypassed was lost and the voice hung after un-bypass.
+33. **Pitfalls from the 2026-12-02 instruments fix run (looper/piano/sampler/drum/pad).**
+    - Never `if let Some(x) = m.lock().f.clone() { m.lock()… }` — in edition 2021 the scrutinee guard lives through the body; parking_lot self-deadlocks (Piano re-activate hung the host). Take the value in a `let` first.
+    - Never drop the last `Arc` of sample data on the audio thread — hand it to a retire list a loader/main thread drains (Piano, Drum, Sampler).
+    - Render per `events.input.batch()` sub-block; handling all notes then rendering the block quantises hits to the buffer size (Drum, Sampler).
+    - No memset of big buffers in `process()`: mark ranges valid (start/written) instead of zeroing (Looper wiped 69 MB per Clear).
+    - Load what a project needs in `activate()` (main thread), not only on a poller, or offline renders start silent; and a snapshot that pinned that silence must isolate HOME.
 
 ## DSP code style rules — never violate inside `process()`
 

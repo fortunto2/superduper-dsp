@@ -230,7 +230,11 @@ pub fn parse_region(name: &str) -> Option<(&'static Role, u32)> {
 /// The whole vocabulary as one JSON document.
 pub fn to_json() -> serde_json::Value {
     serde_json::json!({
-        "roles": ROLES,
+        "roles": ROLES.iter().map(|r| {
+            let mut v = serde_json::to_value(r).unwrap_or_default();
+            v["like"] = serde_json::json!(PLAYS_LIKE.iter().find(|(a, _)| *a == r.id).map(|(_, b)| *b));
+            v
+        }).collect::<Vec<_>>(),
         "layers": LAYERS.iter().map(|(id, en)| serde_json::json!({"id": id, "en": en})).collect::<Vec<_>>(),
         "plays_like": PLAYS_LIKE.iter().map(|(a, b)| serde_json::json!({"role": a, "like": b})).collect::<Vec<_>>(),
         "levels": LEVELS.iter().map(|(id, a, b)| serde_json::json!({"id": id, "from": a, "to": b.min(1.0)})).collect::<Vec<_>>(),

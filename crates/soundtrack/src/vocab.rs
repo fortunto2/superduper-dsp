@@ -1,5 +1,5 @@
 //! The music's ubiquitous language: one table of section roles, layers and
-//! energy levels, with their Russian and English names. Code, styles, REAPER
+//! energy levels, in English: ids, names, and the aliases a region may use. Code, styles, REAPER
 //! regions, the Studio and the apps read the same words from here
 //! (`soundtrack vocab` prints it as JSON for Swift, the web and Python).
 //!
@@ -32,7 +32,6 @@ pub struct Role {
     /// Semitones the key moves by default (a bridge goes to the subdominant).
     pub key_move: i32,
     pub en: &'static str,
-    pub ru: &'static str,
     /// Other names a region or a script may use, lower case.
     pub aliases: &'static [&'static str],
 }
@@ -42,7 +41,6 @@ const fn r(
     form: Form,
     energy: f64,
     en: &'static str,
-    ru: &'static str,
     aliases: &'static [&'static str],
 ) -> Role {
     Role {
@@ -53,7 +51,6 @@ const fn r(
         tension: false,
         key_move: 0,
         en,
-        ru,
         aliases,
     }
 }
@@ -61,173 +58,79 @@ const fn r(
 pub static ROLES: &[Role] = &[
     Role {
         tempo: 0.94,
-        ..r(
-            "intro",
-            Form::Song,
-            0.4,
-            "Intro",
-            "Интро",
-            &["интро", "вступление"],
-        )
+        ..r("intro", Form::Song, 0.4, "Intro", &[])
     },
-    r(
-        "interlude",
-        Form::Song,
-        0.5,
-        "Interlude",
-        "Проигрыш",
-        &["проигрыш", "instrumental"],
-    ),
-    r("verse", Form::Song, 0.55, "Verse", "Куплет", &["куплет"]),
+    r("interlude", Form::Song, 0.5, "Interlude", &["instrumental"]),
+    r("verse", Form::Song, 0.55, "Verse", &[]),
     r(
         "pre",
         Form::Song,
         0.7,
         "Pre-chorus",
-        "Пре",
-        &["pre-chorus", "prechorus", "пре", "предприпев"],
+        &["pre-chorus", "prechorus"],
     ),
-    r(
-        "build",
-        Form::Song,
-        0.7,
-        "Build",
-        "Нагнетание",
-        &["нагнетание", "buildup", "rise"],
-    ),
+    r("build", Form::Song, 0.7, "Build", &["buildup", "rise"]),
     Role {
         tempo: 1.05,
-        ..r(
-            "chorus",
-            Form::Song,
-            0.9,
-            "Chorus",
-            "Припев",
-            &["припев", "refrain"],
-        )
+        ..r("chorus", Form::Song, 0.9, "Chorus", &["refrain"])
     },
-    r("drop", Form::Song, 1.0, "Drop", "Дроп", &["дроп"]),
-    r(
-        "break",
-        Form::Song,
-        0.45,
-        "Break",
-        "Брейк",
-        &["брейк", "breakdown"],
-    ),
+    r("drop", Form::Song, 1.0, "Drop", &[]),
+    r("break", Form::Song, 0.45, "Break", &["breakdown"]),
     Role {
         tempo: 0.92,
         tension: true,
         key_move: 5,
-        ..r("bridge", Form::Song, 0.55, "Bridge", "Бридж", &["бридж"])
+        ..r("bridge", Form::Song, 0.55, "Bridge", &[])
     },
     r(
         "final",
         Form::Song,
         1.0,
         "Final chorus",
-        "Финал",
-        &["final-chorus", "финал", "last chorus"],
+        &["final-chorus", "last chorus"],
     ),
     Role {
         tempo: 0.9,
-        ..r(
-            "outro",
-            Form::Song,
-            0.4,
-            "Outro",
-            "Аутро",
-            &["аутро", "концовка", "кода", "coda", "ending"],
-        )
+        ..r("outro", Form::Song, 0.4, "Outro", &["coda", "ending"])
     },
-    r(
-        "hook",
-        Form::Ad,
-        0.7,
-        "Hook",
-        "Крючок",
-        &["крючок", "зацепка"],
-    ),
+    r("hook", Form::Ad, 0.7, "Hook", &[]),
     Role {
         tension: true,
-        ..r(
-            "problem",
-            Form::Ad,
-            0.55,
-            "Problem",
-            "Проблема",
-            &["проблема", "pain"],
-        )
+        ..r("problem", Form::Ad, 0.55, "Problem", &["pain"])
     },
-    r(
-        "reveal",
-        Form::Ad,
-        1.0,
-        "Reveal",
-        "Решение",
-        &["решение", "раскрытие", "solution"],
-    ),
-    r(
-        "proof",
-        Form::Ad,
-        0.8,
-        "Proof",
-        "Доказательство",
-        &["доказательство", "proof points"],
-    ),
+    r("reveal", Form::Ad, 1.0, "Reveal", &["solution"]),
+    r("proof", Form::Ad, 0.8, "Proof", &["proof points"]),
     r(
         "cta",
         Form::Ad,
         0.7,
         "Call to action",
-        "Призыв",
-        &["призыв", "call to action", "call-to-action"],
+        &["call to action", "call-to-action"],
     ),
-    r("hit", Form::Ad, 1.0, "Hit", "Удар", &["удар", "impact"]),
-    r(
-        "hold",
-        Form::Ad,
-        0.55,
-        "Hold",
-        "Пауза",
-        &["пауза", "держим"],
-    ),
-    r(
-        "card",
-        Form::Film,
-        0.7,
-        "Card",
-        "Карточка",
-        &["карточка", "title"],
-    ),
+    r("hit", Form::Ad, 1.0, "Hit", &["impact"]),
+    r("hold", Form::Ad, 0.55, "Hold", &[]),
+    r("card", Form::Film, 0.7, "Card", &["title"]),
     Role {
         energy: 0.4,
-        ..r(
-            "talk",
-            Form::Film,
-            0.4,
-            "Talk",
-            "Разговор",
-            &["разговор", "диалог", "dialogue", "speech"],
-        )
+        ..r("talk", Form::Film, 0.4, "Talk", &["dialogue", "speech"])
     },
-    r("view", Form::Film, 0.8, "View", "Вид", &["вид", "b-roll"]),
+    r("view", Form::Film, 0.8, "View", &["b-roll"]),
 ];
 
 /// Layers a pattern can belong to (open strings too: `fx`, a new texture…).
-pub static LAYERS: &[(&str, &str, &str)] = &[
-    ("harmony", "Harmony", "Гармония"),
-    ("bass", "Bass", "Бас"),
-    ("melody", "Melody", "Мелодия"),
-    ("drums", "Drums", "Барабаны"),
-    ("accomp", "Accompaniment", "Аккомпанемент"),
-    ("arp", "Arpeggio", "Перебор"),
-    ("counter", "Counter-line", "Подголосок"),
-    ("drone", "Drone", "Бурдон"),
-    ("acid", "Acid ostinato", "Остинато"),
-    ("stab", "Stabs", "Стабы"),
-    ("riser", "Riser", "Райзер"),
-    ("impact", "Impact", "Удар"),
+pub static LAYERS: &[(&str, &str)] = &[
+    ("harmony", "Harmony"),
+    ("bass", "Bass"),
+    ("melody", "Melody"),
+    ("drums", "Drums"),
+    ("accomp", "Accompaniment"),
+    ("arp", "Arpeggio"),
+    ("counter", "Counter-line"),
+    ("drone", "Drone"),
+    ("acid", "Acid ostinato"),
+    ("stab", "Stabs"),
+    ("riser", "Riser"),
+    ("impact", "Impact"),
 ];
 
 /// Energy levels a style's palette and drums are written for: (id, from, to).
@@ -288,19 +191,16 @@ pub fn level(energy: f64) -> &'static str {
         .unwrap_or("high")
 }
 
-/// A word in any language → the role it names.
+/// A word (id, name or alias, any case) → the role it names.
 pub fn role_of_word(word: &str) -> Option<&'static Role> {
     let w = word.trim().to_lowercase();
-    ROLES.iter().find(|r| {
-        r.id == w
-            || r.en.to_lowercase() == w
-            || r.ru.to_lowercase() == w
-            || r.aliases.contains(&w.as_str())
-    })
+    ROLES
+        .iter()
+        .find(|r| r.id == w || r.en.to_lowercase() == w || r.aliases.contains(&w.as_str()))
 }
 
 /// A region or section name as people write it → (role, number):
-/// «Припев 1 · Азалия + бэк» → (chorus, 1), «chorus-2» → (chorus, 2),
+/// «Chorus 1 · lead + backing» → (chorus, 1), «chorus-2» → (chorus, 2),
 /// «Pre-chorus» → (pre, 1). Words after `·`, `—`, `(` or `:` are a description.
 pub fn parse_region(name: &str) -> Option<(&'static Role, u32)> {
     let head = name.split(['·', '—', '(', ':', '|']).next()?.trim();
@@ -331,7 +231,7 @@ pub fn parse_region(name: &str) -> Option<(&'static Role, u32)> {
 pub fn to_json() -> serde_json::Value {
     serde_json::json!({
         "roles": ROLES,
-        "layers": LAYERS.iter().map(|(id, en, ru)| serde_json::json!({"id": id, "en": en, "ru": ru})).collect::<Vec<_>>(),
+        "layers": LAYERS.iter().map(|(id, en)| serde_json::json!({"id": id, "en": en})).collect::<Vec<_>>(),
         "plays_like": PLAYS_LIKE.iter().map(|(a, b)| serde_json::json!({"role": a, "like": b})).collect::<Vec<_>>(),
         "levels": LEVELS.iter().map(|(id, a, b)| serde_json::json!({"id": id, "from": a, "to": b.min(1.0)})).collect::<Vec<_>>(),
     })
@@ -342,21 +242,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn region_names_in_both_languages_read_as_roles() {
+    fn region_names_read_as_roles() {
         let p = |s| parse_region(s).map(|(r, n)| (r.id, n));
-        assert_eq!(
-            p("Припев 1 · Азалия + бэк, строка Рустама"),
-            Some(("chorus", 1))
-        );
-        assert_eq!(p("Пре 2 · …теперь я тебя несу"), Some(("pre", 2)));
-        assert_eq!(p("Проигрыш · скрипка + дудка"), Some(("interlude", 1)));
+        assert_eq!(p("Chorus 1 · lead + backing"), Some(("chorus", 1)));
+        assert_eq!(p("Pre 2 · the line before the chorus"), Some(("pre", 2)));
+        assert_eq!(p("Interlude · violin and flute"), Some(("interlude", 1)));
         assert_eq!(p("chorus-2"), Some(("chorus", 2)));
         assert_eq!(p("Pre-chorus"), Some(("pre", 1)));
         assert_eq!(p("Final chorus"), Some(("final", 1)));
-        assert_eq!(p("Бридж · БАШКИРСКИЙ ДУХ"), Some(("bridge", 1)));
-        assert_eq!(p("Диалог · «Как настроение?»"), Some(("talk", 1)));
+        assert_eq!(p("Bridge · solo"), Some(("bridge", 1)));
+        assert_eq!(p("Dialogue · how are you"), Some(("talk", 1)));
         assert_eq!(p("call to action"), Some(("cta", 1)));
-        assert_eq!(p("Лирическое отступление"), None);
+        assert_eq!(p("Lyrical digression"), None);
     }
 
     #[test]

@@ -1,0 +1,333 @@
+# Drum grooves as numbers. One bar on a step grid (16 steps = sixteenths in 4/4;
+# 12 = triplet eighths in 4/4, or sixteenths in 3/4 and 6/8; 32 = thirty-seconds).
+# Each part is a step string, see `grooves::parse_steps`:
+#   .  rest         X  accent (v 1.0)      x  hit (0.75)     o  soft (0.5)
+#   g  ghost (plays 6 times in 10, v 0.3)  ?  maybe (plays 1 in 2, v 0.7)
+#   1-9  a certain hit, velocity d/9
+# or { steps = "…", push = n }: every hit of the part n steps late (negative = rushing),
+# or { p = [...], v = [...], t = [...] }: the three number lists as they are.
+# `swing` is how far the off-steps (odd step numbers) fall late, in steps, 0..0.5.
+# Generic patterns written by hand, no audio and no sample behind them.
+
+[[groove]]
+id = "house-four-floor"
+name = "House, four on the floor"
+genre = ["house", "dance"]
+energy = "mid"
+feel = "straight"
+kick = "X...X...X...X..."
+clap = "....X.......X..."
+hat = "o?o.o?o.o?o.o?o."
+open = "..x...x...x...x."
+note = "Kick on every beat, clap on 2 and 4, open hat on the off-beat."
+
+[[groove]]
+id = "techno-drive"
+name = "Techno, driving"
+genre = ["techno", "dance"]
+energy = "high"
+feel = "straight"
+kick = "X...X...X...X..."
+clap = "....x.......x..."
+hat = ".o.o.o.o.o.o.o.o"
+open = "..x...x...x...x."
+note = "The shape of styles/techno-drive.toml: offbeat open hat over sixteenth ticks."
+
+[[groove]]
+id = "techno-minimal"
+name = "Minimal techno"
+genre = ["techno", "minimal"]
+energy = "low"
+feel = "straight"
+kick = "X...X...X...X..."
+hat = "..o...o...o...o."
+perc = "...g..g....g..g."
+rim = ".......?.......?"
+note = "Kick and an off-beat tick; the percussion is ghosts."
+
+[[groove]]
+id = "trance-uplift"
+name = "Trance, rolling"
+genre = ["trance", "dance"]
+energy = "high"
+feel = "straight"
+kick = "X...X...X...X..."
+clap = "....x.......x..."
+hat = "o.o.o.o.o.o.o.o."
+open = "..X...X...X...X."
+perc = "?o?o?o?o?o?o?o?o"
+note = "As techno-drive with the open hat at full strength and a rolling sixteenth shaker."
+
+[[groove]]
+id = "breakbeat"
+name = "Breakbeat (generic)"
+genre = ["breakbeat", "dance"]
+energy = "mid"
+feel = "straight"
+kick = "X.....o..x.x...."
+snare = "....X..g.g..X..g"
+hat = "x.x.x.x.x.x.x.x."
+note = "A generic broken-kick pattern with ghost snares; not a sampled break."
+
+[[groove]]
+id = "boom-bap"
+name = "Boom bap"
+genre = ["hiphop"]
+energy = "mid"
+feel = "swing"
+swing = 0.18
+kick = "X..g..x...x..g.."
+snare = { steps = "....X.......X...", push = 0.12 }
+hat = "xoxoxoxoxoxoxoxo"
+note = "Late snare, swung sixteenth hats."
+
+[[groove]]
+id = "trap"
+name = "Trap, with 1/32 hat rolls"
+genre = ["trap", "hiphop"]
+energy = "high"
+feel = "straight"
+steps = 32
+kick = "X...................x...x......."
+snare = "................X..............."
+hat = "x.o.x.o.x.o.x.o.x.o.x.o.34567899"
+open = "..............................?."
+note = "32 steps over the bar: half-time, hats on sixteenths and a roll that opens up on the last beat."
+
+[[groove]]
+id = "two-step-garage"
+name = "Two-step garage"
+genre = ["garage", "dance"]
+energy = "mid"
+feel = "swing"
+swing = 0.25
+kick = "X.....x...x....?"
+snare = "....X.......X..g"
+hat = "o?o?o?o?o?o?o?o?"
+note = "Skipping kick, clap on 2 and 4, swung hats."
+
+[[groove]]
+id = "dnb-two-step"
+name = "Drum and bass, two-step"
+genre = ["dnb", "dance"]
+energy = "high"
+feel = "straight"
+kick = "X.........x....."
+snare = "....X.......X..."
+hat = "x.x.x.x.x.x.x.x."
+perc = "g.....g.......g."
+note = "Kick on 1 and the 'and' of 3, snare on 2 and 4 (play at 170 bpm)."
+
+[[groove]]
+id = "dembow"
+name = "Reggaeton, dembow"
+genre = ["reggaeton", "latin"]
+energy = "mid"
+feel = "straight"
+kick = "X...X...X...X..."
+snare = "...X..x....X..x."
+hat = "x.x.x.x.x.x.x.x."
+note = "The 3+3+2 snare figure over four on the floor."
+
+[[groove]]
+id = "afrobeat"
+name = "Afrobeat"
+genre = ["afrobeat", "world"]
+energy = "mid"
+feel = "swing"
+swing = 0.1
+kick = "X.....x.X.....x."
+rim = "..x..x..x.x..x.."
+hat = "xoxoxoxoxoxoxoxo"
+perc = "o.?.o.?.o.?.o.?."
+note = "Interlocking kick and rim, running sixteenth hats."
+
+[[groove]]
+id = "bossa"
+name = "Bossa nova"
+genre = ["bossa", "latin", "jazz"]
+energy = "low"
+feel = "straight"
+kick = "x..?..x.x..?..x."
+rim = "X..x..x...x..x.."
+hat = "o.o.o.o.o.o.o.o."
+note = "Cross-stick on the bossa clave (3-2) over a dotted kick."
+
+[[groove]]
+id = "shuffle"
+name = "Shuffle"
+genre = ["blues", "rock"]
+energy = "mid"
+feel = "shuffle"
+steps = 12
+kick = "X.....X....."
+snare = "...X.....X.."
+ride = "x.xx.xx.xx.x"
+note = "Triplet grid (12 steps over four beats): the first and third triplet of each beat."
+
+[[groove]]
+id = "half-time"
+name = "Half-time"
+genre = ["rock", "pop"]
+energy = "mid"
+feel = "straight"
+kick = "X.......x.x....."
+snare = "........X......."
+hat = "x.x.x.x.x.x.x.x."
+note = "Snare only on beat 3."
+
+[[groove]]
+id = "rock-8th"
+name = "Rock, straight eighths"
+genre = ["rock"]
+energy = "mid"
+feel = "straight"
+kick = "X.......X.X....."
+snare = "....X.......X..."
+hat = "x.x.x.x.x.x.x.x."
+note = "The plain backbeat."
+
+[[groove]]
+id = "motorik"
+name = "Motorik"
+genre = ["krautrock", "rock"]
+energy = "mid"
+feel = "straight"
+kick = "X...X...X...X..."
+snare = "....X.......X..."
+hat = "x.X.x.X.x.X.x.X."
+note = "A steady beat on every quarter, hats accented off the beat."
+
+[[groove]]
+id = "ambient-pulse"
+name = "Ambient pulse"
+genre = ["ambient"]
+energy = "low"
+feel = "straight"
+kick = "X..............."
+hat = "..g.......g....."
+perc = "........?......?"
+note = "One soft low pulse a bar and a few ghosts."
+
+[[groove]]
+id = "kubyz-folk-6-8"
+name = "Folk six-eight (kubyz)"
+genre = ["folk", "world"]
+energy = "mid"
+feel = "straight"
+meter = "6/8"
+steps = 12
+kick = "X.....x....."
+tom = "...x.....x.."
+hat = "x.x.x.x.x.x."
+note = "Twelve sixteenths in a 6/8 bar; two dotted-quarter pulses, a tom on the lift of each."
+
+[[groove]]
+id = "disco"
+name = "Disco"
+genre = ["disco", "dance"]
+energy = "high"
+feel = "straight"
+kick = "X...X...X...X..."
+snare = "....X.......X..."
+hat = "o...o...o...o..."
+open = "..x...x...x...x."
+note = "Four on the floor, backbeat and the open hat on every off-beat."
+
+[[groove]]
+id = "funk-sixteenth"
+name = "Funk, sixteenths"
+genre = ["funk"]
+energy = "high"
+feel = "swing"
+swing = 0.1
+kick = "X..g..x...x..g.."
+snare = "....X..g.g..X..g"
+hat = "xoxoxoxoxoxoxoxo"
+note = "Ghost snares between the backbeats."
+
+[[groove]]
+id = "lofi-swung"
+name = "Lo-fi, swung"
+genre = ["lofi", "hiphop"]
+energy = "low"
+feel = "swing"
+swing = 0.3
+kick = "X.....g..x....g."
+snare = { steps = "....x.......x...", push = 0.15 }
+hat = "o.o.o.o.o.o.o.o."
+note = "Behind-the-beat snare, heavy swing on the hats."
+
+[[groove]]
+id = "one-drop"
+name = "Reggae, one drop"
+genre = ["reggae"]
+energy = "low"
+feel = "straight"
+kick = "........X......."
+rim = "........X......."
+hat = "..x...x...x...x."
+note = "Kick and rim together on beat 3 only."
+
+[[groove]]
+id = "jazz-swing"
+name = "Jazz swing"
+genre = ["jazz"]
+energy = "low"
+feel = "swing"
+steps = 12
+ride = "x..x.xx..x.x"
+hat = "...x.....x.."
+kick = "g..g..g..g.."
+snare = "..?....?...?"
+note = "Ride spang-a-lang on a triplet grid, hat on 2 and 4, feathered kick."
+
+[[groove]]
+id = "ballad-12-8"
+name = "Ballad, twelve-eight"
+genre = ["ballad", "soul"]
+energy = "low"
+feel = "shuffle"
+meter = "12/8"
+steps = 12
+kick = "X.....o....."
+snare = "...x.....x.."
+hat = "XooXooXooXoo"
+note = "Twelve eighths in a 12/8 bar: backbeat on the dotted quarters."
+
+[[groove]]
+id = "waltz"
+name = "Waltz"
+genre = ["waltz", "folk"]
+energy = "low"
+feel = "straight"
+meter = "3/4"
+steps = 12
+kick = "X..........."
+rim = "....x...x..."
+hat = "x.x.x.x.x.x."
+note = "Twelve sixteenths in a 3/4 bar, the kick on 1 and a rim on 2 and 3."
+
+[[groove]]
+id = "electro-808"
+name = "Electro"
+genre = ["electro", "dance"]
+energy = "mid"
+feel = "straight"
+kick = "X.....x...x...x."
+clap = "....X.......X..."
+hat = "..o...o...o...o."
+perc = "?..?..?..?..?..?"
+note = "Syncopated kick, clap on 2 and 4."
+
+[[groove]]
+id = "backbeat-two-bar"
+name = "Backbeat with a turnaround (two bars)"
+genre = ["rock", "pop"]
+energy = "mid"
+feel = "straight"
+bars = 2
+kick = "X.......X.X.....|X.....x.X.X..x.."
+snare = "....X.......X...|....X.......X.g?"
+hat = "x.x.x.x.x.x.x.x.|x.x.x.x.x.x.x.x."
+note = "A second bar that pushes into the next repeat."

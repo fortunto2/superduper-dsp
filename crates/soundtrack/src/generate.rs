@@ -52,6 +52,8 @@ pub struct Theme {
     pub progression: Option<String>,
     /// A mood tag: one library entry of the key's mode, preferring the section's role.
     pub mood: Option<String>,
+    /// A groove id (`grooves::by_id`): replaces the style's groove on every energy level.
+    pub groove: Option<String>,
     pub motif: Vec<MotifNote>,
 }
 
@@ -80,6 +82,10 @@ impl Theme {
         };
         let text = |k: &str| v.get(k).and_then(|x| x.as_str()).map(String::from);
         let (progression, mood) = (text("progression"), text("mood"));
+        let groove = text("groove");
+        if let Some(g) = &groove {
+            crate::grooves::require(g).map_err(|e| anyhow::anyhow!("theme {e}"))?;
+        }
         if let Some(p) = &progression {
             if crate::progressions::by_id(p).is_none() {
                 let ids: Vec<&str> = crate::progressions::library()
@@ -111,6 +117,7 @@ impl Theme {
             chords,
             progression,
             mood,
+            groove,
             motif,
         })
     }
@@ -398,11 +405,27 @@ pub fn melody(id: &str, h: &Pattern, key: &Key, theme: &Theme, st: &Style, seed:
 
 /// One bar of drums from the style's pattern for this energy.
 pub fn drums(id: &str, energy: f64, st: &Style, seed: u64) -> Pattern {
+    drums_with(id, energy, st, seed, None)
+}
+
+/// As [`drums`], with a theme's groove (a library id) in place of the style's
+/// own for every level: the style's explicit parts then do not play.
+pub fn drums_with(
+    id: &str,
+    energy: f64,
+    st: &Style,
+    seed: u64,
+    theme_groove: Option<&str>,
+) -> Pattern {
     let mut p = Pattern::new(id, "drums", 1, Origin::Generated);
     p.seed = seed;
     let mut rng = Rng::new(seed, id);
-    if let Some(parts) = st.drums.get(style::level(energy)) {
-        for (part, beats) in parts {
+    let level = style::level(energy);
+    let lv = st.drums.get(level);
+    // a theme groove that is not in the library is ignored, never silence
+    let theme_groove = theme_groove.filter(|g| crate::grooves::by_id(g).is_some());
+    if let Some(lv) = lv.filter(|_| theme_groove.is_none()) {
+        for (part, beats) in &lv.parts {
             for &b in beats {
                 let base: u8 = match part.as_str() {
                     "kick" => 100,
@@ -422,9 +445,51 @@ pub fn drums(id: &str, energy: f64, st: &Style, seed: u64) -> Pattern {
             }
         }
     }
+    let gid = theme_groove.or(lv.and_then(|l| l.groove.as_deref()));
+    if let Some(g) = gid.and_then(crate::grooves::by_id) {
+        let hits = groove_hits(g, lv, level, rng.next());
+        p.bars = g.bars as u32;
+        p.notes.extend(hits.into_iter().map(|h| PNote {
+            beat: h.beat,
+            dur: 0.25,
+            deg: 0,
+            acc: 0,
+            vel: h.vel,
+            gm: Some(style::drum_gm(&h.part)),
+        }));
+    }
     p.notes
         .sort_by(|a, b| a.beat.total_cmp(&b.beat).then(a.gm.cmp(&b.gm)));
     p
+}
+
+/// A level's groove realised for one pass: morphed towards its `mix`, thinned
+/// or thickened by `density` (by energy level when the style says nothing),
+/// dressed with its `feel`.
+fn groove_hits(
+    g: &crate::grooves::Groove,
+    lv: Option<&style::DrumLevel>,
+    level: &str,
+    seed: u64,
+) -> Vec<crate::grooves::Hit> {
+    use crate::grooves as gr;
+    let mut g = g.clone();
+    if let Some(m) = lv.and_then(|l| l.mix.as_ref()) {
+        if let Some(Ok(mixed)) = gr::by_id(&m.with).map(|w| gr::mix(&g, w, m.t)) {
+            g = mixed;
+        }
+    }
+    let by_energy = match level {
+        "low" => 0.4,
+        "mid" => 0.5,
+        _ => 0.7,
+    };
+    let density = lv.and_then(|l| l.density).unwrap_or(by_energy);
+    let hits = gr::realise(&g, g.bars, seed, density);
+    match lv.and_then(|l| l.feel.as_deref()).and_then(gr::by_id) {
+        Some(feel) => gr::apply_feel(&hits, feel),
+        None => hits,
+    }
 }
 
 /// Pattern ids are shared by sections with the same role and length: two
@@ -471,6 +536,7 @@ pub fn restyle(old: &Arrangement, arc: &Arc, st: &Style) -> Arrangement {
         chords: vec![],
         progression: None,
         mood: None,
+        groove: None,
         motif: old.motif.clone(),
     };
     let mut arr = build_keeping(arc, &theme, st, old.tempo.clone(), old.seeds.clone(), &keep);
@@ -573,7 +639,16 @@ fn build_keeping(
                 }
                 "drums" => {
                     let id = format!("drums-{}", style::level(s.energy));
-                    (id.clone(), Some(drums(&id, s.energy, st, arr.seeds.drums)))
+                    (
+                        id.clone(),
+                        Some(drums_with(
+                            &id,
+                            s.energy,
+                            st,
+                            arr.seeds.drums,
+                            theme.groove.as_deref(),
+                        )),
+                    )
                 }
                 _ => continue,
             };
@@ -713,7 +788,7 @@ pub fn regen(
                     melody(&id, &h, &key, theme, st, new_seed)
                 }
             }
-            "drums" => drums(&id, s.energy, st, new_seed),
+            "drums" => drums_with(&id, s.energy, st, new_seed, theme.groove.as_deref()),
             _ => continue,
         };
         arr.patterns.insert(
@@ -786,6 +861,7 @@ pub fn theme_of(arr: &Arrangement) -> Theme {
         chords: vec![],
         progression: None,
         mood: None,
+        groove: None,
         motif: arr.motif.clone(),
     }
 }

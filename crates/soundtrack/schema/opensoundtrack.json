@@ -68,6 +68,7 @@
         "chords": { "type": "array", "items": { "type": "string" } },
         "progression": { "type": "string", "description": "A progression id of the library (soundtrack progressions); wins over the style, loses to chords." },
         "mood": { "type": "string", "description": "A mood tag of the progression library: picks an entry of the key's mode." },
+        "groove": { "type": "string", "description": "A drum groove id of the library (soundtrack grooves), or gmd:<style>; replaces the style's drums." },
         "motif": {
           "type": "array",
           "items": {

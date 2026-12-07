@@ -1,0 +1,10 @@
+gmd.stats.json is derived from the Groove MIDI Dataset (Magenta),
+licensed CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+https://magenta.tensorflow.org/datasets/groove
+
+Jon Gillick, Adam Roberts, Jesse Engel, Douglas Eck, David Bamman.
+"Learning to Groove with Inverse Sequence Transformations." ICML 2019.
+
+Changes: only per-style, per-step aggregates (onset probability, mean velocity,
+mean microtiming) of the 4/4 takes are kept, computed by tools/grooves/build.py.
+No MIDI or audio of the dataset is included.

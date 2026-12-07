@@ -28,6 +28,9 @@ const HELP: &str = "soundtrack — one dramaturgy drives the music and the cuts
   soundtrack regen <arrangement.json> --layer <harmony|bass|melody|drums> [--seed N]
   soundtrack cmd <arrangement.json> '<command json>'      any typed command (with history)
   soundtrack undo <arrangement.json>
+  soundtrack grooves [--tag T] [--json]    the drum groove library (hand-written + gmd:<style> statistics)
+  soundtrack grooves show <id>             a step grid of one groove
+  soundtrack grooves sample <id> [--with <id2> --t 0.5] [--bars 4] [--seed 3] [--density 0.5] [--feel <id>] [--fill N]
   soundtrack progressions [--mood M] [--role R] [--mode major|minor] [--json]   the progression library
   soundtrack progressions sample [--role chorus] [--mode major] [--bars 8] [--seed 3] [--key C] [--cadence]
                                                          a chord sequence from the Billboard n-gram model
@@ -199,6 +202,63 @@ fn load_form(p: &str) -> Result<Form> {
         return otio::form_from_otio(&v);
     }
     Form::load(Path::new(p))
+}
+
+fn grooves_cmd(a: &Args) -> Result<()> {
+    use soundtrack::grooves as gr;
+    let get = |id: &str| gr::require(id).map_err(|e| anyhow!(e));
+    match a.pos.first().map(String::as_str) {
+        Some("show") => {
+            let g = get(a.need(1, "a groove id")?)?;
+            print!("{}", gr::ascii(g));
+            println!("{}", g.name);
+            if !g.note.is_empty() {
+                println!("{}", g.note);
+            }
+        }
+        Some("sample") => {
+            let mut g = get(a.need(1, "a groove id")?)?.clone();
+            if let Some(w) = a.get("with") {
+                g = gr::mix(&g, get(w)?, a.num("t")?.unwrap_or(0.5)).map_err(|e| anyhow!(e))?;
+                print!("{}", gr::ascii(&g));
+            }
+            let bars = a.num("bars")?.unwrap_or(4.0).clamp(1.0, 64.0) as usize;
+            let seed = a.num("seed")?.unwrap_or(1.0) as u64;
+            let density = a.num("density")?.unwrap_or(0.5);
+            let fill = a.num("fill")?.unwrap_or(0.0) as usize;
+            let mut hits = gr::realise_filled(&g, bars, seed, density, fill);
+            if let Some(f) = a.get("feel") {
+                hits = gr::apply_feel(&hits, get(f)?);
+            }
+            for h in hits {
+                println!("{:8.4} {:6} {:3}", h.beat, h.part, h.vel);
+            }
+        }
+        _ => {
+            let list: Vec<&gr::Groove> = match a.get("tag") {
+                Some(t) => gr::by_tag(t),
+                None => gr::all().collect(),
+            };
+            if a.get("json").is_some() {
+                println!("{}", serde_json::to_string_pretty(&list)?);
+                return Ok(());
+            }
+            for g in list {
+                println!(
+                    "{:22} {:5} {:2}x{:<2} {:5.2} {:6} {:28} [{}]",
+                    g.id,
+                    g.meter,
+                    g.steps,
+                    g.bars,
+                    g.swing,
+                    g.tags.energy,
+                    g.name,
+                    g.tags.genre.join(", ")
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 fn progressions_cmd(a: &Args) -> Result<()> {
@@ -419,6 +479,7 @@ fn run(argv: &[String]) -> Result<()> {
             println!("undid {}", serde_json::to_string(&c)?);
         }
         "progressions" => progressions_cmd(&a)?,
+        "grooves" => grooves_cmd(&a)?,
         "vocab" => println!(
             "{}",
             serde_json::to_string_pretty(&soundtrack::vocab::to_json())?

@@ -22,7 +22,7 @@ pub struct Style {
     pub borrowed: BTreeMap<String, Vec<String>>,
     pub bass: BassStyle,
     pub melody: MelodyStyle,
-    pub drums: BTreeMap<String, BTreeMap<String, Vec<f64>>>,
+    pub drums: BTreeMap<String, DrumLevel>,
     /// Extra layers (see `textures`) by section role, else by energy level
     /// (`low` | `mid` | `high`): `reveal = ["counter", "arp"]`.
     #[serde(default)]
@@ -40,6 +40,33 @@ pub struct Style {
     /// The performance over the notes (see `humanize`); absent = on the grid.
     #[serde(default)]
     pub humanize: Option<crate::humanize::Humanize>,
+}
+
+/// The drums of one energy level: the parts' hit beats written out
+/// (`kick = [0.0, 1.0]`), or a groove from the library (`grooves`) realised per
+/// bar. Explicit parts are laid down as written; a groove adds to them.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct DrumLevel {
+    /// A groove id of the library (`soundtrack grooves`), or `gmd:<style>`.
+    #[serde(default)]
+    pub groove: Option<String>,
+    /// Morph the groove towards another: `{ with = "breakbeat", t = 0.3 }`.
+    #[serde(default)]
+    pub mix: Option<GrooveMix>,
+    /// 0..1, 0.5 = the groove's own numbers; absent = by energy level.
+    #[serde(default)]
+    pub density: Option<f64>,
+    /// A groove id whose swing, microtiming and accents are laid over the hits.
+    #[serde(default)]
+    pub feel: Option<String>,
+    #[serde(flatten)]
+    pub parts: BTreeMap<String, Vec<f64>>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct GrooveMix {
+    pub with: String,
+    pub t: f64,
 }
 
 /// One layer's sound: an sdsp-chain instrument, its preset or params, level,
@@ -169,6 +196,7 @@ pub fn load(name_or_path: &str) -> anyhow::Result<Style> {
             );
         }
     }
+    st.check_grooves(name_or_path)?;
     Ok(st)
 }
 
@@ -186,11 +214,34 @@ pub fn drum_gm(part: &str) -> u8 {
         "tom" => 45,
         "crash" => 49,
         "rim" => 37,
+        "ride" => 51,
+        "perc" => 56,
         _ => 42,
     }
 }
 
 impl Style {
+    /// Every groove a drum level names is in the library and fits its partner.
+    fn check_grooves(&self, name: &str) -> anyhow::Result<()> {
+        use crate::grooves;
+        for (lv, d) in &self.drums {
+            let at = format!("style «{name}» drums.{lv}");
+            if let Some(g) = &d.groove {
+                let g = grooves::require(g).map_err(|e| anyhow::anyhow!("{at}: {e}"))?;
+                if let Some(m) = &d.mix {
+                    let w = grooves::require(&m.with).map_err(|e| anyhow::anyhow!("{at}: {e}"))?;
+                    grooves::mix(g, w, m.t).map_err(|e| anyhow::anyhow!("{at}: {e}"))?;
+                }
+            } else if d.mix.is_some() {
+                anyhow::bail!("{at}: mix needs a groove");
+            }
+            if let Some(f) = &d.feel {
+                grooves::require(f).map_err(|e| anyhow::anyhow!("{at}: feel {e}"))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Does the style's own table say something about this role (itself or a
     /// role it plays like), not counting `default`?
     pub fn has_entry(&self, mode: &str, role: &str) -> bool {

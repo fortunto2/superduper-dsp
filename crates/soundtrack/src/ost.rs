@@ -70,6 +70,9 @@ pub struct Theme {
     /// A mood tag of the progression library: picks an entry of the key's mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mood: Option<String>,
+    /// A drum groove id (`soundtrack grooves`): replaces the style's drums.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub groove: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub motif: Vec<MotifNote>,
     /// ABC notation of the motif for people and LLMs; the degrees win.
@@ -197,6 +200,7 @@ impl OpenSoundtrack {
             chords: t.chords.clone(),
             progression: t.progression.clone(),
             mood: t.mood.clone(),
+            groove: t.groove.clone(),
             motif: t.motif.clone(),
         })
     }

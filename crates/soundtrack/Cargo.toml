@@ -1,0 +1,22 @@
+[package]
+name = "soundtrack"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Music and sound under a film: one dramaturgy Arc drives the music and the cuts. Arrangement of pooled patterns, tempo map, Grid, slot plan, fit-music / fit-cuts, MIDI and REAPER round trip. The Rust successor of tools/sdsp-score."
+
+[lib]
+name = "soundtrack"
+path = "src/lib.rs"
+
+[[bin]]
+name = "soundtrack"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+toml = "0.8"
+anyhow = "1"
+
+[dev-dependencies]

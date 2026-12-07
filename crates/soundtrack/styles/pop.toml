@@ -1,0 +1,74 @@
+# Pop: four-chord loops, a busy bass, a straight backbeat.
+# Progressions are roman numerals in the section's key: case is quality,
+# b/# alter the root against the key's own scale. One chord per bar.
+name = "pop"
+description = "four-chord pop loops, straight 8th hats, backbeat on 2 and 4"
+
+[progressions.major]
+default = [["I", "V", "vi", "IV"], ["I", "vi", "IV", "V"]]
+intro = [["I", "IV", "I", "IV"], ["vi", "IV", "I", "V"]]
+verse = [["vi", "IV", "I", "V"], ["I", "iii", "vi", "IV"]]
+chorus = [["I", "V", "vi", "IV"], ["IV", "I", "V", "vi"]]
+drop = [["vi", "IV", "I", "V"]]
+bridge = [["IV", "V", "iii", "vi"], ["ii", "IV", "V", "V"]]
+hook = [["I", "V", "vi", "IV"]]
+problem = [["vi", "iii", "IV", "IV"]]
+reveal = [["IV", "V", "I", "I"], ["I", "V", "vi", "IV"]]
+proof = [["I", "IV", "vi", "V"]]
+cta = [["IV", "V", "I", "I"]]
+build = [["IV", "IV", "V", "V"]]
+hit = [["I", "I", "I", "I"]]
+hold = [["I", "IV", "I", "I"]]
+outro = [["IV", "I", "IV", "I"]]
+
+[progressions.minor]
+default = [["i", "VI", "III", "VII"], ["i", "iv", "VI", "v"]]
+intro = [["i", "VI", "i", "VI"]]
+verse = [["i", "VI", "III", "VII"], ["i", "VII", "VI", "VII"]]
+chorus = [["VI", "VII", "i", "i"], ["i", "VI", "III", "VII"]]
+drop = [["i", "VI", "III", "VII"]]
+bridge = [["iv", "v", "VI", "VII"]]
+hook = [["i", "VI", "III", "VII"]]
+problem = [["i", "iv", "i", "iv"]]
+reveal = [["VI", "VII", "i", "i"]]
+proof = [["i", "VI", "VII", "i"]]
+cta = [["VI", "VII", "i", "i"]]
+build = [["iv", "iv", "V", "V"]]
+hit = [["i", "i", "i", "i"]]
+hold = [["i", "VI", "i", "i"]]
+outro = [["VI", "i", "VI", "i"]]
+
+# The last section of a piece ends on one of these.
+[cadences]
+major = [["V", "I"], ["IV", "I"]]
+minor = [["V", "i"], ["VII", "i"]]
+
+# Chords from the parallel mode, swapped in on the third bar of a
+# low-energy section (problem, bridge).
+[borrowed]
+major = ["iv", "bVII", "bVI"]
+minor = ["IV", "V"]
+
+[bass]
+low = [0.0]
+mid = [0.0, 2.0, 3.0]
+high = [0.0, 1.5, 2.0, 3.0, 3.5]
+approach = true
+
+[melody]
+rhythms = [[1.0, 0.5, 0.5, 1.0, 1.0], [1.5, 0.5, 1.0, 1.0], [0.5, 0.5, 1.0, 0.5, 0.5, 1.0]]
+
+[drums.low]
+kick = [0.0]
+hat = [0.0, 1.0, 2.0, 3.0]
+
+[drums.mid]
+kick = [0.0, 2.5]
+snare = [1.0, 3.0]
+hat = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5]
+
+[drums.high]
+kick = [0.0, 1.5, 2.5]
+snare = [1.0, 3.0]
+hat = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5]
+open = [3.5]

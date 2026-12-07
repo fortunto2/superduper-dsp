@@ -2,7 +2,9 @@
 
 use serde_json::{Map, Value};
 
-pub const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+pub const NAMES: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
 pub const MAJOR: [i64; 7] = [0, 2, 4, 5, 7, 9, 11];
 pub const MINOR: [i64; 7] = [0, 2, 3, 5, 7, 8, 10];
 
@@ -28,14 +30,21 @@ fn flat(name: &str) -> &str {
 /// "C#", "Eb" → pitch class.
 pub fn key_pc(name: &str) -> Result<i64, String> {
     let n = flat(name.trim());
-    NAMES.iter().position(|x| *x == n).map(|i| i as i64).ok_or_else(|| format!("unknown key «{name}»"))
+    NAMES
+        .iter()
+        .position(|x| *x == n)
+        .map(|i| i as i64)
+        .ok_or_else(|| format!("unknown key «{name}»"))
 }
 
 /// "Dm", "A#", "Cmaj7" → (root pc, minor).
 pub fn parse_chord(name: &str) -> Result<(i64, bool), String> {
     let s = name.trim();
     let mut chars = s.chars();
-    let letter = chars.next().filter(|c| ('A'..='G').contains(c)).ok_or_else(|| format!("unknown chord «{name}»"))?;
+    let letter = chars
+        .next()
+        .filter(|c| ('A'..='G').contains(c))
+        .ok_or_else(|| format!("unknown chord «{name}»"))?;
     let rest: String = chars.collect();
     let (acc, tail) = match rest.chars().next() {
         Some(c @ ('#' | 'b')) => (c.to_string(), &rest[1..]),
@@ -115,16 +124,27 @@ impl Style {
         }
     }
     pub fn list(&self, key: &str) -> Vec<String> {
-        self.raw.get(key).and_then(Value::as_array).map(|a| a.iter().map(py_str).collect()).unwrap_or_default()
+        self.raw
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|a| a.iter().map(py_str).collect())
+            .unwrap_or_default()
     }
     pub fn floats(&self, key: &str) -> Vec<f64> {
-        self.raw.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default()
+        self.raw
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_f64).collect())
+            .unwrap_or_default()
     }
     pub fn num(&self, key: &str, default: f64) -> f64 {
         self.raw.get(key).and_then(Value::as_f64).unwrap_or(default)
     }
     pub fn text(&self, key: &str, default: &str) -> String {
-        self.raw.get(key).map(py_str).unwrap_or_else(|| default.to_string())
+        self.raw
+            .get(key)
+            .map(py_str)
+            .unwrap_or_else(|| default.to_string())
     }
     pub fn flag(&self, key: &str, default: bool) -> bool {
         self.raw.get(key).map(truthy).unwrap_or(default)
@@ -147,13 +167,22 @@ impl Theme {
         scale(self.minor)
     }
     pub fn label(&self) -> String {
-        format!("{} ({}{})", self.name, NAMES[self.key as usize], if self.minor { "m" } else { "" })
+        format!(
+            "{} ({}{})",
+            self.name,
+            NAMES[self.key as usize],
+            if self.minor { "m" } else { "" }
+        )
     }
     pub fn from_value(d: &Value) -> Result<Self, String> {
         let chords = d
             .get("chords")
             .and_then(Value::as_array)
-            .map(|a| a.iter().map(|c| parse_chord(c.as_str().unwrap_or(""))).collect::<Result<Vec<_>, _>>())
+            .map(|a| {
+                a.iter()
+                    .map(|c| parse_chord(c.as_str().unwrap_or("")))
+                    .collect::<Result<Vec<_>, _>>()
+            })
             .transpose()?
             .unwrap_or_default();
         let motif = d
@@ -162,7 +191,10 @@ impl Theme {
             .map(|a| {
                 a.iter()
                     .map(|n| {
-                        (n.get("deg").and_then(Value::as_f64).unwrap_or(1.0) as i64, n.get("beats").and_then(Value::as_f64).unwrap_or(1.0))
+                        (
+                            n.get("deg").and_then(Value::as_f64).unwrap_or(1.0) as i64,
+                            n.get("beats").and_then(Value::as_f64).unwrap_or(1.0),
+                        )
                     })
                     .collect()
             })
@@ -174,7 +206,11 @@ impl Theme {
             chords,
             motif,
             style: Style::from_overrides(d.get("style").and_then(Value::as_object)),
-            name: d.get("name").and_then(Value::as_str).unwrap_or("тема").to_string(),
+            name: d
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("тема")
+                .to_string(),
         })
     }
 }

@@ -1,0 +1,19 @@
+{
+  "opensoundtrack": "0.1",
+  "summary": "A 15-second ad: a hook that sets the pulse, a reveal at full energy, a call to action that resolves and holds for the logo.",
+  "kind": "template",
+  "id": "ad-15",
+  "title": "15-second ad: hook, reveal, call to action",
+  "tempo": { "min": 90, "max": 140, "prefer": 120 },
+  "length_targets": [15, 30],
+  "sections": [
+    { "id": "hook", "role": "hook", "bars": 2, "energy": 0.7, "layers": ["harmony", "bass", "drums"], "slots": { "count": 2 } },
+    { "id": "reveal", "role": "reveal", "bars": 4, "energy": 1.0, "layers": ["harmony", "bass", "melody", "drums"], "slots": { "count": 4, "hits": [0] } },
+    { "id": "cta", "role": "cta", "bars": 2, "energy": 0.6, "layers": ["harmony", "bass", "melody"], "slots": { "count": 1, "hold": [0] } }
+  ],
+  "marks": [
+    { "name": "reveal", "section": "reveal", "bar": 0 },
+    { "name": "logo", "section": "cta", "bar": 0 },
+    { "name": "end_card", "at": "end" }
+  ]
+}

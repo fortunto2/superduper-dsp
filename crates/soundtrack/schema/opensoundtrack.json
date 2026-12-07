@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/superduperai/superduper-dsp/crates/soundtrack/schema/opensoundtrack.json",
+  "title": "OpenSoundtrack 0.1",
+  "description": "A brand's whole sound in one file: identity, music themes, the arc. Every object accepts unknown keys; readers keep them untouched. Minor versions add optional fields, a major version renames or removes.",
+  "type": "object",
+  "required": ["opensoundtrack", "identity", "themes"],
+  "additionalProperties": true,
+  "properties": {
+    "opensoundtrack": { "type": "string", "pattern": "^0\\.[0-9]+$" },
+    "summary": { "type": "string", "description": "One natural-language line, at most 80 words, no seed or version: read it first." },
+    "kind": { "type": "string", "const": "brand" },
+    "identity": { "$ref": "#/$defs/identity" },
+    "themes": { "type": "array", "items": { "$ref": "#/$defs/theme" } },
+    "arc": { "$ref": "#/$defs/arc" },
+    "extensions": {
+      "type": "object",
+      "description": "Engine data by engine name: extensions.sdsp, extensions.fm1, extensions.reaper.",
+      "additionalProperties": { "type": "object" }
+    }
+  },
+  "$defs": {
+    "key": { "type": "string", "pattern": "^[A-G](#|b)?$" },
+    "mode": { "type": "string", "description": "major | minor (open string)" },
+    "identity": {
+      "type": "object",
+      "required": ["name", "key_family"],
+      "additionalProperties": true,
+      "properties": {
+        "name": { "type": "string" },
+        "key_family": {
+          "type": "object",
+          "required": ["tonic", "mode"],
+          "additionalProperties": true,
+          "properties": {
+            "tonic": { "$ref": "#/$defs/key" },
+            "mode": { "$ref": "#/$defs/mode" },
+            "lock": { "type": "boolean", "description": "Themes and external tracks must sit in this key or its relative major/minor." }
+          }
+        },
+        "rhythm_cell": { "type": "array", "items": { "type": "number", "exclusiveMinimum": 0 } },
+        "palette": {
+          "type": "object",
+          "description": "Role (lead, bass, pad, drums, …) → renderer bindings.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "sdsp": { "type": "object", "description": "{instrument, preset}: a SuperDuper DSP instrument" },
+              "gm": { "type": "object", "description": "{program}: General MIDI, 0-based" },
+              "clap": { "type": "object", "description": "{id, preset?}: any CLAP plugin" }
+            }
+          }
+        },
+        "loudness": { "type": "object", "description": "Destination → integrated LUFS", "additionalProperties": { "type": "number" } }
+      }
+    },
+    "theme": {
+      "type": "object",
+      "required": ["name", "key", "mode"],
+      "additionalProperties": true,
+      "properties": {
+        "name": { "type": "string" },
+        "key": { "$ref": "#/$defs/key" },
+        "mode": { "$ref": "#/$defs/mode" },
+        "bpm": { "type": "number", "minimum": 40, "maximum": 200 },
+        "bpm_label": { "type": "string" },
+        "chords": { "type": "array", "items": { "type": "string" } },
+        "motif": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["deg"],
+            "additionalProperties": true,
+            "properties": { "deg": { "type": "integer" }, "beats": { "type": "number", "exclusiveMinimum": 0 } }
+          }
+        },
+        "abc": { "type": "string", "description": "ABC notation body of the motif; the degrees win on conflict." },
+        "style": { "description": "A style id (pop, cinematic, lofi) or sdsp-score style overrides." },
+        "tags": { "type": "array", "items": { "type": "string" }, "description": "Emotion tags, open strings." }
+      }
+    },
+    "arc": {
+      "type": "object",
+      "required": ["opensoundtrack", "id", "tempo", "sections"],
+      "additionalProperties": true,
+      "properties": {
+        "opensoundtrack": { "type": "string" },
+        "summary": { "type": "string" },
+        "kind": { "type": "string", "description": "template | arc" },
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "tempo": {
+          "type": "object",
+          "required": ["min", "max", "prefer"],
+          "properties": { "min": { "type": "number" }, "max": { "type": "number" }, "prefer": { "type": "number" } }
+        },
+        "length_targets": { "type": "array", "items": { "type": "number", "exclusiveMinimum": 0 } },
+        "sections": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "role", "bars", "energy"],
+            "additionalProperties": true,
+            "properties": {
+              "id": { "type": "string" },
+              "role": { "type": "string", "description": "Open string; known: intro verse chorus drop bridge outro hook problem reveal proof cta build hit hold card talk view" },
+              "bars": { "type": "integer", "minimum": 1 },
+              "energy": { "type": "number", "minimum": 0, "maximum": 1.2 },
+              "energy_label": { "type": "string" },
+              "layers": { "type": "array", "items": { "type": "string" } },
+              "key_move": { "type": "integer" },
+              "slots": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "count": { "type": "integer", "minimum": 1 },
+                  "hold": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+                  "hits": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
+                }
+              }
+            }
+          }
+        },
+        "marks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "additionalProperties": true,
+            "properties": { "name": { "type": "string" }, "section": { "type": "string" }, "bar": { "type": "integer" }, "at": { "type": "string" } }
+          }
+        }
+      }
+    }
+  }
+}

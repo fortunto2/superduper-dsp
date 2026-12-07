@@ -1,0 +1,67 @@
+# Cinematic: slow harmonic rhythm, modal colour, taiko-like low drums.
+name = "cinematic"
+description = "modal, slow-moving harmony, low toms and sparse hits"
+
+[progressions.major]
+default = [["I", "IV", "vi", "V"], ["I", "bVII", "IV", "I"]]
+intro = [["I", "I", "IV", "IV"]]
+hook = [["I", "bVII", "IV", "I"]]
+problem = [["vi", "IV", "vi", "IV"]]
+reveal = [["IV", "V", "vi", "I"], ["bVI", "bVII", "I", "I"]]
+proof = [["I", "V", "vi", "IV"]]
+cta = [["IV", "V", "I", "I"]]
+verse = [["vi", "IV", "I", "V"]]
+chorus = [["I", "V", "vi", "IV"]]
+drop = [["bVI", "bVII", "I", "I"]]
+bridge = [["iv", "iv", "I", "I"]]
+build = [["IV", "IV", "V", "V"]]
+hit = [["I", "I", "I", "I"]]
+hold = [["I", "I", "IV", "I"]]
+outro = [["IV", "IV", "I", "I"]]
+
+[progressions.minor]
+default = [["i", "VI", "VII", "i"], ["i", "iv", "VI", "V"]]
+intro = [["i", "i", "VI", "VI"]]
+hook = [["i", "VI", "VII", "i"]]
+problem = [["i", "iv", "i", "iv"]]
+reveal = [["VI", "VII", "i", "i"], ["iv", "V", "i", "i"]]
+proof = [["i", "III", "VII", "VI"]]
+cta = [["VI", "VII", "i", "i"]]
+verse = [["i", "VI", "III", "VII"]]
+chorus = [["VI", "III", "VII", "i"]]
+drop = [["i", "VI", "VII", "V"]]
+bridge = [["iv", "VI", "iv", "V"]]
+build = [["iv", "iv", "V", "V"]]
+hit = [["i", "i", "i", "i"]]
+hold = [["i", "i", "VI", "i"]]
+outro = [["VI", "VI", "i", "i"]]
+
+[cadences]
+major = [["IV", "I"], ["bVII", "I"]]
+minor = [["V", "i"], ["VI", "i"]]
+
+[borrowed]
+major = ["iv", "bVI"]
+minor = ["IV"]
+
+[bass]
+low = [0.0]
+mid = [0.0, 2.0]
+high = [0.0, 0.75, 2.0, 3.0]
+approach = false
+
+[melody]
+rhythms = [[2.0, 1.0, 1.0], [1.5, 0.5, 2.0], [1.0, 1.0, 2.0]]
+
+[drums.low]
+tom = [0.0]
+
+[drums.mid]
+kick = [0.0, 2.0]
+tom = [3.0, 3.5]
+
+[drums.high]
+kick = [0.0, 1.5, 2.0]
+snare = [3.0]
+tom = [2.5, 3.25, 3.5]
+crash = [0.0]

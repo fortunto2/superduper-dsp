@@ -1,0 +1,20 @@
+{
+  "opensoundtrack": "0.1",
+  "summary": "A 60-second reel in song form: intro, verse, chorus, a drop at peak energy, a short outro. Cuts quicken as energy rises.",
+  "kind": "template",
+  "id": "reel-60",
+  "title": "60-second reel: verse, chorus, drop",
+  "tempo": { "min": 100, "max": 140, "prefer": 128 },
+  "length_targets": [60, 30, 120],
+  "sections": [
+    { "id": "intro", "role": "intro", "bars": 4, "energy": 0.4, "layers": ["harmony", "bass"] },
+    { "id": "verse", "role": "verse", "bars": 8, "energy": 0.6, "layers": ["harmony", "bass", "melody", "drums"] },
+    { "id": "chorus", "role": "chorus", "bars": 8, "energy": 0.9, "layers": ["harmony", "bass", "melody", "drums"] },
+    { "id": "drop", "role": "drop", "bars": 8, "energy": 1.0, "layers": ["harmony", "bass", "drums"], "slots": { "hits": [0] } },
+    { "id": "outro", "role": "outro", "bars": 4, "energy": 0.4, "layers": ["harmony", "bass", "melody"], "slots": { "count": 1, "hold": [0] } }
+  ],
+  "marks": [
+    { "name": "drop", "section": "drop", "bar": 0 },
+    { "name": "end_card", "at": "end" }
+  ]
+}

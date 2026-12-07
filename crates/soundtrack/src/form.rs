@@ -12,7 +12,8 @@ use crate::legacy::pyrand::round_n;
 
 pub const SONG_KINDS: [&str; 5] = ["intro", "verse", "chorus", "bridge", "outro"];
 pub const FILM_KINDS: [&str; 3] = ["card", "talk", "view"];
-pub const DEFAULT_FORM: &str = "intro:8,verse:16,chorus:16,verse:16,chorus:16,bridge:8,chorus:16,outro:8";
+pub const DEFAULT_FORM: &str =
+    "intro:8,verse:16,chorus:16,verse:16,chorus:16,bridge:8,chorus:16,outro:8";
 pub const BPM_RANGE: (f64, f64) = (40.0, 200.0);
 
 fn is_zero_f(x: &f64) -> bool {
@@ -47,7 +48,16 @@ pub struct FormSection {
 
 impl FormSection {
     pub fn new(start: f64, end: f64, kind: &str, name: &str) -> Self {
-        FormSection { start, end, kind: kind.into(), name: name.into(), bars: 0, bpm: 0.0, theme: 1, extra: Map::new() }
+        FormSection {
+            start,
+            end,
+            kind: kind.into(),
+            name: name.into(),
+            bars: 0,
+            bpm: 0.0,
+            theme: 1,
+            extra: Map::new(),
+        }
     }
 }
 
@@ -87,12 +97,15 @@ pub struct Form {
 
 impl Form {
     pub fn is_song(&self) -> bool {
-        self.sections.iter().all(|s| SONG_KINDS.contains(&s.kind.as_str()))
+        self.sections
+            .iter()
+            .all(|s| SONG_KINDS.contains(&s.kind.as_str()))
     }
 
     pub fn load(path: &std::path::Path) -> anyhow::Result<Form> {
         let text = std::fs::read_to_string(path)?;
-        let mut f: Form = serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
+        let mut f: Form =
+            serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
         if f.sections.is_empty() {
             anyhow::bail!("{}: the form has no sections", path.display());
         }
@@ -138,9 +151,15 @@ pub fn parse_spec(spec: &str) -> anyhow::Result<Vec<(String, u32)>> {
         let (kind, bars) = part.split_once(':').unwrap_or((part, ""));
         let kind = kind.trim().to_lowercase();
         if !SONG_KINDS.contains(&kind.as_str()) {
-            anyhow::bail!("--form: unknown section «{kind}» (known: {})", SONG_KINDS.join(", "));
+            anyhow::bail!(
+                "--form: unknown section «{kind}» (known: {})",
+                SONG_KINDS.join(", ")
+            );
         }
-        let n: i64 = bars.trim().parse().map_err(|_| anyhow::anyhow!("--form: «{part}» needs bars, «verse:16»"))?;
+        let n: i64 = bars
+            .trim()
+            .parse()
+            .map_err(|_| anyhow::anyhow!("--form: «{part}» needs bars, «verse:16»"))?;
         if n <= 0 || n % 4 != 0 {
             anyhow::bail!("--form: «{part}» bars must be a multiple of 4");
         }
@@ -167,11 +186,18 @@ pub fn form_tempo_factor(kind: &str, factors: Option<&Map<String, Value>>) -> f6
 }
 
 pub fn tempo_of(kind: &str, bpm: f64, factors: Option<&Map<String, Value>>) -> anyhow::Result<f64> {
-    check_bpm(round_n(bpm * form_tempo_factor(kind, factors), 2), &format!("section {kind}"))
+    check_bpm(
+        round_n(bpm * form_tempo_factor(kind, factors), 2),
+        &format!("section {kind}"),
+    )
 }
 
 /// Sections on the time line, each at its own tempo; names count repeats.
-pub fn song_form(spec: &[(String, u32)], bpm: f64, factors: Option<&Map<String, Value>>) -> anyhow::Result<Form> {
+pub fn song_form(
+    spec: &[(String, u32)],
+    bpm: f64,
+    factors: Option<&Map<String, Value>>,
+) -> anyhow::Result<Form> {
     check_bpm(bpm, "theme")?;
     let mut t = 0.0;
     let mut secs = Vec::new();
@@ -196,19 +222,46 @@ pub fn song_form(spec: &[(String, u32)], bpm: f64, factors: Option<&Map<String, 
         t = end;
     }
     let cuts = secs.iter().skip(1).map(|s| s.start).collect();
-    Ok(Form { length: round_n(t, 4), sections: secs, cuts, ..Default::default() })
+    Ok(Form {
+        length: round_n(t, 4),
+        sections: secs,
+        cuts,
+        ..Default::default()
+    })
 }
 
 /// The default form scaled to `seconds` (port of sdsp-score `spec_for_length`).
-pub fn spec_for_length(seconds: f64, bpm: f64, factors: Option<&Map<String, Value>>) -> anyhow::Result<Vec<(String, u32)>> {
+pub fn spec_for_length(
+    seconds: f64,
+    bpm: f64,
+    factors: Option<&Map<String, Value>>,
+) -> anyhow::Result<Vec<(String, u32)>> {
     if seconds < 20.0 {
         anyhow::bail!("--length {seconds}: no form shorter than 20 s");
     }
-    let sp = |v: &[(&str, u32)]| v.iter().map(|(k, b)| (k.to_string(), *b)).collect::<Vec<_>>();
+    let sp = |v: &[(&str, u32)]| {
+        v.iter()
+            .map(|(k, b)| (k.to_string(), *b))
+            .collect::<Vec<_>>()
+    };
     let templates = [
         parse_spec(DEFAULT_FORM)?,
-        sp(&[("intro", 8), ("verse", 16), ("chorus", 16), ("bridge", 8), ("chorus", 16), ("outro", 8)]),
-        sp(&[("intro", 4), ("verse", 8), ("chorus", 8), ("verse", 8), ("chorus", 8), ("outro", 4)]),
+        sp(&[
+            ("intro", 8),
+            ("verse", 16),
+            ("chorus", 16),
+            ("bridge", 8),
+            ("chorus", 16),
+            ("outro", 8),
+        ]),
+        sp(&[
+            ("intro", 4),
+            ("verse", 8),
+            ("chorus", 8),
+            ("verse", 8),
+            ("chorus", 8),
+            ("outro", 4),
+        ]),
         sp(&[("intro", 4), ("verse", 8), ("chorus", 8), ("outro", 4)]),
     ];
     let secs = |s: &[(String, u32)]| song_form(s, bpm, factors).map(|f| f.length);
@@ -224,9 +277,21 @@ pub fn spec_for_length(seconds: f64, bpm: f64, factors: Option<&Map<String, Valu
         return Ok(sp(&[("intro", 4), ("chorus", 4), ("outro", 4)]));
     };
     let scale = seconds / secs(&tpl)?;
-    let mut spv: Vec<(String, u32)> =
-        tpl.iter().map(|(k, b)| (k.clone(), ((*b as f64 * scale / 4.0).round_ties_even() as u32 * 4).max(4))).collect();
-    let grow: Vec<usize> = spv.iter().enumerate().filter(|(_, (k, _))| k == "chorus" || k == "verse").map(|(i, _)| i).collect();
+    let mut spv: Vec<(String, u32)> = tpl
+        .iter()
+        .map(|(k, b)| {
+            (
+                k.clone(),
+                ((*b as f64 * scale / 4.0).round_ties_even() as u32 * 4).max(4),
+            )
+        })
+        .collect();
+    let grow: Vec<usize> = spv
+        .iter()
+        .enumerate()
+        .filter(|(_, (k, _))| k == "chorus" || k == "verse")
+        .map(|(i, _)| i)
+        .collect();
     for step in 0..64 {
         let cur = secs(&spv)?;
         let total: u32 = spv.iter().map(|(_, b)| b).sum();

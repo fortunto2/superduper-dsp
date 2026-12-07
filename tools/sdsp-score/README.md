@@ -1,4 +1,15 @@
-# sdsp-score
+# sdsp-score → `soundtrack`
+
+> **Renamed.** The arranger lives on as **`soundtrack`** (`crates/soundtrack`,
+> `cargo run -p soundtrack -- arrange theme.json --form … --out out/`). The
+> Rust `arrange` core is held to this one note for note by the parity fixtures
+> (`scripts/parity_fixtures.py` writes them, `tests/test_parity.py` re-runs the
+> Python against them, `crates/soundtrack/tests/parity.rs` runs the Rust).
+> `soundtrack` adds the rest of the music-first tool: templates, grid, cut
+> plan, fit-music, fit-cuts, layered generation, REAPER and MIDI
+> ([docs/open-soundtrack.md](../../docs/open-soundtrack.md)). This tool stays
+> for what is not ported yet (stems, mix, check, fit, drum audio) and prints
+> a deprecation line on every run.
 
 A theme becomes an arranged piece played on SuperDuper DSP instruments,
 headless: no REAPER, no film needed. Out come `score.mid` (a track per part),

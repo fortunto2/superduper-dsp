@@ -1,0 +1,21 @@
+{
+  "opensoundtrack": "0.1",
+  "summary": "A 30-second ad in five beats: hook, problem (thinner, darker), reveal at full energy, proof that keeps the drive, call to action resolving for the logo.",
+  "kind": "template",
+  "id": "ad-30",
+  "title": "30-second ad: hook, problem, reveal, proof, call to action",
+  "tempo": { "min": 90, "max": 140, "prefer": 120 },
+  "length_targets": [30, 60],
+  "sections": [
+    { "id": "hook", "role": "hook", "bars": 2, "energy": 0.7, "layers": ["harmony", "bass", "drums"], "slots": { "count": 2 } },
+    { "id": "problem", "role": "problem", "bars": 4, "energy": 0.45, "layers": ["harmony", "bass"], "slots": { "count": 2 } },
+    { "id": "reveal", "role": "reveal", "bars": 4, "energy": 1.0, "layers": ["harmony", "bass", "melody", "drums"], "slots": { "count": 4, "hits": [0] } },
+    { "id": "proof", "role": "proof", "bars": 4, "energy": 0.8, "layers": ["harmony", "bass", "melody", "drums"], "slots": { "count": 4 } },
+    { "id": "cta", "role": "cta", "bars": 2, "energy": 0.6, "layers": ["harmony", "bass", "melody"], "slots": { "count": 1, "hold": [0] } }
+  ],
+  "marks": [
+    { "name": "reveal", "section": "reveal", "bar": 0 },
+    { "name": "logo", "section": "cta", "bar": 0 },
+    { "name": "end_card", "at": "end" }
+  ]
+}

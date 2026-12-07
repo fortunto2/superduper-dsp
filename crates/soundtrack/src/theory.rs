@@ -1,0 +1,166 @@
+//! Keys, scale degrees, roman-numeral chords. Music is stored in degrees of
+//! the section's key, so a key change moves every pitched layer together.
+
+use serde::{Deserialize, Serialize};
+
+use crate::legacy::theme::{key_pc, MAJOR, MINOR, NAMES};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Key {
+    pub tonic: String,
+    /// "major" | "minor" (open string; unknown modes read as major).
+    pub mode: String,
+}
+
+impl Key {
+    pub fn new(tonic: &str, mode: &str) -> Self {
+        Key {
+            tonic: tonic.into(),
+            mode: mode.into(),
+        }
+    }
+    pub fn pc(&self) -> i32 {
+        key_pc(&self.tonic).unwrap_or(0) as i32
+    }
+    pub fn minor(&self) -> bool {
+        self.mode == "minor"
+    }
+    pub fn scale(&self) -> [i32; 7] {
+        let s = if self.minor() { MINOR } else { MAJOR };
+        s.map(|x| x as i32)
+    }
+    pub fn label(&self) -> String {
+        format!("{} {}", self.tonic, self.mode)
+    }
+    /// The key `semis` semitones away, same mode.
+    pub fn moved(&self, semis: i32) -> Key {
+        Key {
+            tonic: NAMES[(self.pc() + semis).rem_euclid(12) as usize].into(),
+            mode: self.mode.clone(),
+        }
+    }
+    /// Semitones of a signed scale degree (1 = tonic, 8 = octave, 0 = the 7th below).
+    pub fn degree_semis(&self, deg: i32) -> i32 {
+        let (o, r) = ((deg - 1).div_euclid(7), (deg - 1).rem_euclid(7));
+        12 * o + self.scale()[r as usize]
+    }
+    /// Nearest degree + accidental for a pitch relative to a tonic MIDI note.
+    /// An out-of-scale pitch is kept as degree + accidental, never rounded away.
+    pub fn to_degree(&self, semis_from_tonic: i32) -> (i32, i32) {
+        let (o, r) = (
+            semis_from_tonic.div_euclid(12),
+            semis_from_tonic.rem_euclid(12),
+        );
+        let sc = self.scale();
+        if let Some(i) = sc.iter().position(|&x| x == r) {
+            return (7 * o + i as i32 + 1, 0);
+        }
+        // below the next scale tone → sharpen the lower one (raised 7th, #4)
+        let i = sc.iter().rposition(|&x| x < r).unwrap_or(0);
+        (7 * o + i as i32 + 1, r - sc[i])
+    }
+}
+
+/// A chord as a roman numeral in the key: case = quality, `b`/`#` = altered root.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Roman {
+    pub degree: i32,
+    pub acc: i32,
+    pub minor: bool,
+    pub dim: bool,
+}
+
+const NUMERALS: [&str; 7] = ["I", "II", "III", "IV", "V", "VI", "VII"];
+
+pub fn parse_roman(s: &str) -> Result<Roman, String> {
+    let mut t = s.trim();
+    let mut acc = 0;
+    while let Some(c) = t.chars().next() {
+        match c {
+            'b' if t.len() > 1 && t[1..].starts_with(|c: char| "IViv".contains(c)) => acc -= 1,
+            '#' => acc += 1,
+            _ => break,
+        }
+        t = &t[1..];
+    }
+    let dim = t.ends_with('°') || t.ends_with("dim") || t.ends_with('o');
+    let core: String = t.chars().take_while(|c| "IViv".contains(*c)).collect();
+    if core.is_empty() {
+        return Err(format!("not a roman numeral: «{s}»"));
+    }
+    let up = core.to_uppercase();
+    let degree = NUMERALS
+        .iter()
+        .position(|n| *n == up)
+        .ok_or_else(|| format!("not a roman numeral: «{s}»"))? as i32
+        + 1;
+    let minor = core.chars().all(|c| c.is_lowercase());
+    Ok(Roman {
+        degree,
+        acc,
+        minor,
+        dim,
+    })
+}
+
+impl Roman {
+    pub fn root_pc(&self, key: &Key) -> i32 {
+        (key.pc() + key.degree_semis(self.degree) + self.acc).rem_euclid(12)
+    }
+    /// Pitch classes of the triad.
+    pub fn pcs(&self, key: &Key) -> [i32; 3] {
+        let r = self.root_pc(key);
+        let third = if self.minor || self.dim { 3 } else { 4 };
+        let fifth = if self.dim { 6 } else { 7 };
+        [r, (r + third) % 12, (r + fifth) % 12]
+    }
+    pub fn name(&self, key: &Key) -> String {
+        let q = if self.dim {
+            "dim"
+        } else if self.minor {
+            "m"
+        } else {
+            ""
+        };
+        format!("{}{q}", NAMES[self.root_pc(key) as usize])
+    }
+    /// Function label for agents: tonic / subdominant / dominant / colour.
+    pub fn label(&self) -> &'static str {
+        match (self.degree, self.acc) {
+            (1, 0) => "tonic",
+            (4, 0) | (2, 0) => "subdominant",
+            (5, 0) | (7, 0) => "dominant",
+            (6, 0) | (3, 0) => "tonic substitute",
+            _ => "borrowed",
+        }
+    }
+    pub fn to_string_in(&self) -> String {
+        let acc = if self.acc < 0 {
+            "b".repeat((-self.acc) as usize)
+        } else {
+            "#".repeat(self.acc as usize)
+        };
+        let n = NUMERALS[(self.degree - 1) as usize];
+        let n = if self.minor || self.dim {
+            n.to_lowercase()
+        } else {
+            n.to_string()
+        };
+        format!("{acc}{n}{}", if self.dim { "°" } else { "" })
+    }
+}
+
+/// A chord name ("Dm", "A#") in a key → its roman numeral.
+pub fn roman_of_name(name: &str, key: &Key) -> Result<String, String> {
+    let (root, minor) = crate::legacy::theme::parse_chord(name)?;
+    let rel = (root as i32 - key.pc()).rem_euclid(12);
+    let (deg, acc) = key.to_degree(rel);
+    let deg = (deg - 1).rem_euclid(7) + 1;
+    let r = Roman {
+        degree: deg,
+        acc,
+        minor,
+        dim: false,
+    };
+    Ok(r.to_string_in())
+}

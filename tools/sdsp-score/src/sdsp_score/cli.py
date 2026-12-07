@@ -211,8 +211,15 @@ def run(a, cmd: str) -> int:
     return 1 if res["gaps"] else 0
 
 
+DEPRECATED = (
+    "sdsp-score is now `soundtrack` (crates/soundtrack): `soundtrack arrange` runs this arranger note for note; "
+    "stems, mix, check and fit still run here until they are ported"
+)
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    print(DEPRECATED, file=sys.stderr)
     if argv[:1] == ["check"]:
         if len(argv) != 2 or not (Path(argv[1]) / "score.json").exists():
             print("UNKNOWN — sdsp-score check <out>: нужна папка рендера со score.json", file=sys.stderr)

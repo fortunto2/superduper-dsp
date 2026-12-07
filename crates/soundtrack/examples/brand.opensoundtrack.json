@@ -1,0 +1,39 @@
+{
+  "opensoundtrack": "0.1",
+  "summary": "The sound of Example Co: key family D minor (locked), 2 themes: main (D minor), bright (F major); arc ad-15.",
+  "kind": "brand",
+  "identity": {
+    "name": "Example Co",
+    "key_family": { "tonic": "D", "mode": "minor", "lock": true },
+    "rhythm_cell": [1, 0.5, 0.5, 2],
+    "palette": {
+      "lead": { "sdsp": { "instrument": "wave", "preset": 14 }, "gm": { "program": 73 } },
+      "bass": { "sdsp": { "instrument": "wave", "preset": 3 }, "gm": { "program": 38 } },
+      "pad": { "sdsp": { "instrument": "pad", "preset": 9 }, "gm": { "program": 89 }, "clap": { "id": "co.superduperai.pad" } },
+      "drums": { "sdsp": { "instrument": "drum", "kit": "kshmr" } }
+    },
+    "loudness": { "web": -14, "broadcast": -23, "social": -14 }
+  },
+  "themes": [
+    {
+      "name": "main",
+      "key": "D",
+      "mode": "minor",
+      "bpm": 120,
+      "motif": [{ "deg": 1, "beats": 1 }, { "deg": 3, "beats": 0.5 }, { "deg": 4, "beats": 0.5 }, { "deg": 5, "beats": 2 }],
+      "abc": "D F G A2",
+      "style": "pop",
+      "tags": ["confident", "warm"]
+    },
+    {
+      "name": "bright",
+      "key": "F",
+      "mode": "major",
+      "bpm": 124,
+      "motif": [{ "deg": 5, "beats": 1 }, { "deg": 3, "beats": 1 }, { "deg": 1, "beats": 2 }],
+      "style": "pop",
+      "tags": ["playful"]
+    }
+  ],
+  "extensions": { "sdsp": { "kit": "kshmr" } }
+}

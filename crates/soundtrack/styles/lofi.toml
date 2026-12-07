@@ -1,0 +1,69 @@
+# Lo-fi: seventh-flavoured loops, lazy bass, swung hats.
+name = "lofi"
+description = "jazzy ii-V loops, laid-back kick and snare, swung hats"
+
+[progressions.major]
+default = [["ii", "V", "I", "vi"], ["IV", "iii", "ii", "I"]]
+intro = [["IV", "iii", "ii", "I"]]
+verse = [["ii", "V", "I", "vi"]]
+chorus = [["IV", "V", "iii", "vi"]]
+drop = [["ii", "V", "I", "I"]]
+bridge = [["iv", "bVII", "I", "I"]]
+hook = [["ii", "V", "I", "vi"]]
+problem = [["vi", "ii", "vi", "ii"]]
+reveal = [["IV", "V", "I", "I"]]
+proof = [["ii", "V", "I", "IV"]]
+cta = [["ii", "V", "I", "I"]]
+build = [["ii", "ii", "V", "V"]]
+hit = [["I", "I", "I", "I"]]
+hold = [["I", "IV", "I", "I"]]
+outro = [["IV", "iv", "I", "I"]]
+
+[progressions.minor]
+default = [["i", "iv", "VII", "III"], ["i", "VI", "iv", "v"]]
+intro = [["i", "iv", "i", "iv"]]
+verse = [["i", "iv", "VII", "III"]]
+chorus = [["VI", "iv", "i", "v"]]
+drop = [["i", "iv", "VII", "III"]]
+bridge = [["iv", "v", "VI", "VII"]]
+hook = [["i", "iv", "VII", "III"]]
+problem = [["i", "iv", "i", "iv"]]
+reveal = [["VI", "VII", "i", "i"]]
+proof = [["i", "VI", "iv", "v"]]
+cta = [["iv", "v", "i", "i"]]
+build = [["iv", "iv", "v", "v"]]
+hit = [["i", "i", "i", "i"]]
+hold = [["i", "iv", "i", "i"]]
+outro = [["iv", "iv", "i", "i"]]
+
+[cadences]
+major = [["ii", "V"], ["IV", "I"]]
+minor = [["iv", "i"], ["v", "i"]]
+
+[borrowed]
+major = ["iv", "bVII"]
+minor = ["IV"]
+
+[bass]
+low = [0.0]
+mid = [0.0, 2.5]
+high = [0.0, 1.5, 2.5, 3.5]
+approach = true
+
+[melody]
+rhythms = [[1.5, 0.5, 1.0, 1.0], [0.5, 1.0, 0.5, 2.0], [1.0, 0.5, 1.5, 1.0]]
+
+[drums.low]
+kick = [0.0]
+hat = [0.0, 2.0]
+
+[drums.mid]
+kick = [0.0, 2.75]
+snare = [1.0, 3.0]
+hat = [0.0, 0.66, 1.0, 1.66, 2.0, 2.66, 3.0, 3.66]
+
+[drums.high]
+kick = [0.0, 1.75, 2.75]
+snare = [1.0, 3.0]
+hat = [0.0, 0.66, 1.0, 1.66, 2.0, 2.66, 3.0, 3.66]
+open = [3.66]

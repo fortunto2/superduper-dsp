@@ -132,6 +132,9 @@ mod tests {
         // python3 -c "import random; r=random.Random(7); print([r.random() for _ in range(3)])"
         let mut r = PyRandom::new(7);
         let got: Vec<f64> = (0..3).map(|_| r.random()).collect();
-        assert_eq!(got, vec![0.32383276483316237, 0.15084917392450192, 0.6509344730398537]);
+        assert_eq!(
+            got,
+            vec![0.32383276483316237, 0.15084917392450192, 0.6509344730398537]
+        );
     }
 }

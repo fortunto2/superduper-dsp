@@ -4,6 +4,7 @@
 
 pub mod arrange;
 pub mod drums;
+pub mod midi;
 pub mod music;
 pub mod pyrand;
 pub mod theme;

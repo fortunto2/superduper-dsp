@@ -1,0 +1,19 @@
+{
+  "opensoundtrack": "0.1",
+  "summary": "A product reveal: a build that rises, one hit bar where the product appears, a hold that lets the image sit.",
+  "kind": "template",
+  "id": "product-reveal",
+  "title": "Product reveal: build, hit, hold",
+  "tempo": { "min": 90, "max": 140, "prefer": 120 },
+  "length_targets": [15, 30],
+  "sections": [
+    { "id": "build", "role": "build", "bars": 4, "energy": 0.7, "layers": ["harmony", "bass", "drums"], "slots": { "count": 4 } },
+    { "id": "hit", "role": "hit", "bars": 1, "energy": 1.0, "layers": ["harmony", "bass", "melody", "drums"], "slots": { "count": 1, "hits": [0] } },
+    { "id": "hold", "role": "hold", "bars": 3, "energy": 0.5, "layers": ["harmony", "melody"], "slots": { "count": 1, "hold": [0] } }
+  ],
+  "marks": [
+    { "name": "reveal", "section": "hit", "bar": 0 },
+    { "name": "logo", "section": "hold", "bar": 0 },
+    { "name": "end_card", "at": "end" }
+  ]
+}

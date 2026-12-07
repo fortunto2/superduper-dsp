@@ -164,3 +164,56 @@ pub fn roman_of_name(name: &str, key: &Key) -> Result<String, String> {
     };
     Ok(r.to_string_in())
 }
+
+/// The key a set of notes is most likely in (Krumhansl–Kessler profiles,
+/// durations as weights). `None` when there are no pitched notes.
+pub fn estimate_key(notes: &[(i32, f64)]) -> Option<Key> {
+    const MAJ: [f64; 12] = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+    const MIN: [f64; 12] = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+    const NAMES: [&str; 12] = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+    let mut h = [0.0f64; 12];
+    for &(p, d) in notes {
+        h[p.rem_euclid(12) as usize] += d.max(0.0);
+    }
+    if h.iter().sum::<f64>() <= 0.0 {
+        return None;
+    }
+    let corr = |prof: &[f64; 12], t: usize| {
+        let mx = h.iter().sum::<f64>() / 12.0;
+        let my = prof.iter().sum::<f64>() / 12.0;
+        let (mut n, mut a, mut b) = (0.0, 0.0, 0.0);
+        for i in 0..12 {
+            let x = h[(i + t) % 12] - mx;
+            let y = prof[i] - my;
+            n += x * y;
+            a += x * x;
+            b += y * y;
+        }
+        n / (a * b).sqrt().max(1e-12)
+    };
+    let mut best = (f64::MIN, 0, "major");
+    for t in 0..12 {
+        for (prof, mode) in [(&MAJ, "major"), (&MIN, "minor")] {
+            let c = corr(prof, t);
+            if c > best.0 {
+                best = (c, t, mode);
+            }
+        }
+    }
+    Some(Key::new(NAMES[best.1], best.2))
+}
+
+#[cfg(test)]
+mod estimate_tests {
+    use super::*;
+    #[test]
+    fn a_minor_scale_and_triads_read_as_a_minor_and_c_major_as_c() {
+        let am: Vec<(i32, f64)> = [57, 60, 64, 57, 60, 64, 69, 62, 65, 69, 64, 68, 71, 57].iter().map(|p| (*p, 1.0)).collect();
+        let k = estimate_key(&am).unwrap();
+        assert_eq!((k.tonic.as_str(), k.mode.as_str()), ("A", "minor"));
+        let c: Vec<(i32, f64)> = [60, 64, 67, 60, 65, 69, 67, 71, 74, 60, 64, 67].iter().map(|p| (*p, 1.0)).collect();
+        let k = estimate_key(&c).unwrap();
+        assert_eq!((k.tonic.as_str(), k.mode.as_str()), ("C", "major"));
+        assert!(estimate_key(&[]).is_none());
+    }
+}

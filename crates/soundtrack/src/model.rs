@@ -352,9 +352,10 @@ pub struct RNote {
 /// Where each layer's tonic sits (MIDI) before the key's pitch class is added.
 pub fn layer_base(layer: &str) -> i32 {
     match layer {
-        "bass" => 36,
-        "harmony" => 48,
-        "melody" => 60,
+        "bass" | "drone" | "acid" => 36,
+        "harmony" | "accomp" => 48,
+        "melody" | "counter" | "stab" => 60,
+        "arp" => 72,
         _ => 60,
     }
 }

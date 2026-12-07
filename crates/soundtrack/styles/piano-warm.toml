@@ -1,0 +1,108 @@
+# Piano, warm: classical voice-leading, a piano left hand in broken chords,
+# strings underneath, no drums. For calm, human films.
+name = "piano-warm"
+description = "classical and warm: piano with Alberti accompaniment, strings, a room, cadences that resolve; no drums"
+
+[progressions.major]
+default = [["I", "vi", "IV", "V"], ["I", "IV", "V", "I"]]
+intro = [["I", "IV", "I", "V"]]
+verse = [["I", "vi", "ii", "V"], ["I", "iii", "IV", "V"]]
+chorus = [["IV", "V", "iii", "vi"], ["I", "V", "vi", "IV"]]
+bridge = [["vi", "iii", "IV", "I"], ["ii", "V", "I", "vi"]]
+hook = [["I", "V", "vi", "IV"]]
+problem = [["vi", "iii", "IV", "V"], ["vi", "ii", "IV", "V"]]
+reveal = [["IV", "V", "iii", "vi"], ["I", "V", "vi", "iii"]]
+proof = [["IV", "I", "ii", "V"]]
+cta = [["IV", "V", "I", "I"], ["ii", "V", "I", "I"]]
+build = [["ii", "IV", "V", "V"]]
+hit = [["I", "I", "I", "I"]]
+hold = [["I", "IV", "I", "I"]]
+outro = [["IV", "iv", "I", "I"]]
+
+[progressions.minor]
+default = [["i", "iv", "VII", "III"], ["i", "VI", "iv", "V"]]
+intro = [["i", "iv", "i", "V"]]
+verse = [["i", "VI", "III", "VII"], ["i", "iv", "VII", "III"]]
+chorus = [["VI", "VII", "III", "i"], ["III", "VII", "i", "V"]]
+bridge = [["iv", "VII", "III", "VI"]]
+hook = [["i", "VI", "III", "VII"]]
+problem = [["i", "iv", "i", "V"]]
+reveal = [["III", "VII", "VI", "V"], ["VI", "VII", "III", "III"]]
+proof = [["iv", "VII", "III", "VI"]]
+cta = [["iv", "V", "i", "i"], ["VI", "V", "i", "i"]]
+build = [["iv", "iv", "V", "V"]]
+hit = [["i", "i", "i", "i"]]
+hold = [["i", "iv", "i", "i"]]
+outro = [["iv", "V", "i", "i"]]
+
+[cadences]
+major = [["V", "I"], ["IV", "I"]]
+minor = [["V", "i"], ["iv", "i"]]
+
+[borrowed]
+major = ["iv", "bVI"]
+minor = ["IV"]
+
+[bass]
+low = [0.0]
+mid = [0.0, 2.0]
+high = [0.0, 2.0]
+approach = false
+
+[melody]
+rhythms = [[2.0, 1.0, 1.0], [1.5, 0.5, 2.0], [1.0, 1.0, 2.0], [3.0, 1.0]]
+
+# no drums at any energy
+[drums.low]
+[drums.mid]
+[drums.high]
+
+[textures]
+hook = ["accomp"]
+intro = ["accomp"]
+problem = ["accomp"]
+verse = ["accomp"]
+reveal = ["accomp", "counter", "arp"]
+chorus = ["accomp", "counter", "arp"]
+proof = ["accomp", "counter"]
+cta = ["accomp", "counter"]
+outro = ["accomp"]
+low = ["accomp"]
+mid = ["accomp", "counter"]
+high = ["accomp", "counter", "arp"]
+
+[palette.melody.any]
+instrument = "piano"
+gain_db = 4.0
+fx = [{ plugin = "reverb", params = { Size = 0.55, Decay = 0.55, Mix = 0.2 } }]
+
+[palette.accomp.any]
+instrument = "piano"
+gain_db = -2.0
+fx = [{ plugin = "reverb", params = { Size = 0.55, Decay = 0.55, Mix = 0.2 } }]
+
+[palette.bass.any]
+instrument = "piano"
+gain_db = -1.0
+fx = [{ plugin = "reverb", params = { Size = 0.55, Decay = 0.55, Mix = 0.15 } }]
+
+[palette.arp.any]
+instrument = "piano"
+gain_db = -9.0
+fx = [{ plugin = "reverb", params = { Size = 0.8, Decay = 0.6, Mix = 0.3 } }]
+
+[palette.harmony.any]
+instrument = "pad"
+preset = 2
+gain_db = -14.0
+fx = [{ plugin = "reverb", params = { Size = 1.0, Decay = 0.7, Mix = 0.35 } }]
+
+[palette.counter.any]
+instrument = "pad"
+preset = 2
+gain_db = -11.0
+fx = [{ plugin = "reverb", params = { Size = 1.0, Decay = 0.7, Mix = 0.35 } }]
+
+[mix]
+lufs = -16.0
+master = [{ plugin = "compressor", params = { Threshold = -20.0, Ratio = 2.0, Attack = 30.0, Release = 200.0 } }, { plugin = "limiter", params = { Ceiling = -1.0 } }]

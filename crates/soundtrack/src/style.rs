@@ -19,6 +19,85 @@ pub struct Style {
     pub bass: BassStyle,
     pub melody: MelodyStyle,
     pub drums: BTreeMap<String, BTreeMap<String, Vec<f64>>>,
+    /// Extra layers (see `textures`) by section role, else by energy level
+    /// (`low` | `mid` | `high`): `reveal = ["counter", "arp"]`.
+    #[serde(default)]
+    pub textures: BTreeMap<String, Vec<String>>,
+    /// How each layer sounds on SuperDuper DSP, by energy level; `any` is the fallback.
+    #[serde(default)]
+    pub palette: BTreeMap<String, BTreeMap<String, Voice>>,
+    #[serde(default)]
+    pub mix: MixStyle,
+}
+
+/// One layer's sound: an sdsp-chain instrument, its preset or params, level,
+/// octave shift and effect stages.
+#[derive(Clone, Debug, Default, Deserialize, serde::Serialize)]
+pub struct Voice {
+    pub instrument: String,
+    #[serde(default)]
+    pub preset: Option<u32>,
+    #[serde(default)]
+    pub params: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub gain_db: f64,
+    /// Semitones added to every note (12 = an octave up).
+    #[serde(default)]
+    pub shift: i32,
+    #[serde(default)]
+    pub fx: Vec<Stage>,
+    /// Duck under the kick (a compressor keyed by the kick stem).
+    #[serde(default)]
+    pub pump: bool,
+    /// A low-pass that follows the arc: cutoff (0..127) at energy 0 and at 1,
+    /// gliding over the bars before each section (the "build").
+    #[serde(default)]
+    pub ride: Option<[f64; 2]>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, serde::Serialize)]
+pub struct Stage {
+    pub plugin: String,
+    #[serde(default)]
+    pub params: BTreeMap<String, f64>,
+    /// `[[seconds-from-section-start…]]` is not here: automation is written by the renderer.
+    #[serde(default)]
+    pub automate: BTreeMap<String, Vec<[f64; 2]>>,
+}
+
+/// The mix around the parts: a bed in the key, a riser into the peak section,
+/// an impact on it, the pump depth, the master loudness.
+#[derive(Clone, Debug, Deserialize, serde::Serialize)]
+pub struct MixStyle {
+    #[serde(default)]
+    pub bed: Option<Voice>,
+    #[serde(default)]
+    pub riser: Option<Voice>,
+    /// Bars the riser takes before the peak section.
+    #[serde(default = "two")]
+    pub riser_bars: u32,
+    #[serde(default)]
+    pub impact: Option<Voice>,
+    /// Compressor settings for `pump` layers (Threshold, Ratio, Attack, Release).
+    #[serde(default)]
+    pub pump: BTreeMap<String, f64>,
+    #[serde(default = "lufs")]
+    pub lufs: f64,
+    #[serde(default)]
+    pub master: Vec<Stage>,
+}
+
+fn two() -> u32 {
+    2
+}
+fn lufs() -> f64 {
+    -14.0
+}
+
+impl Default for MixStyle {
+    fn default() -> Self {
+        MixStyle { bed: None, riser: None, riser_bars: 2, impact: None, pump: BTreeMap::new(), lufs: -14.0, master: vec![] }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -35,10 +114,12 @@ pub struct MelodyStyle {
     pub rhythms: Vec<Vec<f64>>,
 }
 
-pub const STOCK: [(&str, &str); 3] = [
+pub const STOCK: [(&str, &str); 5] = [
     ("pop", include_str!("../styles/pop.toml")),
     ("cinematic", include_str!("../styles/cinematic.toml")),
     ("lofi", include_str!("../styles/lofi.toml")),
+    ("piano-warm", include_str!("../styles/piano-warm.toml")),
+    ("techno-drive", include_str!("../styles/techno-drive.toml")),
 ];
 
 /// A stock style by name, or a path to a `.toml`.
@@ -89,6 +170,24 @@ impl Style {
             .cloned()
             .unwrap_or_else(|| vec![vec!["I".into()]])
     }
+    /// The textures of a section: its role's list, else its energy level's.
+    pub fn textures_for(&self, role: &str, energy: f64) -> Vec<String> {
+        self.textures
+            .get(role)
+            .or_else(|| self.textures.get(level(energy)))
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|k| crate::textures::KINDS.contains(&k.as_str()))
+            .collect()
+    }
+
+    /// The voice of a layer at an energy: its level's, else `any`.
+    pub fn voice(&self, layer: &str, energy: f64) -> Option<&Voice> {
+        let by = self.palette.get(layer)?;
+        by.get(level(energy)).or_else(|| by.get("any"))
+    }
+
     pub fn bass_rhythm(&self, energy: f64) -> &[f64] {
         match level(energy) {
             "low" => &self.bass.low,

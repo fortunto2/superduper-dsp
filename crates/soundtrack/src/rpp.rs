@@ -840,8 +840,24 @@ pub fn import(text: &str) -> anyhow::Result<Imported> {
         }
     }
     let old = old.unwrap_or_else(|| {
-        said.push("no soundtrack meaning in the project notes: everything read as new".into());
-        Arrangement::new("imported", Key::new("C", "major"), 120.0)
+        // a project we did not write: guess the key from its MIDI, not "C"
+        let mut pitched = vec![];
+        for l in &lines {
+            let tk = tokens(l);
+            if tk.len() >= 5 && (tk[0] == "E" || tk[0] == "e") {
+                let st = u8::from_str_radix(&tk[2], 16).unwrap_or(0);
+                let vel = u8::from_str_radix(&tk[4], 16).unwrap_or(0);
+                if st & 0xf0 == 0x90 && st & 0x0f != 9 && vel > 0 {
+                    pitched.push((u8::from_str_radix(&tk[3], 16).unwrap_or(0) as i32, 1.0));
+                }
+            }
+        }
+        let key = crate::theory::estimate_key(&pitched).unwrap_or_else(|| Key::new("C", "major"));
+        said.push(format!(
+            "no soundtrack meaning in the project notes: everything read as new, key {} {} estimated from {} MIDI notes",
+            key.tonic, key.mode, pitched.len()
+        ));
+        Arrangement::new("imported", key, 120.0)
     });
     // tempo
     let mut pts: Vec<(f64, f64, i32, Option<u32>)> = vec![];

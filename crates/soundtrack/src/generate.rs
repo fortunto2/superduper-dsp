@@ -251,6 +251,11 @@ fn snap_to_chord(deg: i32, ch: &ChordEv, key: &Key) -> (i32, i32) {
     (deg, 0)
 }
 
+/// [`snap_to_chord`] for the texture generators.
+pub fn snap_to_chord_pub(deg: i32, ch: &ChordEv, key: &Key) -> (i32, i32) {
+    snap_to_chord(deg, ch, key)
+}
+
 pub fn is_strong(beat_in_bar: f64) -> bool {
     (beat_in_bar - 0.0).abs() < 1e-9 || (beat_in_bar - 2.0).abs() < 1e-9
 }
@@ -457,6 +462,20 @@ pub fn build_with_tempo(
                 });
             }
             lanes.insert(layer.clone(), vec![c]);
+        }
+        // the style's textures for this section's role (else its energy level)
+        for kind in st.textures_for(&s.role, s.energy) {
+            if lanes.contains_key(&kind) {
+                continue;
+            }
+            let id = pid(&s.role, h.bars, &kind);
+            let Some(p) = crate::textures::texture(&kind, &id, &h, &k, s.energy) else {
+                continue;
+            };
+            arr.patterns.entry(id.clone()).or_insert(p);
+            let mut c = fit(h.bars);
+            c.pattern = id;
+            lanes.insert(kind, vec![c]);
         }
         arr.sections.push(Section {
             id: s.id.clone(),

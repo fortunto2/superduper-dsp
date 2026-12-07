@@ -24,4 +24,6 @@ pub mod rpp;
 pub mod smf;
 pub mod style;
 pub mod tempo;
+pub mod textures;
+pub mod render;
 pub mod theory;

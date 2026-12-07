@@ -1,0 +1,100 @@
+# Hip-hop, boom-bap: a swung kick-snare groove, Rhodes-like keys, a sub bass.
+# For documentary, street, fashion and confident product films.
+name = "hiphop"
+description = "boom-bap hip-hop: swung kick and snare, dusty electric-piano chords, a round sub bass; confident and a little gritty"
+tags = ["hiphop", "boom-bap", "street", "confident", "documentary"]
+
+[progressions.major]
+default = [["ii", "V", "I", "vi"], ["IV", "iii", "ii", "I"]]
+hook = [["ii", "V", "I", "I"]]
+build = [["ii", "ii", "V", "V"]]
+hit = [["I", "I", "I", "I"]]
+hold = [["I", "IV", "I", "I"]]
+
+[progressions.minor]
+default = [["i", "iv", "VII", "III"], ["i", "VI", "iv", "v"]]
+intro = [["i", "iv", "i", "iv"]]
+build = [["iv", "iv", "v", "v"]]
+hit = [["i", "i", "i", "i"]]
+hold = [["i", "iv", "i", "i"]]
+
+[cadences]
+major = [["ii", "V"], ["IV", "I"]]
+minor = [["iv", "i"], ["v", "i"]]
+
+[borrowed]
+major = ["iv", "bVII"]
+minor = ["IV"]
+
+[bass]
+low = [0.0]
+mid = [0.0, 1.75, 2.5]
+high = [0.0, 0.75, 1.75, 2.5, 3.5]
+approach = false
+
+[melody]
+rhythms = [[1.5, 0.5, 1.0, 1.0], [0.5, 1.0, 0.5, 2.0], [1.0, 0.5, 1.5, 1.0]]
+
+[drums.low]
+groove = "boom-bap"
+density = 0.35
+
+[drums.mid]
+groove = "boom-bap"
+density = 0.5
+
+[drums.high]
+groove = "boom-bap"
+density = 0.7
+mix = { with = "trap", t = 0.2 }
+
+[textures]
+low = ["accomp"]
+mid = ["accomp"]
+high = ["accomp", "counter"]
+
+[palette.drums.any]
+instrument = "drum"
+preset = 2
+gain_db = -3.0
+fx = [{ plugin = "saturator", params = { Drive = 5.0, Mix = 0.35 } }]
+
+[palette.bass.any]
+instrument = "wave"
+preset = 11
+gain_db = -2.0
+fx = [{ plugin = "saturator", params = { Drive = 4.0, Mix = 0.3 } }]
+
+[palette.harmony.any]
+instrument = "pad"
+preset = 10
+gain_db = -12.0
+fx = [{ plugin = "chorus", params = { Rate = 0.35, Depth = 0.5, Mix = 0.4 } }, { plugin = "reverb", params = { Size = 0.8, Mix = 0.25 } }]
+
+[palette.accomp.any]
+instrument = "piano"
+gain_db = -5.0
+fx = [{ plugin = "chorus", params = { Rate = 0.6, Depth = 0.5, Mix = 0.45 } }, { plugin = "saturator", params = { Drive = 5.0, Mix = 0.45 } }, { plugin = "filter", params = { Type = 0.0, Cutoff = 3500.0 } }]
+
+[palette.melody.any]
+instrument = "piano"
+gain_db = 1.0
+fx = [{ plugin = "chorus", params = { Rate = 0.6, Depth = 0.5, Mix = 0.45 } }, { plugin = "saturator", params = { Drive = 5.0, Mix = 0.45 } }, { plugin = "filter", params = { Type = 0.0, Cutoff = 4200.0 } }, { plugin = "delay", params = { Time = 450.0, Feedback = 0.25, Mix = 0.15 } }]
+
+[palette.counter.any]
+instrument = "pad"
+preset = 10
+gain_db = -14.0
+fx = [{ plugin = "reverb", params = { Size = 1.0, Mix = 0.3 } }]
+
+[mix]
+lufs = -14.0
+master = [{ plugin = "saturator", params = { Drive = 4.0, Mix = 0.4 } }, { plugin = "compressor", params = { Threshold = -16.0, Ratio = 3.0, Attack = 15.0, Release = 120.0 } }, { plugin = "limiter", params = { Ceiling = -1.5 } }]
+
+[humanize]
+time_ms = 12.0
+roll_ms = 14.0
+vel = 9.0
+swell = 4.0
+swell_bars = 2.0
+skip = ["drums", "bass"]

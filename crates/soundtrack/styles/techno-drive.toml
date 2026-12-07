@@ -3,6 +3,7 @@
 # pumping everything. For fast films with quick cuts.
 name = "techno-drive"
 description = "hard and fast: four-on-the-floor, acid ostinato, detuned saw/growl waves, filter rides, sidechain pump, risers and an impact on the drop"
+tags = ["techno", "dance", "fast", "tech", "sport"]
 
 [progressions.major]
 default = [["vi", "IV", "I", "V"]]

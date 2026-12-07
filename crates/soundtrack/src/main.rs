@@ -17,6 +17,7 @@ use soundtrack::{doc, fit, legacy, otio, rpp, smf, snapshot, style};
 
 const HELP: &str = "soundtrack — one dramaturgy drives the music and the cuts
 
+  soundtrack styles                                      the stock styles: what each is and when to use it
   soundtrack templates                                   the stock templates
   soundtrack arc <template-id|file> | --from-script <script.json|md> [--bpm N] [--out F]
   soundtrack realise <template|arc> --theme <theme.json|brand.json> [--style pop] [--length S] [--out DIR]
@@ -326,6 +327,12 @@ fn run(argv: &[String]) -> Result<()> {
     let a = parse(&argv[1..]);
     match cmd.as_str() {
         "help" | "--help" | "-h" => println!("{HELP}"),
+        "styles" => {
+            for (id, _) in style::STOCK {
+                let st = style::load(id)?;
+                println!("{id:14} {}  [{}]", st.description, st.tags.join(", "));
+            }
+        }
         "templates" => {
             for (id, _) in soundtrack::arc::STOCK {
                 let arc = Arc::load(id)?;

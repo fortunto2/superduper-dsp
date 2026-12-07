@@ -2,6 +2,7 @@
 # strings underneath, no drums. For calm, human films.
 name = "piano-warm"
 description = "classical and warm: piano with Alberti accompaniment, strings, a room, cadences that resolve; no drums"
+tags = ["piano", "calm", "human", "no-drums"]
 
 [progressions.major]
 default = [["I", "vi", "IV", "V"], ["I", "IV", "V", "I"]]
@@ -104,8 +105,8 @@ gain_db = -11.0
 fx = [{ plugin = "reverb", params = { Size = 1.0, Decay = 0.7, Mix = 0.35 } }]
 
 [mix]
-lufs = -16.0
-master = [{ plugin = "compressor", params = { Threshold = -20.0, Ratio = 2.0, Attack = 30.0, Release = 200.0 } }, { plugin = "limiter", params = { Ceiling = -1.0 } }]
+lufs = -14.0
+master = [{ plugin = "compressor", params = { Threshold = -20.0, Ratio = 2.0, Attack = 30.0, Release = 200.0 } }, { plugin = "limiter", params = { Ceiling = -1.5 } }]
 
 # a person at the piano: a little early or late, chords rolled, phrases that breathe
 [humanize]

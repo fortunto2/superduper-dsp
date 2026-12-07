@@ -1,6 +1,7 @@
 # Lo-fi: seventh-flavoured loops, lazy bass, swung hats.
 name = "lofi"
 description = "jazzy ii-V loops, laid-back kick and snare, swung hats"
+tags = ["lofi", "chill", "study", "warm"]
 
 [progressions.major]
 default = [["ii", "V", "I", "vi"], ["IV", "iii", "ii", "I"]]
@@ -67,3 +68,62 @@ kick = [0.0, 1.75, 2.75]
 snare = [1.0, 3.0]
 hat = [0.0, 0.66, 1.0, 1.66, 2.0, 2.66, 3.0, 3.66]
 open = [3.66]
+
+[textures]
+intro = ["accomp"]
+problem = ["accomp"]
+hook = ["accomp"]
+verse = ["accomp"]
+chorus = ["accomp", "counter"]
+reveal = ["accomp", "counter"]
+low = ["accomp"]
+mid = ["accomp"]
+high = ["accomp", "counter"]
+
+[palette.drums.any]
+instrument = "drum"
+preset = 6
+gain_db = -2.0
+fx = [{ plugin = "filter", params = { Type = 0.0, Cutoff = 7000.0, Reso = 0.1 } }]
+
+[palette.bass.any]
+instrument = "wave"
+preset = 3
+params = { Sub = 0.4, Cutoff = 500.0 }
+gain_db = -3.0
+fx = [{ plugin = "saturator", params = { Drive = 5.0, Mix = 0.4 } }]
+
+# a tape-warbled electric piano: piano through chorus, saturation and a closed filter
+[palette.harmony.any]
+instrument = "pad"
+preset = 10
+gain_db = -12.0
+fx = [{ plugin = "chorus", params = { Rate = 0.4, Depth = 0.5, Mix = 0.4 } }, { plugin = "reverb", params = { Size = 0.9, Decay = 0.6, Mix = 0.3 } }]
+
+[palette.accomp.any]
+instrument = "piano"
+gain_db = -5.0
+fx = [{ plugin = "chorus", params = { Rate = 0.5, Depth = 0.6, Mix = 0.45 } }, { plugin = "saturator", params = { Drive = 4.0, Mix = 0.4 } }, { plugin = "filter", params = { Type = 0.0, Cutoff = 3800.0, Reso = 0.1 } }]
+
+[palette.melody.any]
+instrument = "piano"
+gain_db = 1.0
+fx = [{ plugin = "chorus", params = { Rate = 0.5, Depth = 0.6, Mix = 0.45 } }, { plugin = "saturator", params = { Drive = 4.0, Mix = 0.4 } }, { plugin = "filter", params = { Type = 0.0, Cutoff = 4500.0, Reso = 0.1 } }, { plugin = "reverb", params = { Size = 0.8, Decay = 0.55, Mix = 0.25 } }]
+
+[palette.counter.any]
+instrument = "pad"
+preset = 10
+gain_db = -13.0
+fx = [{ plugin = "reverb", params = { Size = 1.0, Decay = 0.7, Mix = 0.35 } }]
+
+[mix]
+lufs = -14.0
+master = [{ plugin = "saturator", params = { Drive = 3.0, Mix = 0.35 } }, { plugin = "compressor", params = { Threshold = -18.0, Ratio = 2.0, Attack = 25.0, Release = 200.0 } }, { plugin = "limiter", params = { Ceiling = -1.5 } }]
+
+[humanize]
+time_ms = 14.0
+roll_ms = 14.0
+vel = 9.0
+swell = 6.0
+swell_bars = 2.0
+skip = ["drums", "bass"]

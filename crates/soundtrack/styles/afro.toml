@@ -1,0 +1,110 @@
+# Afro: afrobeat feel (statistical, from real drummers), a bouncing bass, bright guitar-like plucks.
+# For travel, food, markets, summer, anything with people moving.
+name = "afro"
+description = "afro-pop groove: real-drummer afrobeat feel, syncopated round bass, bright plucked chords and a marimba-like lead; major, 100-112 bpm, warm and moving"
+tags = ["afro", "world", "summer", "travel", "warm"]
+
+[progressions.major]
+default = [["I", "IV", "I", "V"], ["I", "V", "vi", "IV"]]
+build = [["IV", "IV", "V", "V"]]
+hit = [["I", "I", "I", "I"]]
+hold = [["I", "IV", "I", "I"]]
+
+[progressions.minor]
+default = [["i", "iv", "i", "V"], ["i", "VI", "VII", "i"]]
+build = [["iv", "iv", "V", "V"]]
+hit = [["i", "i", "i", "i"]]
+hold = [["i", "iv", "i", "i"]]
+
+[cadences]
+major = [["V", "I"], ["IV", "I"]]
+minor = [["V", "i"]]
+
+[borrowed]
+major = ["bVII"]
+minor = ["IV"]
+
+[bass]
+low = [0.0, 2.5]
+mid = [0.0, 0.75, 1.5, 2.5, 3.25]
+high = [0.0, 0.75, 1.5, 2.0, 2.75, 3.5]
+approach = true
+
+[melody]
+rhythms = [[0.75, 0.75, 0.5, 1.0, 1.0], [0.5, 1.0, 0.5, 1.0, 1.0], [1.5, 0.5, 0.5, 1.5]]
+
+[drums.low]
+groove = "gmd:afrobeat"
+density = 0.35
+
+[drums.mid]
+groove = "afrobeat"
+feel = "gmd:afrobeat"
+density = 0.5
+
+[drums.high]
+groove = "afrobeat"
+feel = "gmd:afrobeat"
+density = 0.75
+mix = { with = "gmd:latin", t = 0.25 }
+
+[textures]
+low = ["accomp"]
+mid = ["accomp", "stab"]
+high = ["accomp", "stab", "arp"]
+
+[palette.drums.any]
+instrument = "drum"
+preset = 0
+params = { "Cowb Level" = 0.5 }
+gain_db = -1.0
+
+[palette.bass.any]
+instrument = "wave"
+preset = 3
+params = { Sub = 0.3, Cutoff = 1000.0 }
+gain_db = -3.0
+fx = [{ plugin = "saturator", params = { Drive = 4.0, Mix = 0.3 } }]
+
+[palette.harmony.any]
+instrument = "pad"
+preset = 1
+gain_db = -15.0
+fx = [{ plugin = "reverb", params = { Size = 0.8, Mix = 0.2 } }]
+
+[palette.accomp.any]
+instrument = "pad"
+preset = 6
+gain_db = -7.0
+fx = [{ plugin = "delay", params = { Time = 280.0, Feedback = 0.25, Mix = 0.15 } }, { plugin = "reverb", params = { Size = 0.7, Mix = 0.2 } }]
+
+[palette.stab.any]
+instrument = "pad"
+preset = 6
+gain_db = -9.0
+fx = [{ plugin = "reverb", params = { Size = 0.7, Mix = 0.2 } }]
+
+[palette.arp.any]
+instrument = "wave"
+preset = 3
+params = { Decay = 0.15, Sustain = 0.0 }
+gain_db = -7.0
+fx = [{ plugin = "delay", params = { Time = 280.0, Feedback = 0.3, Mix = 0.25 } }]
+
+[palette.melody.any]
+instrument = "wave"
+preset = 3
+params = { Decay = 0.25, Sustain = 0.2, Unison = 2.0, Detune = 8.0 }
+gain_db = 0.0
+fx = [{ plugin = "delay", params = { Time = 420.0, Feedback = 0.3, Mix = 0.2 } }, { plugin = "reverb", params = { Size = 0.8, Mix = 0.2 } }]
+
+[mix]
+lufs = -14.0
+master = [{ plugin = "compressor", params = { Threshold = -18.0, Ratio = 2.0, Attack = 20.0, Release = 150.0 } }, { plugin = "limiter", params = { Ceiling = -1.5 } }]
+
+# guitars and a marimba are played by hands, not a grid: keep the chords and the lead loose
+[humanize]
+time_ms = 8.0
+roll_ms = 6.0
+vel = 8.0
+skip = ["drums", "bass"]

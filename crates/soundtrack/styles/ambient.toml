@@ -1,0 +1,89 @@
+# Ambient: pads, a drone, wind, slow chords, no drums, no pulse.
+# For nature, science, meditation, a long calm shot or a title card.
+name = "ambient"
+description = "slow ambient: layered pads, a held drone, breathy wind and a distant bell-like line; no drums, no pulse, very wide"
+tags = ["ambient", "calm", "nature", "science", "no-drums"]
+
+[progressions.major]
+default = [["I", "IV", "I", "V"], ["I", "iii", "IV", "I"]]
+hook = [["I", "IV", "vi", "IV"]]
+build = [["IV", "IV", "V", "V"]]
+hit = [["I", "I", "I", "I"]]
+hold = [["I", "I", "IV", "I"]]
+
+[progressions.minor]
+default = [["i", "VI", "III", "VII"], ["i", "iv", "VI", "i"]]
+build = [["iv", "iv", "VII", "VII"]]
+hit = [["i", "i", "i", "i"]]
+hold = [["i", "i", "VI", "i"]]
+
+[cadences]
+major = [["IV", "I"]]
+minor = [["VI", "i"], ["iv", "i"]]
+
+[borrowed]
+major = ["bVI"]
+minor = ["IV"]
+
+[bass]
+low = [0.0]
+mid = [0.0]
+high = [0.0, 2.0]
+approach = false
+
+[melody]
+rhythms = [[4.0], [2.0, 2.0], [3.0, 1.0]]
+
+[drums.low]
+[drums.mid]
+[drums.high]
+
+[figures]
+arp = [[0.0, 0.0, 1.0], [1.5, 2.0, 1.0], [3.0, 1.0, 2.0]]
+
+[textures]
+low = ["drone"]
+mid = ["drone", "counter"]
+high = ["drone", "counter", "arp"]
+
+[palette.bass.any]
+instrument = "wave"
+preset = 0
+params = { Attack = 0.6, Release = 1.5 }
+gain_db = -4.0
+
+[palette.harmony.any]
+instrument = "pad"
+preset = 5
+gain_db = -8.0
+fx = [{ plugin = "reverb", params = { Size = 1.5, Decay = 0.9, Mix = 0.5 } }]
+
+[palette.melody.any]
+instrument = "pad"
+preset = 4
+gain_db = -4.0
+fx = [{ plugin = "delay", params = { Time = 700.0, Feedback = 0.5, Mix = 0.35 } }, { plugin = "reverb", params = { Size = 1.5, Decay = 0.9, Mix = 0.5 } }]
+
+[palette.counter.any]
+instrument = "wind"
+preset = 3
+params = { Mix = 0.6 }
+gain_db = -9.0
+fx = [{ plugin = "reverb", params = { Size = 1.5, Decay = 0.9, Mix = 0.45 } }]
+
+[palette.drone.any]
+instrument = "pad"
+preset = 8
+params = { Cutoff = 1200.0, Attack = 2.0, Release = 3.0 }
+gain_db = -8.0
+fx = [{ plugin = "reverb", params = { Size = 1.5, Decay = 0.9, Mix = 0.4 } }]
+
+[palette.arp.any]
+instrument = "pad"
+preset = 6
+gain_db = -8.0
+fx = [{ plugin = "delay", params = { Time = 900.0, Feedback = 0.55, Mix = 0.4 } }, { plugin = "reverb", params = { Size = 1.5, Decay = 0.9, Mix = 0.5 } }]
+
+[mix]
+lufs = -14.0
+master = [{ plugin = "compressor", params = { Threshold = -24.0, Ratio = 2.0, Attack = 60.0, Release = 400.0 } }, { plugin = "limiter", params = { Ceiling = -1.5 } }]

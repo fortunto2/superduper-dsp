@@ -1,0 +1,123 @@
+# Synthwave: 80s wide pads, a gated snare, an arpeggiated bass, a lead with chorus and echo.
+# For retro-tech, night driving, gaming, nostalgia.
+name = "synthwave"
+description = "80s synthwave: wide detuned pads, driving eighth-note arpeggiated bass, a hard snare with a big room, a chorused lead; minor, 100-118 bpm"
+tags = ["synthwave", "retro", "80s", "night", "gaming"]
+
+[progressions.major]
+default = [["I", "V", "vi", "IV"], ["vi", "IV", "I", "V"]]
+build = [["IV", "IV", "V", "V"]]
+hit = [["I", "I", "I", "I"]]
+hold = [["I", "I", "I", "I"]]
+
+[progressions.minor]
+default = [["i", "VI", "III", "VII"], ["i", "VII", "VI", "VII"]]
+intro = [["i", "i", "VI", "VI"]]
+build = [["iv", "iv", "VII", "VII"]]
+hit = [["i", "i", "i", "i"]]
+hold = [["i", "i", "i", "i"]]
+
+[cadences]
+major = [["V", "I"]]
+minor = [["VII", "i"], ["V", "i"]]
+
+[borrowed]
+major = ["bVII"]
+minor = ["IV"]
+
+[bass]
+low = [0.0]
+mid = [0.0, 2.0]
+high = [0.0, 2.0]
+approach = false
+
+[melody]
+rhythms = [[1.5, 0.5, 1.0, 1.0], [0.5, 0.5, 1.0, 2.0], [1.0, 1.0, 2.0]]
+
+[drums.low]
+kick = [0.0, 2.0]
+
+[drums.mid]
+kick = [0.0, 2.0]
+snare = [1.0, 3.0]
+hat = [0.5, 1.5, 2.5, 3.5]
+
+[drums.high]
+kick = [0.0, 1.5, 2.0]
+snare = [1.0, 3.0]
+hat = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5]
+open = [3.5]
+crash = [0.0]
+
+# the eighth-note root-octave-fifth run of every 80s bass, as a texture of its own
+[figures]
+acid = [[0.0, 0.0, 0.0], [0.5, 0.0, 1.0], [1.0, 2.0, 0.0], [1.5, 0.0, 1.0], [2.0, 0.0, 0.0], [2.5, 0.0, 1.0], [3.0, 2.0, 0.0], [3.5, 0.0, 1.0]]
+
+[textures]
+intro = ["drone"]
+low = ["drone"]
+mid = ["acid", "arp"]
+high = ["acid", "arp", "stab"]
+
+[palette.drums.any]
+instrument = "drum"
+preset = 5
+params = { "Snare Decay" = 0.4, "Snare Level" = 0.9 }
+gain_db = -5.0
+fx = [{ plugin = "reverb", params = { Size = 1.2, Decay = 0.55, Mix = 0.25 } }]
+
+[palette.bass.any]
+instrument = "wave"
+preset = 1
+params = { Cutoff = 600.0, Resonance = 0.3 }
+gain_db = -2.0
+fx = [{ plugin = "saturator", params = { Drive = 5.0, Mix = 0.4 } }]
+
+[palette.acid.any]
+instrument = "wave"
+preset = 1
+params = { Cutoff = 900.0, Resonance = 0.45, Decay = 0.2, Sustain = 0.2, Unison = 2.0, Detune = 10.0 }
+gain_db = -2.0
+ride = [40.0, 100.0]
+fx = [{ plugin = "saturator", params = { Drive = 6.0, Mix = 0.4 } }]
+
+[palette.harmony.any]
+instrument = "wave"
+preset = 12
+params = { Unison = 7.0, Detune = 28.0, Attack = 0.3, Release = 0.9, Cutoff = 2500.0 }
+gain_db = -4.0
+fx = [{ plugin = "chorus", params = { Rate = 0.3, Depth = 0.6, Mix = 0.5 } }, { plugin = "reverb", params = { Size = 1.2, Decay = 0.7, Mix = 0.3 } }]
+
+[palette.melody.any]
+instrument = "wave"
+preset = 12
+params = { Unison = 3.0, Detune = 14.0 }
+gain_db = 3.0
+fx = [{ plugin = "chorus", params = { Rate = 0.5, Depth = 0.5, Mix = 0.4 } }, { plugin = "delay", params = { Time = 405.0, Feedback = 0.4, Mix = 0.3 } }, { plugin = "reverb", params = { Size = 1.0, Mix = 0.25 } }]
+
+[palette.arp.any]
+instrument = "wave"
+preset = 4
+params = { Decay = 0.12, Sustain = 0.0, Cutoff = 3000.0 }
+gain_db = -8.0
+fx = [{ plugin = "delay", params = { Time = 203.0, Feedback = 0.45, Mix = 0.3 } }, { plugin = "reverb", params = { Size = 0.9, Mix = 0.2 } }]
+
+[palette.stab.any]
+instrument = "wave"
+preset = 7
+params = { Unison = 5.0, Detune = 24.0, Decay = 0.2, Sustain = 0.0 }
+gain_db = 0.0
+fx = [{ plugin = "chorus", params = { Rate = 0.4, Depth = 0.5, Mix = 0.4 } }, { plugin = "reverb", params = { Size = 1.0, Mix = 0.25 } }]
+
+[palette.drone.any]
+instrument = "pad"
+preset = 7
+gain_db = -7.0
+fx = [{ plugin = "reverb", params = { Size = 1.4, Decay = 0.8, Mix = 0.4 } }]
+
+[mix]
+lufs = -14.0
+riser_bars = 2
+riser = { instrument = "wave", params = { Noise = 1.0, Unison = 5.0, Detune = 30.0 }, gain_db = -12.0, ride = [10.0, 120.0], fx = [{ plugin = "reverb", params = { Size = 1.3, Mix = 0.4 } }] }
+impact = { instrument = "wave", preset = 11, gain_db = -1.0, fx = [{ plugin = "reverb", params = { Size = 1.4, Decay = 0.85, Mix = 0.4 } }] }
+master = [{ plugin = "saturator", params = { Drive = 3.0, Mix = 0.35 } }, { plugin = "limiter", params = { Ceiling = -1.5 } }]

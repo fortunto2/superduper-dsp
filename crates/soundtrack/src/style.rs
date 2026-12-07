@@ -1,6 +1,6 @@
 //! Genre styles are data (`styles/<genre>.toml`), not code: progressions by
 //! section role and mode, cadences, borrowed chords, bass rhythms, melody
-//! rhythm cells, drum patterns by energy. Three ship: pop, cinematic, lofi.
+//! rhythm cells, drum patterns by energy. Thirteen ship (`STOCK`, `soundtrack styles`); each has a palette, so each renders.
 
 use std::collections::BTreeMap;
 
@@ -11,6 +11,9 @@ pub struct Style {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// What it is for, in the words a film brief would use (`soundtrack styles`).
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub progressions: BTreeMap<String, BTreeMap<String, Vec<Vec<String>>>>,
     /// Where a role without an entry in `progressions` gets its chords before
     /// `default`: a statistical model by name (`"billboard"`, see `progressions`).
@@ -168,12 +171,20 @@ pub struct MelodyStyle {
     pub rhythms: Vec<Vec<f64>>,
 }
 
-pub const STOCK: [(&str, &str); 5] = [
+pub const STOCK: [(&str, &str); 13] = [
     ("pop", include_str!("../styles/pop.toml")),
     ("cinematic", include_str!("../styles/cinematic.toml")),
     ("lofi", include_str!("../styles/lofi.toml")),
     ("piano-warm", include_str!("../styles/piano-warm.toml")),
     ("techno-drive", include_str!("../styles/techno-drive.toml")),
+    ("house", include_str!("../styles/house.toml")),
+    ("hiphop", include_str!("../styles/hiphop.toml")),
+    ("ambient", include_str!("../styles/ambient.toml")),
+    ("epic-trailer", include_str!("../styles/epic-trailer.toml")),
+    ("corporate", include_str!("../styles/corporate.toml")),
+    ("synthwave", include_str!("../styles/synthwave.toml")),
+    ("afro", include_str!("../styles/afro.toml")),
+    ("folk-kubyz", include_str!("../styles/folk-kubyz.toml")),
 ];
 
 /// A stock style by name, or a path to a `.toml`.

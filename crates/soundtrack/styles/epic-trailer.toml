@@ -1,0 +1,118 @@
+# Epic trailer: a low string-like pad, huge low hits, a rising ostinato, riser and impact.
+# For a reveal, a launch teaser, a dramatic title: best at 80-100 bpm in a minor key.
+name = "epic-trailer"
+description = "trailer epic: low string pad, tuned-down boom hits (no real toms: kick and snare pitched low), a pulsing ostinato, a long riser into a big impact; minor i-bVI-bIII-bVII"
+tags = ["trailer", "epic", "dramatic", "reveal", "teaser"]
+
+[progressions.major]
+default = [["I", "bVII", "bVI", "bVII"], ["I", "V", "vi", "IV"]]
+hook = [["I", "bVII", "bVI", "bVII"]]
+reveal = [["bVI", "bVII", "I", "I"]]
+build = [["IV", "IV", "V", "V"]]
+hit = [["I", "I", "I", "I"]]
+hold = [["I", "I", "I", "I"]]
+
+[progressions.minor]
+default = [["i", "VI", "III", "VII"], ["i", "VI", "VII", "i"]]
+intro = [["i", "i", "VI", "VI"]]
+problem = [["i", "i", "iv", "iv"]]
+build = [["iv", "iv", "V", "V"]]
+reveal = [["VI", "VII", "i", "i"]]
+drop = [["i", "VI", "III", "VII"]]
+hit = [["i", "i", "i", "i"]]
+hold = [["i", "i", "VI", "i"]]
+
+[cadences]
+major = [["bVII", "I"]]
+minor = [["VII", "i"], ["V", "i"]]
+
+[borrowed]
+major = ["iv", "bVI"]
+minor = ["IV"]
+
+[bass]
+low = [0.0]
+mid = [0.0, 2.0]
+high = [0.0, 1.0, 2.0, 3.0]
+approach = false
+
+[melody]
+rhythms = [[2.0, 1.0, 1.0], [1.0, 1.0, 2.0], [3.0, 1.0]]
+
+[drums.low]
+kick = [0.0]
+
+[drums.mid]
+kick = [0.0, 2.0]
+snare = [3.0]
+
+[drums.high]
+kick = [0.0, 0.75, 1.5, 2.0, 3.0]
+snare = [1.0, 3.5]
+crash = [0.0]
+
+[figures]
+arp = [[0.0, 0.0, 0.0], [0.5, 2.0, 0.0], [1.0, 0.0, 0.0], [1.5, 2.0, 0.0], [2.0, 0.0, 0.0], [2.5, 2.0, 0.0], [3.0, 0.0, 0.0], [3.5, 1.0, 0.0]]
+
+[textures]
+intro = ["drone"]
+problem = ["drone"]
+hook = ["drone", "arp"]
+build = ["drone", "arp"]
+low = ["drone"]
+mid = ["drone", "arp", "counter"]
+high = ["drone", "arp", "counter"]
+
+[palette.drums.any]
+instrument = "drum"
+preset = 3
+params = { "Kick Tune" = -9.0, "Kick Decay" = 1.2, "Snare Tune" = -12.0, "Snare Decay" = 0.8, "Snare Level" = 0.9 }
+gain_db = -4.0
+fx = [{ plugin = "reverb", params = { Size = 1.5, Decay = 0.85, Mix = 0.35 } }, { plugin = "saturator", params = { Drive = 5.0, Mix = 0.3 } }]
+
+[palette.bass.any]
+instrument = "wave"
+preset = 11
+gain_db = -1.0
+fx = [{ plugin = "saturator", params = { Drive = 6.0, Mix = 0.4 } }]
+
+[palette.harmony.any]
+instrument = "pad"
+preset = 2
+params = { Cutoff = 2500.0, Attack = 0.8 }
+gain_db = -6.0
+fx = [{ plugin = "reverb", params = { Size = 1.5, Decay = 0.85, Mix = 0.35 } }]
+
+[palette.melody.any]
+instrument = "pad"
+preset = 3
+gain_db = -4.0
+fx = [{ plugin = "reverb", params = { Size = 1.5, Decay = 0.85, Mix = 0.4 } }]
+
+[palette.counter.any]
+instrument = "pad"
+preset = 7
+gain_db = -9.0
+fx = [{ plugin = "reverb", params = { Size = 1.4, Mix = 0.4 } }]
+
+[palette.arp.any]
+instrument = "wave"
+preset = 4
+params = { Decay = 0.15, Sustain = 0.0, Cutoff = 1800.0 }
+gain_db = -6.0
+ride = [40.0, 100.0]
+fx = [{ plugin = "delay", params = { Time = 330.0, Feedback = 0.35, Mix = 0.2 } }, { plugin = "reverb", params = { Size = 1.0, Mix = 0.2 } }]
+
+[palette.drone.any]
+instrument = "pad"
+preset = 8
+params = { Cutoff = 1200.0, Attack = 2.0, Release = 3.0 }
+gain_db = -7.0
+fx = [{ plugin = "reverb", params = { Size = 1.5, Decay = 0.9, Mix = 0.3 } }]
+
+[mix]
+lufs = -14.0
+riser_bars = 4
+riser = { instrument = "wave", params = { Noise = 1.0, Unison = 7.0, Detune = 40.0 }, gain_db = -8.0, ride = [10.0, 127.0], fx = [{ plugin = "reverb", params = { Size = 1.4, Mix = 0.4 } }] }
+impact = { instrument = "wave", preset = 11, gain_db = 2.0, fx = [{ plugin = "reverb", params = { Size = 1.5, Decay = 0.9, Mix = 0.5 } }] }
+master = [{ plugin = "compressor", params = { Threshold = -18.0, Ratio = 3.0, Attack = 20.0, Release = 250.0 } }, { plugin = "saturator", params = { Drive = 3.0, Mix = 0.3 } }, { plugin = "limiter", params = { Ceiling = -1.5 } }]

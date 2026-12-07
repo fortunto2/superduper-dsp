@@ -43,3 +43,26 @@ description: "Write music for a film or an ad, or a film's cut plan from music, 
 - Exit code 2 is a refusal with a reason on stderr; pass it on verbatim.
 - Audio: render the MIDI through the SuperDuper instruments with `sdsp-chain` (its skill), then check the mix with `sdsp-mix`.
   The old `sdsp-score` (tools/sdsp-score) still does stems/mix/check for song and film forms and prints a deprecation line.
+
+## Pick the style
+
+`soundtrack styles` lists them with what each is for; `--style <id>` on `realise`, `sketch`, `fit-music`, `render`.
+Every style has a full palette, so every one renders. The theme's tempo decides the speed: the range below is where it sounds right.
+
+| style | sound | use it for | bpm |
+|---|---|---|---|
+| `pop` | four-chord loops, backbeat, saw lead, pad, plucked arp | general ads, default | 100-125 |
+| `corporate` | bright plucks, soft clap, clean bass, I-V-vi-IV | explainers, product tours, SaaS | 100-120 |
+| `piano-warm` | solo piano, Alberti left hand, strings, no drums | calm, human, personal films | 60-90 |
+| `lofi` | swung kick and snare, tape-warbled keys, sub | study, chill, slow product shots | 70-90 |
+| `hiphop` | boom-bap groove, dusty keys, sub bass | street, documentary, fashion | 85-95 |
+| `house` | four-on-the-floor, offbeat bass, pumping pad, stabs | launches, travel, a city at night | 120-126 |
+| `techno-drive` | acid ostinato, detuned waves, risers, hard pump | fast cuts, tech, sport | 126-140 |
+| `synthwave` | 80s pads, arpeggiated bass, big snare | retro tech, night drive, gaming | 100-118 |
+| `afro` | afrobeat drummer feel, bouncing bass, bright plucks | travel, food, summer | 100-112 |
+| `cinematic` | slow modal harmony, strings, low hits, ostinato | story, brand film | 70-95 |
+| `epic-trailer` | low strings, boom hits, riser and a big impact | reveals, teasers, dramatic titles | 80-100 |
+| `ambient` | pads, drone, wind, no drums, no pulse | nature, science, a long calm shot | 55-75 |
+| `folk-kubyz` | our kubyz as the lead, wind, drone, soft pulse | heritage, places, stories with roots | 80-100 |
+
+A style can also be a path to your own `.toml`; the format is in `crates/soundtrack/styles/` (start from the closest stock one).

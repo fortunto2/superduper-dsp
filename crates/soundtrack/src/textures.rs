@@ -17,16 +17,21 @@ use crate::theory::{parse_roman, Key};
 
 pub const KINDS: [&str; 6] = ["accomp", "arp", "counter", "drone", "acid", "stab"];
 
-/// The chord's tones as scale degrees (root, third, fifth), spelled for `key`.
+/// The chord's tones as scale degrees (root, third, fifth, bass), spelled for `key`.
 fn tones(h: &Pattern, beat: f64, key: &Key) -> Vec<(i32, i32)> {
     let Some(ch) = chord_at(h, beat) else {
-        return vec![(1, 0), (3, 0), (5, 0)];
+        return vec![(1, 0), (3, 0), (5, 0), (1, 0)];
     };
-    let root = parse_roman(&ch.degree).map(|r| r.degree).unwrap_or(1);
-    [root, root + 2, root + 4]
+    let r = parse_roman(&ch.degree).ok();
+    let root = r.as_ref().map(|r| r.degree).unwrap_or(1);
+    let mut t: Vec<(i32, i32)> = [root, root + 2, root + 4]
         .iter()
         .map(|d| snap(*d, ch, key))
-        .collect()
+        .collect();
+    // tone 3: the bass (a slash chord's bass, else the root), at or below the root
+    let (bd, ba) = r.map(|r| r.bass_degree()).unwrap_or((1, 0));
+    t.push((if bd > root { bd - 7 } else { bd }, ba));
+    t
 }
 
 fn note(beat: f64, dur: f64, (deg, acc): (i32, i32), vel: u8) -> PNote {
@@ -69,7 +74,7 @@ pub fn texture_with(
                     .find(|n| *n > *beat)
                     .unwrap_or(4.0);
                 let t = tones(h, b0 + beat, key);
-                let (d, a) = t[(*tone as usize).min(2)];
+                let (d, a) = t[(*tone as usize).min(3)];
                 let v = if beat.fract() == 0.0 {
                     lift(70.0)
                 } else {

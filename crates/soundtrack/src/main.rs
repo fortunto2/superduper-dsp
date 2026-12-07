@@ -28,6 +28,7 @@ const HELP: &str = "soundtrack — one dramaturgy drives the music and the cuts
   soundtrack regen <arrangement.json> --layer <harmony|bass|melody|drums> [--seed N]
   soundtrack cmd <arrangement.json> '<command json>'      any typed command (with history)
   soundtrack undo <arrangement.json>
+  soundtrack restyle <arrangement.json> <style> [--out DIR]   same theme (harmony, melody) in another style
   soundtrack render <arrangement.json> [--style S] [--out dir]   play it on SuperDuper DSP (sdsp-chain)
   soundtrack midi <arrangement.json> [--out score.mid]
   soundtrack midi-import <file.mid> --key D [--mode minor] [--out arrangement.json]
@@ -354,12 +355,36 @@ fn run(argv: &[String]) -> Result<()> {
             let c = commands::undo_file(Path::new(a.need(0, "an arrangement")?))?;
             println!("undid {}", serde_json::to_string(&c)?);
         }
+        "restyle" => {
+            let old: Arrangement = doc::read(Path::new(a.need(0, "an arrangement")?))?;
+            let st = style::load(a.need(1, "a style")?)?;
+            let id = old
+                .arc
+                .clone()
+                .ok_or_else(|| anyhow!("the arrangement names no arc to restyle"))?;
+            let mut arc = Arc::load(&id)?;
+            // the old section lengths, whatever the template's own are
+            for (s, o) in arc.sections.iter_mut().zip(&old.sections) {
+                s.bars = o.bars;
+            }
+            let arr = generate::restyle(&old, &arc, &st);
+            write_all(&out_dir(&a), &arr, a.num("shots")?.map(|x| x as u32))?;
+        }
         "render" => {
             let arr: Arrangement = doc::read(Path::new(a.need(0, "an arrangement")?))?;
-            let st = style::load(a.get("style").unwrap_or(if arr.style.is_empty() { "pop" } else { &arr.style }))?;
+            let st = style::load(a.get("style").unwrap_or(if arr.style.is_empty() {
+                "pop"
+            } else {
+                &arr.style
+            }))?;
             let out = PathBuf::from(a.get("out").unwrap_or("render"));
             let r = soundtrack::render::render(&arr, &st, &out, &soundtrack::render::chain_bin())?;
-            println!("wrote {} ({} tracks, {} LUFS)", r.wav.display(), r.tracks.len(), r.lufs.map(|l| format!("{l:.1}")).unwrap_or("?".into()));
+            println!(
+                "wrote {} ({} tracks, {} LUFS)",
+                r.wav.display(),
+                r.tracks.len(),
+                r.lufs.map(|l| format!("{l:.1}")).unwrap_or("?".into())
+            );
             println!("re-mix: sdsp-chain {}", r.toml.display());
         }
         "midi" => {

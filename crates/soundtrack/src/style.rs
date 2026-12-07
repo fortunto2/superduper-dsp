@@ -29,7 +29,7 @@ pub struct Style {
     #[serde(default)]
     pub mix: MixStyle,
     /// Fixed per-bar figures for a texture instead of the generated one:
-    /// `arp = [[beat, tone, octave], …]`, tone 0 = root, 1 = third, 2 = fifth
+    /// `arp = [[beat, tone, octave], …]`, tone 0 = root, 1 = third, 2 = fifth, 3 = the bass (a slash chord's, else the root)
     /// of the chord in force, octave added in octaves.
     #[serde(default)]
     pub figures: BTreeMap<String, Vec<[f64; 3]>>,

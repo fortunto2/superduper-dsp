@@ -19,6 +19,25 @@ impl Key {
             mode: mode.into(),
         }
     }
+    /// A pitch class named as this key spells it: flats in the flat keys
+    /// (F, Bb, Eb, Ab, Db, Gb major and their relative minors), sharps otherwise.
+    pub fn spell(&self, pc: i32) -> &'static str {
+        const FLATS: [&str; 12] = [
+            "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B",
+        ];
+        let major_pc = if self.minor() {
+            (self.pc() + 3).rem_euclid(12)
+        } else {
+            self.pc()
+        };
+        let flat = self.tonic.contains('b') || [5, 10, 3, 8, 1, 6].contains(&major_pc);
+        let i = pc.rem_euclid(12) as usize;
+        if flat {
+            FLATS[i]
+        } else {
+            NAMES[i]
+        }
+    }
     pub fn pc(&self) -> i32 {
         key_pc(&self.tonic).unwrap_or(0) as i32
     }
@@ -68,11 +87,33 @@ pub struct Roman {
     pub acc: i32,
     pub minor: bool,
     pub dim: bool,
+    /// A slash bass as a scale degree (and accidental) of the key: `I/7` is the
+    /// tonic triad over the 7th, «Ab/G» in Ab. The upper voices stay the chord.
+    pub bass: Option<(i32, i32)>,
 }
 
 const NUMERALS: [&str; 7] = ["I", "II", "III", "IV", "V", "VI", "VII"];
 
 pub fn parse_roman(s: &str) -> Result<Roman, String> {
+    let (s, bass) = match s.split_once('/') {
+        Some((c, b)) => {
+            let b = b.trim();
+            let acc = b
+                .chars()
+                .take_while(|c| *c == 'b' || *c == '#')
+                .map(|c| if c == 'b' { -1 } else { 1 })
+                .sum::<i32>();
+            let d: i32 = b
+                .trim_start_matches(['b', '#'])
+                .parse()
+                .map_err(|_| format!("slash bass «{b}» is a scale degree, «I/7»"))?;
+            if !(1..=7).contains(&d) {
+                return Err(format!("slash bass «{b}»: a degree 1..7"));
+            }
+            (c, Some((d, acc)))
+        }
+        None => (s, None),
+    };
     let mut t = s.trim();
     let mut acc = 0;
     while let Some(c) = t.chars().next() {
@@ -100,6 +141,7 @@ pub fn parse_roman(s: &str) -> Result<Roman, String> {
         acc,
         minor,
         dim,
+        bass,
     })
 }
 
@@ -122,7 +164,15 @@ impl Roman {
         } else {
             ""
         };
-        format!("{}{q}", NAMES[self.root_pc(key) as usize])
+        let slash = self
+            .bass
+            .map(|(d, a)| format!("/{}", key.spell(key.pc() + key.degree_semis(d) + a)))
+            .unwrap_or_default();
+        format!("{}{q}{slash}", key.spell(self.root_pc(key)))
+    }
+    /// The lowest note as a scale degree: the slash bass, else the root.
+    pub fn bass_degree(&self) -> (i32, i32) {
+        self.bass.unwrap_or((self.degree, self.acc))
     }
     /// Function label for agents: tonic / subdominant / dominant / colour.
     pub fn label(&self) -> &'static str {
@@ -146,12 +196,32 @@ impl Roman {
         } else {
             n.to_string()
         };
-        format!("{acc}{n}{}", if self.dim { "°" } else { "" })
+        let slash = match self.bass {
+            Some((d, a)) => format!(
+                "/{}{d}",
+                if a < 0 {
+                    "b".repeat((-a) as usize)
+                } else {
+                    "#".repeat(a as usize)
+                }
+            ),
+            None => String::new(),
+        };
+        format!("{acc}{n}{}{slash}", if self.dim { "°" } else { "" })
     }
 }
 
 /// A chord name ("Dm", "A#") in a key → its roman numeral.
 pub fn roman_of_name(name: &str, key: &Key) -> Result<String, String> {
+    let (name, bass) = match name.split_once('/') {
+        Some((c, b)) => {
+            let pc = key_pc(b.trim())
+                .map_err(|_| format!("slash bass «{b}» in «{name}» is not a note"))?;
+            let (d, a) = key.to_degree((pc as i32 - key.pc()).rem_euclid(12));
+            (c, Some(((d - 1).rem_euclid(7) + 1, a)))
+        }
+        None => (name, None),
+    };
     let (root, minor) = crate::legacy::theme::parse_chord(name)?;
     let rel = (root as i32 - key.pc()).rem_euclid(12);
     let (deg, acc) = key.to_degree(rel);
@@ -161,6 +231,7 @@ pub fn roman_of_name(name: &str, key: &Key) -> Result<String, String> {
         acc,
         minor,
         dim: false,
+        bass,
     };
     Ok(r.to_string_in())
 }
@@ -168,9 +239,15 @@ pub fn roman_of_name(name: &str, key: &Key) -> Result<String, String> {
 /// The key a set of notes is most likely in (Krumhansl–Kessler profiles,
 /// durations as weights). `None` when there are no pitched notes.
 pub fn estimate_key(notes: &[(i32, f64)]) -> Option<Key> {
-    const MAJ: [f64; 12] = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
-    const MIN: [f64; 12] = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
-    const NAMES: [&str; 12] = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+    const MAJ: [f64; 12] = [
+        6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88,
+    ];
+    const MIN: [f64; 12] = [
+        6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17,
+    ];
+    const NAMES: [&str; 12] = [
+        "C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
+    ];
     let mut h = [0.0f64; 12];
     for &(p, d) in notes {
         h[p.rem_euclid(12) as usize] += d.max(0.0);
@@ -208,12 +285,40 @@ mod estimate_tests {
     use super::*;
     #[test]
     fn a_minor_scale_and_triads_read_as_a_minor_and_c_major_as_c() {
-        let am: Vec<(i32, f64)> = [57, 60, 64, 57, 60, 64, 69, 62, 65, 69, 64, 68, 71, 57].iter().map(|p| (*p, 1.0)).collect();
+        let am: Vec<(i32, f64)> = [57, 60, 64, 57, 60, 64, 69, 62, 65, 69, 64, 68, 71, 57]
+            .iter()
+            .map(|p| (*p, 1.0))
+            .collect();
         let k = estimate_key(&am).unwrap();
         assert_eq!((k.tonic.as_str(), k.mode.as_str()), ("A", "minor"));
-        let c: Vec<(i32, f64)> = [60, 64, 67, 60, 65, 69, 67, 71, 74, 60, 64, 67].iter().map(|p| (*p, 1.0)).collect();
+        let c: Vec<(i32, f64)> = [60, 64, 67, 60, 65, 69, 67, 71, 74, 60, 64, 67]
+            .iter()
+            .map(|p| (*p, 1.0))
+            .collect();
         let k = estimate_key(&c).unwrap();
         assert_eq!((k.tonic.as_str(), k.mode.as_str()), ("C", "major"));
         assert!(estimate_key(&[]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod slash_tests {
+    use super::*;
+    #[test]
+    fn a_pedal_over_a_walking_bass_reads_and_writes_as_slash_chords() {
+        let k = Key::new("Ab", "major");
+        assert_eq!(roman_of_name("Ab/G", &k).unwrap(), "I/7");
+        assert_eq!(roman_of_name("Ab/Db", &k).unwrap(), "I/4");
+        let r = parse_roman("I/7").unwrap();
+        assert_eq!(r.pcs(&k), parse_roman("I").unwrap().pcs(&k));
+        assert_eq!(r.bass_degree(), (7, 0));
+        assert_eq!(r.name(&k), "Ab/G");
+        assert_eq!(parse_roman("V").unwrap().name(&Key::new("D", "minor")), "A");
+        assert_eq!(
+            parse_roman("VI").unwrap().name(&Key::new("D", "minor")),
+            "Bb"
+        );
+        assert_eq!(parse_roman("V").unwrap().bass_degree(), (5, 0));
+        assert!(parse_roman("I/9").is_err());
     }
 }

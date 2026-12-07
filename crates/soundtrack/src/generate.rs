@@ -157,9 +157,10 @@ pub fn harmony(
     p
 }
 
+/// The bass note of a chord: its slash bass, else its root.
 fn root_deg(degree: &str) -> (i32, i32) {
     parse_roman(degree)
-        .map(|r| (r.degree, r.acc))
+        .map(|r| r.bass_degree())
         .unwrap_or((1, 0))
 }
 
@@ -366,6 +367,46 @@ pub fn build_with_tempo(
     tempo: crate::tempo::TempoMap,
     seeds: Seeds,
 ) -> Arrangement {
+    build_keeping(arc, theme, st, tempo, seeds, &Default::default())
+}
+
+/// The same piece in another style: the old arrangement's harmony and melody
+/// patterns (the theme: its key, chords and motif) are kept as they are, and
+/// the style re-derives only what plays around them (bass, textures, drums)
+/// and how it sounds. The tempo map stays the old one.
+pub fn restyle(old: &Arrangement, arc: &Arc, st: &Style) -> Arrangement {
+    let keep: std::collections::BTreeMap<String, Pattern> = old
+        .patterns
+        .iter()
+        .filter(|(_, p)| p.layer == "harmony" || p.layer == "melody")
+        .map(|(k, p)| (k.clone(), p.clone()))
+        .collect();
+    let theme = Theme {
+        name: old.title.clone(),
+        key: Some(old.key.clone()),
+        bpm: None,
+        chords: vec![],
+        motif: old.motif.clone(),
+    };
+    let mut arr = build_keeping(arc, &theme, st, old.tempo.clone(), old.seeds.clone(), &keep);
+    // the melody plays where it played before, whatever the style's energy rule says
+    for (s, o) in arr.sections.iter_mut().zip(&old.sections) {
+        if let Some(m) = o.lanes.get("melody") {
+            s.lanes.entry("melody".into()).or_insert_with(|| m.clone());
+        }
+    }
+    arr.title = old.title.clone();
+    arr
+}
+
+fn build_keeping(
+    arc: &Arc,
+    theme: &Theme,
+    st: &Style,
+    tempo: crate::tempo::TempoMap,
+    seeds: Seeds,
+    keep: &std::collections::BTreeMap<String, Pattern>,
+) -> Arrangement {
     let bpm = tempo.points.first().map(|p| p.bpm).unwrap_or(120.0);
     let key = theme.key.clone().unwrap_or_else(|| Key::new("C", "minor"));
     let mut arr = Arrangement::new(&arc.title, key.clone(), bpm);
@@ -374,6 +415,8 @@ pub fn build_with_tempo(
     arr.style = st.name.clone();
     arr.seeds = seeds;
     arr.motif = theme.motif.clone();
+    arr.patterns
+        .extend(keep.iter().map(|(k, p)| (k.clone(), p.clone())));
     arr.render_key = Some(RenderKey {
         seed: arr.seeds.melody,
         engine: crate::doc::ENGINE.into(),

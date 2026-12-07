@@ -94,3 +94,34 @@ fn a_dry_denoise_comes_out_sample_aligned_with_its_input() {
         "dry output differs from the input by up to {worst}"
     );
 }
+
+/// The piano plays its SFZ pack headlessly: activate() loads it before the first
+/// block. Skipped (with a line on stderr) where no pack is installed, as in CI.
+#[test]
+fn the_piano_plays_a4_at_440_and_velocity_is_dynamics() {
+    if piano_packs().is_empty() {
+        eprintln!("skipped: no SFZ pack under ~/Music/SFZ");
+        return;
+    }
+    let sr = 48_000.0;
+    let n = |on: f64, off: f64, vel: f64| NoteEv { on: (on * sr) as usize, off: (off * sr) as usize, key: 69, vel };
+    let a = inst_piano(&vec![], None, &[n(0.0, 1.0, 100.0 / 127.0), n(1.5, 2.5, 20.0 / 127.0)], (3.5 * sr) as usize, sr);
+    // the strongest bin of the loud note
+    let seg = &a.l[(0.1 * sr) as usize..(0.9 * sr) as usize];
+    let best = (400..480)
+        .map(|f| {
+            let w = 2.0 * std::f64::consts::PI * f as f64 / sr;
+            let (re, im) = seg.iter().enumerate().fold((0.0, 0.0), |(re, im), (i, x)| {
+                (re + *x as f64 * (w * i as f64).cos(), im + *x as f64 * (w * i as f64).sin())
+            });
+            (f, re * re + im * im)
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap()
+        .0;
+    assert!((439..=441).contains(&best), "A4 played at {best} Hz");
+    let rms = |s: &[f32]| (s.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / s.len() as f64).sqrt();
+    let loud = rms(&a.l[(0.05 * sr) as usize..(0.5 * sr) as usize]);
+    let soft = rms(&a.l[(1.55 * sr) as usize..(2.0 * sr) as usize]);
+    assert!(20.0 * (loud / soft).log10() > 6.0, "velocity 100 vs 20: {:.1} dB", 20.0 * (loud / soft).log10());
+}

@@ -698,6 +698,9 @@ impl_instrument!(inst_drum,    superduper_drum::SuperDuperDrum,       "co.superd
 impl_instrument!(inst_sampler, superduper_sampler::SuperDuperSampler, "co.superduperai.sampler", "/sdsp-chain/ismp", 0);
 impl_instrument!(inst_ambient, superduper_ambient::SuperDuperAmbient, "co.superduperai.ambient", "/sdsp-chain/iamb", 0);
 // Wind declares one in-place stereo pair (Overlay mode reads it) — feed silence.
+// The piano loads its SFZ pack inside activate() (prepare_activation waits for
+// the loader), so the first rendered block already has the samples.
+impl_instrument!(inst_piano,   superduper_piano::SuperDuperPiano,     "co.superduperai.piano",   "/sdsp-chain/ipno", 0);
 impl_instrument!(inst_wind,    superduper_wind::SuperDuperWind,       "co.superduperai.wind",    "/sdsp-chain/iwnd", 1);
 
 fn registry() -> &'static [PluginSpec] {
@@ -770,12 +773,26 @@ fn instruments() -> Vec<InstrumentSpec> {
         InstrumentSpec { key: "ambient", params: superduper_ambient::PARAMS,
                          presets: || superduper_ambient::presets::PRESETS.iter().map(|p| p.name).collect(),
                          render: inst_ambient },
+        // SFZ multisample player (packs under ~/Music/SFZ, Salamander Grand by
+        // default). No factory presets: `--presets piano` lists the packs, and
+        // `params = { Instrument = <index> }` picks one.
+        InstrumentSpec { key: "piano", params: superduper_piano::PARAMS,
+                         presets: piano_packs,
+                         render: inst_piano },
         // Wind is also a registry effect (Overlay mode); as an instrument it
         // plays its 8-voice poly engine.
         InstrumentSpec { key: "wind",  params: superduper_wind::PARAMS,
                          presets: || superduper_wind::presets::PRESETS.iter().map(|p| p.name).collect(),
                          render: inst_wind },
     ]
+}
+
+/// The SFZ packs the piano would see, in its own index order.
+fn piano_packs() -> Vec<&'static str> {
+    superduper_synth_core::sfz::load::scan_packs(&superduper_synth_core::sfz::load::default_pack_root())
+        .into_iter()
+        .map(|e| &*Box::leak(format!("{} / {}", e.pack, e.name).into_boxed_str()))
+        .collect()
 }
 
 /// resolve_param over a bare table (instruments aren't PluginSpecs).

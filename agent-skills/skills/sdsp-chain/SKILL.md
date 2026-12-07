@@ -1,6 +1,6 @@
 ---
 name: sdsp-chain
-description: "Render SuperDuper DSP plugin chains headlessly from the CLI — no REAPER, no DAW. Multi-track mixing, per-stage sidechains, time-varying parameter automation, params by name, per-stage LUFS/dBTP/RMS, and PLAYABLE INSTRUMENTS (wave/kubyz/pad/drum/sampler/ambient/wind) driven by a notes list in the TOML. Use when the user wants to process WAVs through the SuperDuper CLAP plugins reproducibly (mastering chains, sound-design demos, \"voice → kubyz\" renders, CI render farms, A/B recipes). Needs the sdsp-chain binary (see the note under the title). Do NOT use for single-plugin audition (sdsp-runner, in the repo), REAPER session work (superduper-song), or writing the plugins themselves (superduper-plugin)."
+description: "Render SuperDuper DSP plugin chains headlessly from the CLI — no REAPER, no DAW. Multi-track mixing, per-stage sidechains, time-varying parameter automation, params by name, per-stage LUFS/dBTP/RMS, and PLAYABLE INSTRUMENTS (wave/kubyz/pad/drum/sampler/ambient/wind/piano) driven by a notes list in the TOML. Use when the user wants to process WAVs through the SuperDuper CLAP plugins reproducibly (mastering chains, sound-design demos, \"voice → kubyz\" renders, CI render farms, A/B recipes). Needs the sdsp-chain binary (see the note under the title). Do NOT use for single-plugin audition (sdsp-runner, in the repo), REAPER session work (superduper-song), or writing the plugins themselves (superduper-plugin)."
 ---
 
 # sdsp-chain — headless renderer for plugin chains
@@ -45,14 +45,14 @@ The binary lands at `$CARGO_TARGET_DIR/release/sdsp-chain` (default `target/rele
 `in.wav`/`out.wav` are optional: a config with `[[track]]` entries carries its own
 inputs, and `out = "…"` in the config sets the destination.
 
-## Instrument tracks — play wave/kubyz/pad/drum/sampler/ambient/wind
+## Instrument tracks — play wave/kubyz/pad/drum/sampler/ambient/wind/piano
 
 A `[[track]]` can be an instrument render instead of a WAV:
 
 ```toml
 [[track]]
 name = "drone"
-instrument = "kubyz"            # wave / kubyz / pad / drum / sampler / ambient / wind
+instrument = "kubyz"            # wave / kubyz / pad / drum / sampler / ambient / wind / piano
 preset = 1                      # factory preset INDEX (see --presets <key>)
 params = { Output = 0.8 }       # by name, real units — overrides the preset
 notes = [[0.0, 8.0, 45, 100],   # [start_s, dur_s, midi_note, velocity 0..127]
@@ -78,6 +78,12 @@ decodes its `Sample` slot headlessly.
   plugin it is the Overlay effect. Same key "wind", two roles.
 - **drum**: write GM notes (36 kick, 38 snare, 39 clap, 42/44 hat closed,
   46 open) — the default Note Map handles GM first.
+- **piano**: SuperDuper Piano, an SFZ multisample player (packs under `~/Music/SFZ`,
+  Salamander Grand V3 by default). The pack loads inside activation, before the first
+  block (~2 s for Salamander). No factory presets: `--presets piano` lists the packs,
+  `params = { Instrument = <index> }` picks one; `Hold = 1` latches the sustain pedal,
+  `Release`, `Tone`, `Width`, `Vel Curve` shape it. Velocity is real dynamics (v100 vs v20
+  ≈ 27 dB). Output defaults to −6 dB: raise `gain_db` in a mix.
 - **sampler**: pick the shot with `params = { Sample = <index> }` — index is
   the (pack, path)-sorted position from the bank scan.
 - An all-instrument config has no WAV to take the rate from: `sample_rate =

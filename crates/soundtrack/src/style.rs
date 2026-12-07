@@ -28,6 +28,11 @@ pub struct Style {
     pub palette: BTreeMap<String, BTreeMap<String, Voice>>,
     #[serde(default)]
     pub mix: MixStyle,
+    /// Fixed per-bar figures for a texture instead of the generated one:
+    /// `arp = [[beat, tone, octave], …]`, tone 0 = root, 1 = third, 2 = fifth
+    /// of the chord in force, octave added in octaves.
+    #[serde(default)]
+    pub figures: BTreeMap<String, Vec<[f64; 3]>>,
 }
 
 /// One layer's sound: an sdsp-chain instrument, its preset or params, level,
@@ -53,6 +58,9 @@ pub struct Voice {
     /// gliding over the bars before each section (the "build").
     #[serde(default)]
     pub ride: Option<[f64; 2]>,
+    /// More voices on the same notes (a bass = kubyz + an 808 sub).
+    #[serde(default)]
+    pub also: Vec<Voice>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, serde::Serialize)]
@@ -63,6 +71,10 @@ pub struct Stage {
     /// `[[seconds-from-section-start…]]` is not here: automation is written by the renderer.
     #[serde(default)]
     pub automate: BTreeMap<String, Vec<[f64; 2]>>,
+    /// A parameter that follows the arc: its value at energy 0 and at 1, glided
+    /// into each louder section (`follow = { Distance = [0.0, 0.9] }`).
+    #[serde(default)]
+    pub follow: BTreeMap<String, [f64; 2]>,
 }
 
 /// The mix around the parts: a bed in the key, a riser into the peak section,
@@ -96,7 +108,15 @@ fn lufs() -> f64 {
 
 impl Default for MixStyle {
     fn default() -> Self {
-        MixStyle { bed: None, riser: None, riser_bars: 2, impact: None, pump: BTreeMap::new(), lufs: -14.0, master: vec![] }
+        MixStyle {
+            bed: None,
+            riser: None,
+            riser_bars: 2,
+            impact: None,
+            pump: BTreeMap::new(),
+            lufs: -14.0,
+            master: vec![],
+        }
     }
 }
 

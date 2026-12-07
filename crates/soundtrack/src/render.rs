@@ -86,7 +86,12 @@ struct Track<'a> {
     extra_stages: Vec<Stage>,
 }
 
-fn track_toml(t: &Track, pump: Option<(&Path, &BTreeMap<String, f64>)>) -> String {
+fn track_toml(
+    t: &Track,
+    pump: Option<(&Path, &BTreeMap<String, f64>)>,
+    arc: &[(f64, f64, String)],
+    glide: f64,
+) -> String {
     let v = t.voice;
     let mut s = format!(
         "[[track]]\nname = \"{}\"\ninstrument = \"{}\"\n",
@@ -114,14 +119,14 @@ fn track_toml(t: &Track, pump: Option<(&Path, &BTreeMap<String, f64>)>) -> Strin
         .collect();
     let _ = writeln!(s, "notes = [{}]", n.join(", "));
     for st in t.extra_stages.iter().chain(&v.fx) {
-        s.push_str(&stage_toml(st, None));
+        s.push_str(&stage_toml(&with_follow(st, arc, glide), None));
     }
     if let (true, Some((kick, comp))) = (v.pump, pump) {
         s.push_str(&stage_toml(
             &Stage {
                 plugin: "compressor".into(),
                 params: comp.clone(),
-                automate: BTreeMap::new(),
+                ..Default::default()
             },
             Some(kick),
         ));
@@ -173,7 +178,19 @@ fn ride(secs: &[(f64, f64, String)], [lo, hi]: [f64; 2], glide: f64) -> Stage {
         plugin: "filter".into(),
         params,
         automate,
+        ..Default::default()
     }
+}
+
+/// A stage whose `follow` parameters ride the arc gets their automation here.
+fn with_follow(st: &Stage, secs: &[(f64, f64, String)], glide: f64) -> Stage {
+    let mut s = st.clone();
+    for (param, range) in &st.follow {
+        if let Some(pts) = ride(secs, *range, glide).automate.remove("Cutoff") {
+            s.automate.insert(param.clone(), pts);
+        }
+    }
+    s
 }
 
 fn run_chain(bin: &Path, toml: &Path) -> anyhow::Result<String> {
@@ -260,17 +277,30 @@ pub fn render(arr: &Arrangement, st: &Style, out: &Path, bin: &Path) -> anyhow::
                 notes.push([tp, 1.5, 49.0, 120.0]); // a crash on the drop
             }
         }
-        let extra = voice
-            .ride
-            .map(|r| vec![ride(&secs, r, st.mix.riser_bars as f64 * bar_secs)])
-            .unwrap_or_default();
-        tracks.push(Track {
-            name: format!("{layer}-{lvl}"),
-            voice,
-            notes,
-            gain_automate: vec![],
-            extra_stages: extra,
-        });
+        let glide = st.mix.riser_bars as f64 * bar_secs;
+        // the voice and every voice stacked on it play the same notes
+        for (k, v) in std::iter::once(voice).chain(voice.also.iter()).enumerate() {
+            let mut notes = notes.clone();
+            if k > 0 && layer != "drums" {
+                for n in notes.iter_mut() {
+                    n[2] += (v.shift - voice.shift) as f64;
+                }
+            }
+            tracks.push(Track {
+                name: if k == 0 {
+                    format!("{layer}-{lvl}")
+                } else {
+                    format!("{layer}-{lvl}-{k}")
+                },
+                voice: v,
+                notes,
+                gain_automate: vec![],
+                extra_stages: v
+                    .ride
+                    .map(|r| vec![ride(&secs, r, glide)])
+                    .unwrap_or_default(),
+            });
+        }
     }
 
     // the riser into the peak section and the impact on it
@@ -293,6 +323,7 @@ pub fn render(arr: &Arrangement, st: &Style, out: &Path, bin: &Path) -> anyhow::
                             plugin: "filter".into(),
                             params: BTreeMap::new(),
                             automate,
+                            ..Default::default()
                         }]
                     })
                     .unwrap_or_default(),
@@ -338,7 +369,7 @@ pub fn render(arr: &Arrangement, st: &Style, out: &Path, bin: &Path) -> anyhow::
         let toml = format!(
             "sample_rate = 48000\ntail_s = 0.5\nout = \"{}\"\n\n{}",
             kick.display(),
-            track_toml(&k, None)
+            track_toml(&k, None, &secs, 0.0)
         );
         let p = out.join("kick.toml");
         std::fs::write(&p, toml)?;
@@ -351,9 +382,26 @@ pub fn render(arr: &Arrangement, st: &Style, out: &Path, bin: &Path) -> anyhow::
     // pass 2 (and 3): the song, then the loudness
     let wav = out.join("song.wav");
     let toml_path = out.join("song.toml");
+    // loudness is set at a limiter: the style's last one, else one added at the end
+    let glide = st.mix.riser_bars as f64 * bar_secs;
+    let mut master = st.mix.master.clone();
+    if !master.iter().any(|m| m.plugin == "limiter") {
+        let mut p = BTreeMap::new();
+        p.insert("Ceiling".to_string(), -1.0);
+        master.push(Stage {
+            plugin: "limiter".into(),
+            params: p,
+            ..Default::default()
+        });
+    }
+    let lim = master
+        .iter()
+        .rposition(|m| m.plugin == "limiter")
+        .unwrap_or(0);
+    let base_input = master[lim].params.get("Input").copied().unwrap_or(0.0);
     let mut input_db = 0.0f64;
     let mut lufs = None;
-    for _ in 0..2 {
+    for _ in 0..3 {
         let mut s = format!(
             "# {}\n# soundtrack render, style {} — edit and run `sdsp-chain song.toml` to re-mix\nsample_rate = 48000\ntail_s = 3.0\nout = \"{}\"\n\n",
             arr.title,
@@ -361,12 +409,13 @@ pub fn render(arr: &Arrangement, st: &Style, out: &Path, bin: &Path) -> anyhow::
             wav.display()
         );
         for t in &tracks {
-            s += &track_toml(t, pump);
+            s += &track_toml(t, pump, &secs, glide);
         }
-        for m in &st.mix.master {
-            let mut m = m.clone();
-            if m.plugin == "limiter" {
-                *m.params.entry("Input".into()).or_insert(0.0) += input_db;
+        for (i, m) in master.iter().enumerate() {
+            let mut m = with_follow(m, &secs, glide);
+            if i == lim {
+                m.params
+                    .insert("Input".into(), (base_input + input_db).clamp(-12.0, 24.0));
             }
             s += &stage_toml(&m, None)
                 .replace("[[track.stage]]", "[[master]]")
@@ -379,9 +428,7 @@ pub fn render(arr: &Arrangement, st: &Style, out: &Path, bin: &Path) -> anyhow::
         let printed = run_chain(bin, &toml_path)?;
         lufs = master_lufs(&printed);
         match lufs {
-            Some(l) if (l - st.mix.lufs).abs() > 0.7 => {
-                input_db = (input_db + st.mix.lufs - l).clamp(-12.0, 24.0)
-            }
+            Some(l) if (l - st.mix.lufs).abs() > 0.4 => input_db += st.mix.lufs - l,
             _ => break,
         }
     }

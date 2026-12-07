@@ -469,7 +469,8 @@ pub fn build_with_tempo(
                 continue;
             }
             let id = pid(&s.role, h.bars, &kind);
-            let Some(p) = crate::textures::texture(&kind, &id, &h, &k, s.energy) else {
+            let fig = st.figures.get(&kind).map(Vec::as_slice);
+            let Some(p) = crate::textures::texture_with(&kind, &id, &h, &k, s.energy, fig) else {
                 continue;
             };
             arr.patterns.entry(id.clone()).or_insert(p);

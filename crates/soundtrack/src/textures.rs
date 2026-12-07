@@ -42,9 +42,48 @@ fn note(beat: f64, dur: f64, (deg, acc): (i32, i32), vel: u8) -> PNote {
 
 /// One texture pattern over the harmony `h`. `None` for an unknown kind.
 pub fn texture(kind: &str, id: &str, h: &Pattern, key: &Key, energy: f64) -> Option<Pattern> {
+    texture_with(kind, id, h, key, energy, None)
+}
+
+/// As [`texture`], or the style's fixed figure for this kind when it has one:
+/// `[[beat, tone, octave]]` per bar, each tone taken from the chord in force.
+pub fn texture_with(
+    kind: &str,
+    id: &str,
+    h: &Pattern,
+    key: &Key,
+    energy: f64,
+    figure: Option<&[[f64; 3]]>,
+) -> Option<Pattern> {
     let mut p = Pattern::new(id, kind, h.bars, Origin::Generated);
     p.over = Some(h.id.clone());
     let lift = |v: f64| (v + 24.0 * energy).round().min(120.0) as u8;
+    if let Some(fig) = figure.filter(|f| !f.is_empty()) {
+        for bar in 0..h.bars {
+            let b0 = bar as f64 * 4.0;
+            for (i, [beat, tone, oct]) in fig.iter().enumerate() {
+                let next = fig
+                    .get(i + 1)
+                    .map(|n| n[0])
+                    .filter(|n| *n > *beat)
+                    .unwrap_or(4.0);
+                let t = tones(h, b0 + beat, key);
+                let (d, a) = t[(*tone as usize).min(2)];
+                let v = if beat.fract() == 0.0 {
+                    lift(70.0)
+                } else {
+                    lift(56.0)
+                };
+                p.notes.push(note(
+                    b0 + beat,
+                    (next - beat) * 0.9,
+                    (d + 7 * *oct as i32, a),
+                    v,
+                ));
+            }
+        }
+        return Some(p);
+    }
     for bar in 0..h.bars {
         let b0 = bar as f64 * 4.0;
         match kind {
@@ -127,4 +166,38 @@ pub fn texture(kind: &str, id: &str, h: &Pattern, key: &Key, energy: f64) -> Opt
         }
     }
     Some(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::ChordEv;
+
+    #[test]
+    fn a_figure_from_the_style_replaces_the_generated_arp() {
+        let mut h = Pattern::new("h", "harmony", 1, Origin::Generated);
+        h.chords.push(
+            serde_json::from_value::<ChordEv>(
+                serde_json::json!({"beat": 0.0, "beats": 4.0, "degree": "I"}),
+            )
+            .unwrap(),
+        );
+        let key = Key::new("Ab", "major");
+        let fig = [
+            [0.0, 0.0, 0.0],
+            [0.25, 2.0, -1.0],
+            [0.5, 0.0, 0.0],
+            [0.75, 2.0, -1.0],
+        ];
+        let p = texture_with("arp", "a", &h, &key, 0.5, Some(&fig)).unwrap();
+        assert_eq!(p.notes.len(), 4);
+        assert_eq!((p.notes[1].deg, p.notes[1].beat), (5 - 7, 0.25));
+        assert!(
+            texture_with("arp", "a", &h, &key, 0.5, None)
+                .unwrap()
+                .notes
+                .len()
+                == 16
+        );
+    }
 }

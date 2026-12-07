@@ -159,9 +159,22 @@ fn realise_arc(
     seeds: Seeds,
 ) -> Result<Arrangement> {
     let target = length.or_else(|| arc.length_targets.first().copied());
+    // a theme's tempo is the piece's tempo: the template's range moves to it
+    // (±15 %); when no bar count fits there, the template's range, nearest to it
+    let mut near = arc.clone();
+    let mut at = arc.clone();
+    if let Some(b) = theme.bpm {
+        near.tempo.prefer = b;
+        at.tempo.prefer = b;
+        at.tempo.min = b * 0.85;
+        at.tempo.max = b * 1.15;
+    }
     let (arc, bpm) = match target {
-        Some(t) => arc.fit_length(t).map_err(|e| anyhow!(e))?,
-        None => (arc.clone(), arc.tempo.prefer),
+        Some(t) => at
+            .fit_length(t)
+            .or_else(|_| near.fit_length(t))
+            .map_err(|e| anyhow!(e))?,
+        None => (at.clone(), at.tempo.prefer),
     };
     Ok(generate::build(&arc, theme, st, bpm, seeds))
 }
@@ -216,7 +229,7 @@ fn run(argv: &[String]) -> Result<()> {
             let (theme, tst) = load_theme(a.need(0, "a theme")?, None)?;
             let bpm = a.num("bpm")?.or(theme.bpm).unwrap_or(120.0);
             let spec = match (a.get("form"), a.num("length")?) {
-                (Some(f), _) => form::parse_spec(f)?,
+                (Some(f), _) => form::parse_sketch_spec(f)?,
                 (None, Some(l)) => form::spec_for_length(l, bpm, None)?,
                 (None, None) => form::parse_spec(form::DEFAULT_FORM)?,
             };

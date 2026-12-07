@@ -144,6 +144,32 @@ pub fn check_bpm(bpm: f64, where_: &str) -> anyhow::Result<f64> {
     Ok(bpm)
 }
 
+/// The sketch's form: any section role (build, drop, hook…) and any bar count,
+/// «intro:8,verse:4,build:2,chorus:8». The legacy `arrange` keeps [`parse_spec`].
+pub fn parse_sketch_spec(spec: &str) -> anyhow::Result<Vec<(String, u32)>> {
+    let mut out = Vec::new();
+    for part in spec.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let (role, bars) = part
+            .split_once(':')
+            .ok_or_else(|| anyhow::anyhow!("--form: «{part}» needs bars, «verse:16»"))?;
+        let role = role.trim().to_lowercase();
+        if role.is_empty() || !role.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            anyhow::bail!("--form: «{part}»: a role is one word, «build:2»");
+        }
+        let n: u32 = bars
+            .trim()
+            .parse()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| anyhow::anyhow!("--form: «{part}» needs a positive bar count"))?;
+        out.push((role, n));
+    }
+    if out.is_empty() {
+        anyhow::bail!("--form is empty");
+    }
+    Ok(out)
+}
+
 /// «intro:8,verse:16,…» → [(kind, bars)]; bars a positive multiple of 4.
 pub fn parse_spec(spec: &str) -> anyhow::Result<Vec<(String, u32)>> {
     let mut out = Vec::new();
@@ -307,4 +333,15 @@ pub fn spec_for_length(
         }
     }
     Ok(spv)
+}
+
+#[cfg(test)]
+mod sketch_spec_tests {
+    #[test]
+    fn a_two_bar_build_is_a_section() {
+        let s = super::parse_sketch_spec("verse:4, build:2,chorus:8").unwrap();
+        assert_eq!(s[1], ("build".to_string(), 2));
+        assert!(super::parse_sketch_spec("verse:0").is_err());
+        assert!(super::parse_sketch_spec("verse").is_err());
+    }
 }

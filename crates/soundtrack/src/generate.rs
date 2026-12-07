@@ -125,7 +125,11 @@ pub fn harmony(
     }
     let pb = bars.clamp(1, prog.len().min(8) as u32);
     prog.truncate(pb as usize);
-    if theme.chords.is_empty() && energy < 0.6 && pb >= 3 && matches!(role, "problem" | "bridge") {
+    if theme.chords.is_empty()
+        && energy < 0.6
+        && pb >= 3
+        && crate::vocab::role(role).is_some_and(|r| r.tension)
+    {
         if let Some(b) = st.borrowed.get(mode(key)).filter(|b| !b.is_empty()) {
             prog[2] = b[rng.below(b.len())].clone();
         }

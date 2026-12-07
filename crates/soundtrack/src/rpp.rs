@@ -919,14 +919,18 @@ pub fn import(text: &str) -> anyhow::Result<Imported> {
         let (ba, _) = tempo.beats_to_bar(r6(tempo.secs_to_beats(*a)));
         let (bb, _) = tempo.beats_to_bar(r6(tempo.secs_to_beats(*b)));
         let mut s = old.section(name).cloned().unwrap_or_else(|| {
+            // the vocabulary reads «Припев 1 · …» as chorus; an unknown name stays its own role
+            let role = crate::vocab::parse_region(name)
+                .map(|(r, _)| r.id.to_string())
+                .unwrap_or_else(|| name.clone());
             said.push(format!(
-                "region «{name}» is new: a section with role {name}"
+                "region «{name}» is new: a section with role {role}"
             ));
             Section {
                 id: name.clone(),
-                role: name.clone(),
+                energy: crate::vocab::energy(&role),
+                role,
                 bars: 1,
-                energy: 0.6,
                 energy_label: String::new(),
                 key: None,
                 lanes: BTreeMap::new(),

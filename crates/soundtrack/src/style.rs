@@ -160,13 +160,7 @@ pub fn load(name_or_path: &str) -> anyhow::Result<Style> {
 }
 
 pub fn level(energy: f64) -> &'static str {
-    if energy < 0.5 {
-        "low"
-    } else if energy < 0.85 {
-        "mid"
-    } else {
-        "high"
-    }
+    crate::vocab::level(energy)
 }
 
 pub fn drum_gm(part: &str) -> u8 {

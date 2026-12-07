@@ -11,21 +11,13 @@ use serde_json::Value;
 use crate::doc::{self, Extra};
 use crate::model::Arrangement;
 
-pub const KNOWN_ROLES: [&str; 17] = [
-    "intro", "verse", "chorus", "drop", "bridge", "outro", "hook", "problem", "reveal", "proof",
-    "cta", "build", "hit", "hold", "card", "talk", "view",
-];
+/// The roles the vocabulary knows (see `vocab`).
+pub fn known_roles() -> Vec<&'static str> {
+    crate::vocab::ROLES.iter().map(|r| r.id).collect()
+}
 
 pub fn default_energy(role: &str) -> f64 {
-    match role {
-        "intro" | "outro" | "talk" => 0.4,
-        "verse" | "problem" | "hold" | "bridge" => 0.55,
-        "hook" | "build" | "card" | "cta" => 0.7,
-        "proof" | "view" => 0.8,
-        "chorus" => 0.9,
-        "reveal" | "drop" | "hit" => 1.0,
-        _ => 0.6,
-    }
+    crate::vocab::energy(role)
 }
 
 fn is_zero_i(x: &i32) -> bool {
@@ -429,7 +421,7 @@ impl Arc {
                     energy: default_energy(role),
                     energy_label: String::new(),
                     layers: vec![],
-                    key_move: if role == "bridge" { 5 } else { 0 },
+                    key_move: crate::vocab::role(role).map(|r| r.key_move).unwrap_or(0),
                     slots: SlotLayout::default(),
                     text: None,
                     extra: Extra::new(),

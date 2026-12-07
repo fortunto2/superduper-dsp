@@ -201,14 +201,7 @@ pub fn form_tempo_factor(kind: &str, factors: Option<&Map<String, Value>>) -> f6
     if let Some(f) = factors.and_then(|m| m.get(kind)).and_then(Value::as_f64) {
         return f;
     }
-    match kind {
-        "intro" => 0.94,
-        "verse" => 1.0,
-        "chorus" => 1.05,
-        "bridge" => 0.92,
-        "outro" => 0.9,
-        _ => 1.0,
-    }
+    crate::vocab::role(kind).map(|r| r.tempo).unwrap_or(1.0)
 }
 
 pub fn tempo_of(kind: &str, bpm: f64, factors: Option<&Map<String, Value>>) -> anyhow::Result<f64> {

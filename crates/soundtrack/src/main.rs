@@ -28,6 +28,7 @@ const HELP: &str = "soundtrack — one dramaturgy drives the music and the cuts
   soundtrack regen <arrangement.json> --layer <harmony|bass|melody|drums> [--seed N]
   soundtrack cmd <arrangement.json> '<command json>'      any typed command (with history)
   soundtrack undo <arrangement.json>
+  soundtrack vocab                                       section roles, layers, levels (ru/en) as JSON
   soundtrack restyle <arrangement.json> <style> [--out DIR]   same theme (harmony, melody) in another style
   soundtrack render <arrangement.json> [--style S] [--out dir]   play it on SuperDuper DSP (sdsp-chain)
   soundtrack midi <arrangement.json> [--out score.mid]
@@ -355,6 +356,10 @@ fn run(argv: &[String]) -> Result<()> {
             let c = commands::undo_file(Path::new(a.need(0, "an arrangement")?))?;
             println!("undid {}", serde_json::to_string(&c)?);
         }
+        "vocab" => println!(
+            "{}",
+            serde_json::to_string_pretty(&soundtrack::vocab::to_json())?
+        ),
         "restyle" => {
             let old: Arrangement = doc::read(Path::new(a.need(0, "an arrangement")?))?;
             let st = style::load(a.need(1, "a style")?)?;

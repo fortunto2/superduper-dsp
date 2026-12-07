@@ -28,3 +28,4 @@ pub mod tempo;
 pub mod textures;
 pub mod render;
 pub mod theory;
+pub mod vocab;

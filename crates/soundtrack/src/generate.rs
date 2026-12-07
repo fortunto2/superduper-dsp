@@ -48,6 +48,10 @@ pub struct Theme {
     pub key: Option<Key>,
     pub bpm: Option<f64>,
     pub chords: Vec<String>,
+    /// A library progression by id (`progressions::by_id`): wins over the style.
+    pub progression: Option<String>,
+    /// A mood tag: one library entry of the key's mode, preferring the section's role.
+    pub mood: Option<String>,
     pub motif: Vec<MotifNote>,
 }
 
@@ -74,6 +78,28 @@ impl Theme {
             Some(m) => serde_json::from_value(m.clone())?,
             None => vec![],
         };
+        let text = |k: &str| v.get(k).and_then(|x| x.as_str()).map(String::from);
+        let (progression, mood) = (text("progression"), text("mood"));
+        if let Some(p) = &progression {
+            if crate::progressions::by_id(p).is_none() {
+                let ids: Vec<&str> = crate::progressions::library()
+                    .iter()
+                    .map(|p| p.id.as_str())
+                    .collect();
+                anyhow::bail!(
+                    "theme progression «{p}» is not in the library ({})",
+                    ids.join(", ")
+                );
+            }
+        }
+        if let Some(m) = &mood {
+            if crate::progressions::by_mood(m).is_empty() {
+                anyhow::bail!(
+                    "theme mood «{m}» is not a library mood ({})",
+                    crate::progressions::moods().join(", ")
+                );
+            }
+        }
         Ok(Theme {
             name: v
                 .get("name")
@@ -83,6 +109,8 @@ impl Theme {
             key,
             bpm: v.get("bpm").and_then(|b| b.as_f64()),
             chords,
+            progression,
+            mood,
             motif,
         })
     }
@@ -96,8 +124,41 @@ fn mode(key: &Key) -> &'static str {
     }
 }
 
-/// Harmony pattern for a section: the theme's chords when it has them, else
-/// a progression from the style for this role. One chord per bar.
+/// Where a section's progression came from; decides what is laid over it.
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    Chords,
+    Library,
+    Model,
+    Style,
+}
+
+/// The theme's own choice from the progression library: `progression` (an id),
+/// else `mood` (an entry of the key's mode that suits the role).
+fn theme_progression(theme: &Theme, mode: &str, role: &str, rng: &mut Rng) -> Option<Vec<String>> {
+    if let Some(p) = theme
+        .progression
+        .as_deref()
+        .and_then(crate::progressions::by_id)
+    {
+        return Some(p.numerals.clone());
+    }
+    let mood = theme.mood.as_deref()?;
+    crate::progressions::pick_by_mood(mood, mode, role, rng).map(|p| p.numerals.clone())
+}
+
+/// The statistical model a style opts into, for a role its own table is silent about.
+fn model_for(st: &Style, mode: &str, role: &str) -> Option<&'static crate::progressions::Model> {
+    if st.has_entry(mode, role) {
+        return None;
+    }
+    crate::progressions::model(st.progressions_from.as_deref()?)
+}
+
+/// Harmony pattern for a section, one chord per bar. Precedence: the theme's
+/// `chords`, its `progression` / `mood` from the library, the style's table for
+/// this role (through its like chain), the model the style opts into with
+/// `progressions_from`, the style's `default`.
 pub fn harmony(
     id: &str,
     role: &str,
@@ -110,32 +171,50 @@ pub fn harmony(
     seed: u64,
 ) -> Pattern {
     let mut rng = Rng::new(seed, id);
-    let mut prog: Vec<String> = if !theme.chords.is_empty() {
-        theme
+    let m = mode(key);
+    let (mut prog, source) = if !theme.chords.is_empty() {
+        let chords = theme
             .chords
             .iter()
             .filter_map(|c| roman_of_name(c, key).ok())
-            .collect()
+            .collect();
+        (chords, Source::Chords)
+    } else if let Some(p) = theme_progression(theme, m, role, &mut rng) {
+        (p, Source::Library)
+    } else if let Some(model) = model_for(st, m, role) {
+        let n = if bars >= 8 {
+            8
+        } else if bars >= 4 {
+            4
+        } else {
+            bars.max(1)
+        };
+        let s = rng.next();
+        (
+            model.sample_with(role, m, n as usize, s, last),
+            Source::Model,
+        )
     } else {
-        let opts = st.progressions_for(mode(key), role);
-        opts[rng.below(opts.len())].clone()
+        let opts = st.progressions_for(m, role);
+        (opts[rng.below(opts.len())].clone(), Source::Style)
     };
     if prog.is_empty() {
         prog = vec!["I".into()];
     }
     let pb = bars.clamp(1, prog.len().min(8) as u32);
     prog.truncate(pb as usize);
-    if theme.chords.is_empty()
+    if source == Source::Style
         && energy < 0.6
         && pb >= 3
         && crate::vocab::role(role).is_some_and(|r| r.tension)
     {
-        if let Some(b) = st.borrowed.get(mode(key)).filter(|b| !b.is_empty()) {
+        if let Some(b) = st.borrowed.get(m).filter(|b| !b.is_empty()) {
             prog[2] = b[rng.below(b.len())].clone();
         }
     }
-    if last && pb >= 2 {
-        if let Some(c) = st.cadences.get(mode(key)).filter(|c| !c.is_empty()) {
+    // a picked progression and a sampled one are whole: no cadence laid over them
+    if last && pb >= 2 && matches!(source, Source::Chords | Source::Style) {
+        if let Some(c) = st.cadences.get(m).filter(|c| !c.is_empty()) {
             let cad = &c[rng.below(c.len())];
             let n = prog.len();
             for (i, ch) in cad.iter().rev().enumerate() {
@@ -390,6 +469,8 @@ pub fn restyle(old: &Arrangement, arc: &Arc, st: &Style) -> Arrangement {
         key: Some(old.key.clone()),
         bpm: None,
         chords: vec![],
+        progression: None,
+        mood: None,
         motif: old.motif.clone(),
     };
     let mut arr = build_keeping(arc, &theme, st, old.tempo.clone(), old.seeds.clone(), &keep);
@@ -703,6 +784,8 @@ pub fn theme_of(arr: &Arrangement) -> Theme {
         key: Some(arr.key.clone()),
         bpm: Some(arr.bpm),
         chords: vec![],
+        progression: None,
+        mood: None,
         motif: arr.motif.clone(),
     }
 }

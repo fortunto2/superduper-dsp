@@ -66,6 +66,8 @@
         "bpm": { "type": "number", "minimum": 40, "maximum": 200 },
         "bpm_label": { "type": "string" },
         "chords": { "type": "array", "items": { "type": "string" } },
+        "progression": { "type": "string", "description": "A progression id of the library (soundtrack progressions); wins over the style, loses to chords." },
+        "mood": { "type": "string", "description": "A mood tag of the progression library: picks an entry of the key's mode." },
         "motif": {
           "type": "array",
           "items": {

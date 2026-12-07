@@ -12,6 +12,10 @@ pub struct Style {
     #[serde(default)]
     pub description: String,
     pub progressions: BTreeMap<String, BTreeMap<String, Vec<Vec<String>>>>,
+    /// Where a role without an entry in `progressions` gets its chords before
+    /// `default`: a statistical model by name (`"billboard"`, see `progressions`).
+    #[serde(default)]
+    pub progressions_from: Option<String>,
     #[serde(default)]
     pub cadences: BTreeMap<String, Vec<Vec<String>>>,
     #[serde(default)]
@@ -156,7 +160,16 @@ pub fn load(name_or_path: &str) -> anyhow::Result<Style> {
             )
         })?,
     };
-    Ok(toml::from_str(&text)?)
+    let st: Style = toml::from_str(&text)?;
+    if let Some(m) = &st.progressions_from {
+        if crate::progressions::model(m).is_none() {
+            anyhow::bail!(
+                "style «{name_or_path}»: progressions_from «{m}» is not a model ({})",
+                crate::progressions::MODELS.join(", ")
+            );
+        }
+    }
+    Ok(st)
 }
 
 pub fn level(energy: f64) -> &'static str {
@@ -178,6 +191,19 @@ pub fn drum_gm(part: &str) -> u8 {
 }
 
 impl Style {
+    /// Does the style's own table say something about this role (itself or a
+    /// role it plays like), not counting `default`?
+    pub fn has_entry(&self, mode: &str, role: &str) -> bool {
+        let m = self
+            .progressions
+            .get(mode)
+            .or_else(|| self.progressions.get("major"));
+        m.is_some_and(|m| {
+            crate::vocab::like_chain(role)
+                .iter()
+                .any(|r| m.contains_key(r))
+        })
+    }
     pub fn progressions_for(&self, mode: &str, role: &str) -> Vec<Vec<String>> {
         let m = self
             .progressions

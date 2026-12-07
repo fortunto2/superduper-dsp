@@ -64,6 +64,12 @@ pub struct Theme {
     pub bpm_label: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chords: Vec<String>,
+    /// A library progression id (`soundtrack progressions`): wins over the style.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progression: Option<String>,
+    /// A mood tag of the progression library: picks an entry of the key's mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mood: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub motif: Vec<MotifNote>,
     /// ABC notation of the motif for people and LLMs; the degrees win.
@@ -189,6 +195,8 @@ impl OpenSoundtrack {
             key: Some(Key::new(&t.key, &t.mode)),
             bpm: t.bpm,
             chords: t.chords.clone(),
+            progression: t.progression.clone(),
+            mood: t.mood.clone(),
             motif: t.motif.clone(),
         })
     }

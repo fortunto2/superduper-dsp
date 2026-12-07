@@ -1,0 +1,1519 @@
+{
+ "major": {
+  "bridge": [
+   {
+    "numerals": [
+     "IV",
+     "IV",
+     "I",
+     "I"
+    ],
+    "songs": 25
+   },
+   {
+    "numerals": [
+     "IV",
+     "I",
+     "IV",
+     "I"
+    ],
+    "songs": 12
+   },
+   {
+    "numerals": [
+     "II",
+     "II",
+     "V",
+     "V"
+    ],
+    "songs": 11
+   },
+   {
+    "numerals": [
+     "IV",
+     "IV",
+     "V",
+     "V"
+    ],
+    "songs": 10
+   },
+   {
+    "numerals": [
+     "I",
+     "IV",
+     "I",
+     "IV"
+    ],
+    "songs": 8
+   },
+   {
+    "numerals": [
+     "ii",
+     "V",
+     "I",
+     "I"
+    ],
+    "songs": 5
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "V",
+     "V"
+    ],
+    "songs": 4
+   },
+   {
+    "numerals": [
+     "I",
+     "IV/1",
+     "I",
+     "IV/1"
+    ],
+    "songs": 4
+   },
+   {
+    "numerals": [
+     "IV",
+     "V",
+     "IV",
+     "V"
+    ],
+    "songs": 4
+   },
+   {
+    "numerals": [
+     "IV",
+     "V",
+     "vi",
+     "vi"
+    ],
+    "songs": 4
+   },
+   {
+    "numerals": [
+     "IV",
+     "vi",
+     "II",
+     "V"
+    ],
+    "songs": 4
+   },
+   {
+    "numerals": [
+     "V",
+     "I",
+     "V",
+     "I"
+    ],
+    "songs": 4
+   }
+  ],
+  "chorus": [
+   {
+    "numerals": [
+     "I",
+     "IV",
+     "I",
+     "IV"
+    ],
+    "songs": 49
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "IV",
+     "IV"
+    ],
+    "songs": 36
+   },
+   {
+    "numerals": [
+     "IV",
+     "IV",
+     "I",
+     "I"
+    ],
+    "songs": 36
+   },
+   {
+    "numerals": [
+     "V",
+     "V",
+     "I",
+     "I"
+    ],
+    "songs": 26
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "V",
+     "V"
+    ],
+    "songs": 21
+   },
+   {
+    "numerals": [
+     "IV",
+     "IV",
+     "V",
+     "V"
+    ],
+    "songs": 17
+   },
+   {
+    "numerals": [
+     "IV",
+     "V",
+     "I",
+     "I"
+    ],
+    "songs": 17
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "vi",
+     "vi"
+    ],
+    "songs": 15
+   },
+   {
+    "numerals": [
+     "V",
+     "IV",
+     "I",
+     "I"
+    ],
+    "songs": 15
+   },
+   {
+    "numerals": [
+     "ii",
+     "V",
+     "I",
+     "I"
+    ],
+    "songs": 15
+   },
+   {
+    "numerals": [
+     "I",
+     "V",
+     "I",
+     "I"
+    ],
+    "songs": 14
+   },
+   {
+    "numerals": [
+     "IV",
+     "I",
+     "IV",
+     "I"
+    ],
+    "songs": 14
+   }
+  ],
+  "interlude": [
+   {
+    "numerals": [
+     "I",
+     "IV",
+     "I",
+     "IV"
+    ],
+    "songs": 30
+   },
+   {
+    "numerals": [
+     "IV",
+     "IV",
+     "I",
+     "I"
+    ],
+    "songs": 27
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "IV",
+     "IV"
+    ],
+    "songs": 21
+   },
+   {
+    "numerals": [
+     "IV",
+     "IV",
+     "V",
+     "V"
+    ],
+    "songs": 17
+   },
+   {
+    "numerals": [
+     "I",
+     "V",
+     "I",
+     "I"
+    ],
+    "songs": 14
+   },
+   {
+    "numerals": [
+     "V",
+     "IV",
+     "I",
+     "I"
+    ],
+    "songs": 14
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "vi",
+     "vi"
+    ],
+    "songs": 13
+   },
+   {
+    "numerals": [
+     "I",
+     "ii",
+     "I",
+     "ii"
+    ],
+    "songs": 12
+   },
+   {
+    "numerals": [
+     "V",
+     "V",
+     "I",
+     "I"
+    ],
+    "songs": 12
+   },
+   {
+    "numerals": [
+     "I",
+     "IV",
+     "I",
+     "I"
+    ],
+    "songs": 11
+   },
+   {
+    "numerals": [
+     "I",
+     "V",
+     "I",
+     "V"
+    ],
+    "songs": 11
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "V",
+     "V"
+    ],
+    "songs": 10
+   }
+  ],
+  "intro": [
+   {
+    "numerals": [
+     "I",
+     "IV",
+     "I",
+     "IV"
+    ],
+    "songs": 33
+   },
+   {
+    "numerals": [
+     "I",
+     "V",
+     "I",
+     "V"
+    ],
+    "songs": 17
+   },
+   {
+    "numerals": [
+     "I",
+     "vi",
+     "IV",
+     "V"
+    ],
+    "songs": 13
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "IV",
+     "IV"
+    ],
+    "songs": 10
+   },
+   {
+    "numerals": [
+     "I",
+     "ii",
+     "I",
+     "ii"
+    ],
+    "songs": 10
+   },
+   {
+    "numerals": [
+     "I",
+     "IV/1",
+     "I",
+     "IV/1"
+    ],
+    "songs": 9
+   },
+   {
+    "numerals": [
+     "I",
+     "V",
+     "I",
+     "I"
+    ],
+    "songs": 9
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "vi",
+     "vi"
+    ],
+    "songs": 7
+   },
+   {
+    "numerals": [
+     "V",
+     "V",
+     "I",
+     "I"
+    ],
+    "songs": 7
+   },
+   {
+    "numerals": [
+     "I",
+     "V",
+     "IV",
+     "V"
+    ],
+    "songs": 5
+   },
+   {
+    "numerals": [
+     "I",
+     "vi",
+     "I",
+     "vi"
+    ],
+    "songs": 5
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "I",
+     "V"
+    ],
+    "songs": 4
+   }
+  ],
+  "outro": [
+   {
+    "numerals": [
+     "I",
+     "IV",
+     "I",
+     "IV"
+    ],
+    "songs": 24
+   },
+   {
+    "numerals": [
+     "I",
+     "V",
+     "I",
+     "V"
+    ],
+    "songs": 9
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "IV",
+     "IV"
+    ],
+    "songs": 8
+   },
+   {
+    "numerals": [
+     "I",
+     "V",
+     "I",
+     "I"
+    ],
+    "songs": 7
+   },
+   {
+    "numerals": [
+     "I",
+     "vi",
+     "I",
+     "vi"
+    ],
+    "songs": 7
+   },
+   {
+    "numerals": [
+     "I",
+     "ii",
+     "I",
+     "ii"
+    ],
+    "songs": 5
+   },
+   {
+    "numerals": [
+     "I",
+     "vi",
+     "IV",
+     "V"
+    ],
+    "songs": 5
+   },
+   {
+    "numerals": [
+     "IV",
+     "IV",
+     "I",
+     "I"
+    ],
+    "songs": 5
+   },
+   {
+    "numerals": [
+     "IV",
+     "IV",
+     "V",
+     "V"
+    ],
+    "songs": 5
+   },
+   {
+    "numerals": [
+     "I",
+     "V",
+     "IV",
+     "I"
+    ],
+    "songs": 4
+   },
+   {
+    "numerals": [
+     "I",
+     "bVII",
+     "I",
+     "bVII"
+    ],
+    "songs": 4
+   },
+   {
+    "numerals": [
+     "IV",
+     "V",
+     "I",
+     "I"
+    ],
+    "songs": 4
+   }
+  ],
+  "pre": [
+   {
+    "numerals": [
+     "I",
+     "IV",
+     "I",
+     "IV"
+    ],
+    "songs": 7
+   },
+   {
+    "numerals": [
+     "IV",
+     "IV",
+     "I",
+     "I"
+    ],
+    "songs": 5
+   },
+   {
+    "numerals": [
+     "IV",
+     "IV",
+     "V",
+     "V"
+    ],
+    "songs": 5
+   },
+   {
+    "numerals": [
+     "V",
+     "IV",
+     "V",
+     "IV"
+    ],
+    "songs": 5
+   },
+   {
+    "numerals": [
+     "vi",
+     "IV",
+     "vi",
+     "IV"
+    ],
+    "songs": 4
+   },
+   {
+    "numerals": [
+     "I",
+     "ii",
+     "I",
+     "ii"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "ii",
+     "V",
+     "ii",
+     "V"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "vi",
+     "IV",
+     "iii",
+     "V"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "vi",
+     "vi",
+     "iii",
+     "iii"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "bVI",
+     "IV"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "iv",
+     "bVI"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "I",
+     "V",
+     "I",
+     "V"
+    ],
+    "songs": 2
+   }
+  ],
+  "verse": [
+   {
+    "numerals": [
+     "IV",
+     "IV",
+     "I",
+     "I"
+    ],
+    "songs": 65
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "IV",
+     "IV"
+    ],
+    "songs": 61
+   },
+   {
+    "numerals": [
+     "I",
+     "IV",
+     "I",
+     "IV"
+    ],
+    "songs": 42
+   },
+   {
+    "numerals": [
+     "V",
+     "V",
+     "I",
+     "I"
+    ],
+    "songs": 42
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "V",
+     "V"
+    ],
+    "songs": 41
+   },
+   {
+    "numerals": [
+     "I",
+     "IV",
+     "I",
+     "I"
+    ],
+    "songs": 27
+   },
+   {
+    "numerals": [
+     "I",
+     "V",
+     "I",
+     "I"
+    ],
+    "songs": 23
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "vi",
+     "vi"
+    ],
+    "songs": 20
+   },
+   {
+    "numerals": [
+     "IV",
+     "IV",
+     "V",
+     "V"
+    ],
+    "songs": 20
+   },
+   {
+    "numerals": [
+     "I",
+     "ii",
+     "I",
+     "ii"
+    ],
+    "songs": 18
+   },
+   {
+    "numerals": [
+     "V",
+     "IV",
+     "I",
+     "I"
+    ],
+    "songs": 16
+   },
+   {
+    "numerals": [
+     "ii",
+     "V",
+     "I",
+     "I"
+    ],
+    "songs": 16
+   }
+  ]
+ },
+ "minor": {
+  "bridge": [
+   {
+    "numerals": [
+     "i",
+     "i",
+     "VII",
+     "VII"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "II",
+     "bII"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "IV",
+     "IV",
+     "V",
+     "V"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "VI",
+     "VI",
+     "VII",
+     "i"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "VI",
+     "VII",
+     "i",
+     "i"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "VII",
+     "V",
+     "III",
+     "VII"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "VII",
+     "V",
+     "III",
+     "v"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "VII",
+     "i",
+     "bII/6",
+     "bII/6"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "bII/6",
+     "VI/3",
+     "bII/6",
+     "bII/6"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "biv",
+     "IV",
+     "biv",
+     "ii/b7"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "bvii",
+     "IV",
+     "biv",
+     "IV"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "i",
+     "VI",
+     "i",
+     "VI"
+    ],
+    "songs": 2
+   }
+  ],
+  "chorus": [
+   {
+    "numerals": [
+     "i",
+     "VI",
+     "i",
+     "VI"
+    ],
+    "songs": 8
+   },
+   {
+    "numerals": [
+     "VI",
+     "VI",
+     "III",
+     "III"
+    ],
+    "songs": 5
+   },
+   {
+    "numerals": [
+     "i",
+     "i",
+     "VII",
+     "VII"
+    ],
+    "songs": 5
+   },
+   {
+    "numerals": [
+     "VI",
+     "VI",
+     "i",
+     "i"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "VI",
+     "VII",
+     "VI",
+     "VII"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "VII",
+     "VII",
+     "VI",
+     "VI"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "i",
+     "IV",
+     "i",
+     "IV"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "i",
+     "i",
+     "i",
+     "VI"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "i",
+     "i",
+     "iv",
+     "iv"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "I",
+     "bII/1",
+     "III/1",
+     "iv/1"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "III",
+     "VI",
+     "III",
+     "VI"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "IV",
+     "IV",
+     "i",
+     "i"
+    ],
+    "songs": 2
+   }
+  ],
+  "interlude": [
+   {
+    "numerals": [
+     "i",
+     "VI",
+     "i",
+     "VI"
+    ],
+    "songs": 6
+   },
+   {
+    "numerals": [
+     "i",
+     "IV",
+     "i",
+     "IV"
+    ],
+    "songs": 5
+   },
+   {
+    "numerals": [
+     "iv",
+     "iv",
+     "i",
+     "i"
+    ],
+    "songs": 5
+   },
+   {
+    "numerals": [
+     "i",
+     "i",
+     "i",
+     "VI"
+    ],
+    "songs": 4
+   },
+   {
+    "numerals": [
+     "VI",
+     "VI",
+     "VII",
+     "VII"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "i",
+     "IV/1",
+     "i",
+     "IV/1"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "i",
+     "VII",
+     "i",
+     "VII"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "i",
+     "i",
+     "VI",
+     "VII"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "i",
+     "i",
+     "VII",
+     "VII"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "i",
+     "i",
+     "i",
+     "iv"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "i",
+     "i",
+     "iv",
+     "iv"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "i",
+     "i/7",
+     "i/b7",
+     "VI"
+    ],
+    "songs": 3
+   }
+  ],
+  "intro": [
+   {
+    "numerals": [
+     "i",
+     "VI",
+     "i",
+     "VI"
+    ],
+    "songs": 5
+   },
+   {
+    "numerals": [
+     "i",
+     "i",
+     "VI",
+     "VI"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "i",
+     "i/7",
+     "i/b7",
+     "VI"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "I",
+     "I",
+     "IV/1",
+     "IV/1"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "III/1",
+     "i",
+     "i",
+     "i"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "V",
+     "V",
+     "IV/1",
+     "IV/1"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "VI",
+     "VII",
+     "VI",
+     "VII"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "VII",
+     "V",
+     "VI",
+     "iv"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "VII/1",
+     "i",
+     "VII/1",
+     "i"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "i",
+     "I",
+     "i",
+     "i"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "i",
+     "III",
+     "iv",
+     "VI"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "i",
+     "VI",
+     "VII",
+     "VI"
+    ],
+    "songs": 2
+   }
+  ],
+  "outro": [
+   {
+    "numerals": [
+     "i",
+     "VI",
+     "i",
+     "VI"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "i",
+     "i/7",
+     "i/b7",
+     "VI"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "iv",
+     "iii",
+     "II",
+     "VII/b2"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "III",
+     "v/2",
+     "i",
+     "i"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "IV/1",
+     "IV/1",
+     "V",
+     "V"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "VI",
+     "VII",
+     "VI",
+     "VII"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "VII/1",
+     "i",
+     "VII/1",
+     "i"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "i",
+     "i",
+     "IV",
+     "iv"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "i",
+     "i",
+     "i/5",
+     "i/5"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "i",
+     "v",
+     "VI",
+     "VII"
+    ],
+    "songs": 2
+   }
+  ],
+  "pre": [
+   {
+    "numerals": [
+     "iv",
+     "III",
+     "iv",
+     "V"
+    ],
+    "songs": 4
+   },
+   {
+    "numerals": [
+     "i",
+     "i/7",
+     "i/b7",
+     "VI"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "#VII/b2",
+     "bV",
+     "#VII",
+     "bV/7"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "VI",
+     "VII",
+     "VI",
+     "VII"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "VI",
+     "VII",
+     "i",
+     "VI"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "VI",
+     "i",
+     "VI",
+     "VII"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "VII",
+     "iv",
+     "ii",
+     "i"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "i",
+     "IV",
+     "iv",
+     "VII"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "i",
+     "VI",
+     "i",
+     "VI"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "iv",
+     "III",
+     "iv",
+     "i"
+    ],
+    "songs": 2
+   },
+   {
+    "numerals": [
+     "iv",
+     "VII",
+     "iv",
+     "VII"
+    ],
+    "songs": 2
+   }
+  ],
+  "verse": [
+   {
+    "numerals": [
+     "i",
+     "i",
+     "iv",
+     "iv"
+    ],
+    "songs": 12
+   },
+   {
+    "numerals": [
+     "i",
+     "i",
+     "VII",
+     "VII"
+    ],
+    "songs": 8
+   },
+   {
+    "numerals": [
+     "i",
+     "VI",
+     "i",
+     "VI"
+    ],
+    "songs": 7
+   },
+   {
+    "numerals": [
+     "iv",
+     "iv",
+     "i",
+     "i"
+    ],
+    "songs": 5
+   },
+   {
+    "numerals": [
+     "VII/1",
+     "i",
+     "VII/1",
+     "i"
+    ],
+    "songs": 4
+   },
+   {
+    "numerals": [
+     "i",
+     "VI",
+     "iv",
+     "v"
+    ],
+    "songs": 4
+   },
+   {
+    "numerals": [
+     "IV",
+     "IV",
+     "i",
+     "i"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "VI",
+     "VI",
+     "V",
+     "V"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "VI",
+     "VI",
+     "VII",
+     "VII"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "i",
+     "i",
+     "IV",
+     "IV"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "i",
+     "i",
+     "V",
+     "V"
+    ],
+    "songs": 3
+   },
+   {
+    "numerals": [
+     "i",
+     "i",
+     "VI",
+     "V"
+    ],
+    "songs": 3
+   }
+  ]
+ }
+}

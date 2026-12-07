@@ -1,0 +1,250 @@
+# A library of well-known chord progressions as data. Numerals are in the
+# section's own key (one chord per bar); case is quality, b/# alter the root
+# against the key's scale, `I/7` is a slash bass as a scale degree. In a minor
+# key VII, VI, III are the natural-minor chords (the flat ones): `i VI III VII`.
+# Only numerals and generic names: no melody, lyrics or recordings.
+# `mode` is "major" | "minor" | "any"; `moods` and `roles` are open tags
+# (roles use the soundtrack vocab ids).
+
+[[progression]]
+id = "axis"
+name = "Axis four-chord loop"
+numerals = ["I", "V", "vi", "IV"]
+mode = "major"
+moods = ["uplifting", "anthemic", "hopeful"]
+roles = ["chorus", "verse", "final"]
+note = "The most recorded pop loop of the 2000s and 2010s; works under almost any melody."
+
+[[progression]]
+id = "axis-minor-start"
+name = "Axis, minor start"
+numerals = ["vi", "IV", "I", "V"]
+mode = "major"
+moods = ["wistful", "emotional", "bittersweet"]
+roles = ["verse", "intro", "bridge"]
+note = "The axis loop rotated to start on the relative minor: the same four chords, a darker first impression."
+
+[[progression]]
+id = "fifties"
+name = "Fifties doo-wop"
+numerals = ["I", "vi", "IV", "V"]
+mode = "major"
+moods = ["nostalgic", "sweet", "romantic"]
+roles = ["verse", "chorus"]
+note = "The 1950s turnaround; reads as retro and gentle."
+
+[[progression]]
+id = "andalusian"
+name = "Andalusian cadence"
+numerals = ["i", "VII", "VI", "V"]
+mode = "minor"
+moods = ["dramatic", "tense", "mysterious"]
+roles = ["verse", "chorus", "intro"]
+note = "A descending minor tetrachord ending on the major dominant: flamenco colour, strong pull back to i."
+
+[[progression]]
+id = "royal-road"
+name = "Royal road"
+numerals = ["IV", "V", "iii", "vi"]
+mode = "major"
+moods = ["bittersweet", "emotional", "uplifting"]
+roles = ["chorus", "bridge"]
+note = "A staple of Japanese pop: climbs to V, falls to iii, resolves into vi."
+
+[[progression]]
+id = "pachelbel"
+name = "Pachelbel canon"
+numerals = ["I", "V", "vi", "iii", "IV", "I", "IV", "V"]
+mode = "major"
+moods = ["grand", "romantic", "calm"]
+roles = ["intro", "verse", "outro"]
+note = "Eight bars over a descending bass; fits long sections."
+
+[[progression]]
+id = "two-five-one"
+name = "ii-V-I"
+numerals = ["ii", "V", "I", "I"]
+mode = "major"
+moods = ["jazzy", "smooth", "calm"]
+roles = ["verse", "bridge"]
+note = "The basic jazz cadence with the tonic held a bar."
+
+[[progression]]
+id = "two-five-one-minor"
+name = "Minor ii-V-i"
+numerals = ["ii°", "V", "i", "i"]
+mode = "minor"
+moods = ["jazzy", "smooth", "tense"]
+roles = ["verse", "bridge"]
+note = "Diminished supertonic into the major dominant, resolving to the minor tonic."
+
+[[progression]]
+id = "pedal-walk"
+name = "Pedal over a walking bass"
+numerals = ["I", "I/7", "I/6", "I/4"]
+mode = "major"
+moods = ["calm", "hopeful", "dreamy"]
+roles = ["intro", "verse"]
+note = "The tonic triad stays while the bass walks down the scale: motion without a change of harmony."
+
+[[progression]]
+id = "minor-loop"
+name = "Minor four-chord loop"
+numerals = ["i", "VI", "III", "VII"]
+mode = "minor"
+moods = ["epic", "emotional", "dramatic"]
+roles = ["chorus", "verse", "final"]
+note = "Natural-minor mirror of the axis loop; the cinematic and trailer default."
+
+[[progression]]
+id = "minor-rise"
+name = "Minor rise"
+numerals = ["i", "III", "VII", "VI"]
+mode = "minor"
+moods = ["hopeful", "emotional", "epic"]
+roles = ["chorus", "build"]
+note = "Same chords as the minor loop in another order: lifts to the relative major, then drops."
+
+[[progression]]
+id = "plagal-loop"
+name = "Plagal loop"
+numerals = ["I", "IV", "I", "IV"]
+mode = "major"
+moods = ["calm", "gospel", "warm"]
+roles = ["intro", "verse", "outro"]
+note = "Two chords, a hymn-like 'amen' motion; leaves room for the melody."
+
+[[progression]]
+id = "eight-bar-blues"
+name = "Eight-bar blues"
+numerals = ["I", "V", "IV", "IV", "I", "V", "I", "V"]
+mode = "major"
+moods = ["bluesy", "driving", "earthy"]
+roles = ["verse", "chorus"]
+note = "A compact blues form."
+
+[[progression]]
+id = "rock-flat-seven"
+name = "Flat-seven rock"
+numerals = ["I", "bVII", "IV", "I"]
+mode = "major"
+moods = ["driving", "rebellious", "anthemic"]
+roles = ["verse", "chorus"]
+note = "Mixolydian colour: the major tonic with a flat seventh a whole step below."
+
+[[progression]]
+id = "double-plagal"
+name = "Double plagal"
+numerals = ["bVII", "IV", "I", "I"]
+mode = "major"
+moods = ["triumphant", "driving", "anthemic"]
+roles = ["chorus", "final", "outro"]
+note = "Two subdominant steps into the tonic: a broad, arriving cadence."
+
+[[progression]]
+id = "minor-descent"
+name = "Minor descent"
+numerals = ["i", "VII", "VI", "v"]
+mode = "minor"
+moods = ["sad", "mournful", "wistful"]
+roles = ["verse", "outro"]
+note = "A stepwise fall in the bass with a minor dominant: no strong resolution, which keeps it sad."
+
+[[progression]]
+id = "minor-plagal"
+name = "Minor plagal vamp"
+numerals = ["i", "iv", "i", "iv"]
+mode = "minor"
+moods = ["brooding", "calm", "dark"]
+roles = ["intro", "verse"]
+note = "Two minor chords, slow and cyclical."
+
+[[progression]]
+id = "minor-blues"
+name = "Minor blues turn"
+numerals = ["i", "iv", "i", "V"]
+mode = "minor"
+moods = ["bluesy", "dark", "tense"]
+roles = ["verse", "bridge"]
+note = "Tonic and subdominant in minor, back to the tonic by the major dominant."
+
+[[progression]]
+id = "sentimental-climb"
+name = "Sentimental climb"
+numerals = ["I", "iii", "vi", "IV"]
+mode = "major"
+moods = ["romantic", "wistful", "sweet"]
+roles = ["verse", "pre"]
+note = "A chain of thirds down from the tonic; soft and slightly sad."
+
+[[progression]]
+id = "tension-build"
+name = "Tension build"
+numerals = ["IV", "IV", "V", "V"]
+mode = "major"
+moods = ["tense", "building", "anticipation"]
+roles = ["pre", "build"]
+note = "Two bars of subdominant, two of dominant: wants to land on I."
+
+[[progression]]
+id = "turnaround"
+name = "Circle turnaround"
+numerals = ["vi", "ii", "V", "I"]
+mode = "major"
+moods = ["jazzy", "smooth", "nostalgic"]
+roles = ["verse", "outro", "bridge"]
+note = "Fifths downward around the circle; a standard jazz turnaround."
+
+[[progression]]
+id = "three-chord"
+name = "Three-chord rock"
+numerals = ["I", "IV", "V", "I"]
+mode = "major"
+moods = ["driving", "simple", "upbeat"]
+roles = ["verse", "chorus"]
+note = "The oldest rock and folk skeleton."
+
+[[progression]]
+id = "modal-rock"
+name = "Modal minor vamp"
+numerals = ["i", "VII", "VI", "VII"]
+mode = "minor"
+moods = ["tense", "driving", "dark"]
+roles = ["verse", "build", "drop"]
+note = "A rocking motion between the flat sixth and flat seventh over a minor tonic."
+
+[[progression]]
+id = "dorian-vamp"
+name = "Dorian vamp"
+numerals = ["i", "IV", "i", "IV"]
+mode = "minor"
+moods = ["groovy", "mysterious", "cool"]
+roles = ["verse", "interlude"]
+note = "A major subdominant over a minor tonic (Dorian): funk, soul and modal jazz."
+
+[[progression]]
+id = "phrygian-vamp"
+name = "Phrygian vamp"
+numerals = ["i", "bII", "i", "bII"]
+mode = "minor"
+moods = ["ominous", "dark", "mysterious"]
+roles = ["intro", "build", "hit"]
+note = "A half step above the tonic: menace and tension."
+
+[[progression]]
+id = "lydian-lift"
+name = "Lydian lift"
+numerals = ["I", "II", "I", "II"]
+mode = "major"
+moods = ["magical", "wonder", "dreamy"]
+roles = ["intro", "reveal", "bridge"]
+note = "A major chord a whole step above the tonic: the sound of wonder in film music."
+
+[[progression]]
+id = "hymn-cadence"
+name = "Hymn close"
+numerals = ["IV", "V", "I", "I"]
+mode = "major"
+moods = ["resolved", "calm", "hopeful"]
+roles = ["outro", "cta"]
+note = "Subdominant, dominant, tonic: an unambiguous ending."

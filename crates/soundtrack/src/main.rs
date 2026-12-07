@@ -28,6 +28,9 @@ const HELP: &str = "soundtrack — one dramaturgy drives the music and the cuts
   soundtrack regen <arrangement.json> --layer <harmony|bass|melody|drums> [--seed N]
   soundtrack cmd <arrangement.json> '<command json>'      any typed command (with history)
   soundtrack undo <arrangement.json>
+  soundtrack progressions [--mood M] [--role R] [--mode major|minor] [--json]   the progression library
+  soundtrack progressions sample [--role chorus] [--mode major] [--bars 8] [--seed 3] [--key C] [--cadence]
+                                                         a chord sequence from the Billboard n-gram model
   soundtrack vocab                                       section roles, layers, levels (ru/en) as JSON
   soundtrack restyle <arrangement.json> <style> [--out DIR]   same theme (harmony, melody) in another style
   soundtrack render <arrangement.json> [--style S] [--out dir]   play it on SuperDuper DSP (sdsp-chain)
@@ -198,6 +201,63 @@ fn load_form(p: &str) -> Result<Form> {
     Form::load(Path::new(p))
 }
 
+fn progressions_cmd(a: &Args) -> Result<()> {
+    use soundtrack::progressions as pr;
+    if a.pos.first().map(String::as_str) == Some("sample") {
+        let role = a.get("role").unwrap_or("verse");
+        let mode = a.get("mode").unwrap_or("major");
+        let bars = a.num("bars")?.unwrap_or(4.0).clamp(1.0, 64.0) as usize;
+        let seed = a.num("seed")?.unwrap_or(1.0) as u64;
+        let model = pr::model(a.get("model").unwrap_or("billboard"))
+            .ok_or_else(|| anyhow!("--model: one of {}", pr::MODELS.join(", ")))?;
+        let seq = model.sample_with(role, mode, bars, seed, a.get("cadence").is_some());
+        println!("{}", seq.join(" "));
+        if let Some(k) = a.get("key") {
+            let key = soundtrack::theory::Key::new(k, mode);
+            let names: Result<Vec<String>> = seq
+                .iter()
+                .map(|c| {
+                    soundtrack::theory::parse_roman(c)
+                        .map(|r| r.name(&key))
+                        .map_err(|e| anyhow!(e))
+                })
+                .collect();
+            println!("{}", names?.join(" "));
+        }
+        return Ok(());
+    }
+    let mut list: Vec<&pr::Progression> = match (a.get("mood"), a.get("role")) {
+        (Some(m), Some(r)) => {
+            let by_role = pr::by_role(r);
+            pr::by_mood(m)
+                .into_iter()
+                .filter(|p| by_role.contains(p))
+                .collect()
+        }
+        (Some(m), None) => pr::by_mood(m),
+        (None, Some(r)) => pr::by_role(r),
+        (None, None) => pr::library().iter().collect(),
+    };
+    if let Some(mode) = a.get("mode") {
+        list.retain(|p| p.fits_mode(mode));
+    }
+    if a.get("json").is_some() {
+        println!("{}", serde_json::to_string_pretty(&list)?);
+        return Ok(());
+    }
+    for p in list {
+        println!(
+            "{:20} {:5} {:28} {}  [{}]",
+            p.id,
+            p.mode,
+            p.numerals.join(" "),
+            p.name,
+            p.moods.join(", ")
+        );
+    }
+    Ok(())
+}
+
 fn run(argv: &[String]) -> Result<()> {
     let Some(cmd) = argv.first() else {
         println!("{HELP}");
@@ -358,6 +418,7 @@ fn run(argv: &[String]) -> Result<()> {
             let c = commands::undo_file(Path::new(a.need(0, "an arrangement")?))?;
             println!("undid {}", serde_json::to_string(&c)?);
         }
+        "progressions" => progressions_cmd(&a)?,
         "vocab" => println!(
             "{}",
             serde_json::to_string_pretty(&soundtrack::vocab::to_json())?
@@ -522,7 +583,8 @@ fn run(argv: &[String]) -> Result<()> {
         }
         "style-from-snapshot" => snapshot::run(
             a.need(0, "a snapshot.json")?,
-            a.get("map").ok_or_else(|| anyhow!("style-from-snapshot needs --map map.toml"))?,
+            a.get("map")
+                .ok_or_else(|| anyhow!("style-from-snapshot needs --map map.toml"))?,
             a.get("chain").unwrap_or("sdsp-chain"),
             a.get("out"),
             a.get("theme-out"),

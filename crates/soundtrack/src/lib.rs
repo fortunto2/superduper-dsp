@@ -21,6 +21,7 @@ pub mod model;
 pub mod ost;
 pub mod otio;
 pub mod plan;
+pub mod progressions;
 pub mod rpp;
 pub mod smf;
 pub mod snapshot;

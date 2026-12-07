@@ -17,6 +17,7 @@ pub fn theme_dm() -> Theme {
             MotifNote { deg: 3, beats: 0.5 },
             MotifNote { deg: 1, beats: 2.0 },
         ],
+        ..Default::default()
     }
 }
 
@@ -27,6 +28,7 @@ pub fn theme_g() -> Theme {
         bpm: Some(96.0),
         chords: vec![],
         motif: vec![],
+        ..Default::default()
     }
 }
 

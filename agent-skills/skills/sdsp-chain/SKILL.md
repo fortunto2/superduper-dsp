@@ -6,7 +6,7 @@ description: "Render SuperDuper DSP plugin chains headlessly from the CLI — no
 # sdsp-chain — headless renderer for plugin chains
 
 `tools/sdsp-chain` in the superduper-dsp repository (fortunto2/superduper-dsp on GitHub) statically links
-**22 effects + 7 instruments** of the SuperDuper CLAP plugins and renders a whole arrangement
+**25 effects + 8 instruments** of the SuperDuper CLAP plugins and renders a whole arrangement
 from one TOML file — including playing the instruments from a notes list. Same
 DSP REAPER would load, in one process: no DAW, no plugin scan, no GUI. This is the
 engine a future GUI app is meant to sit on.

@@ -183,14 +183,20 @@ impl Style {
             .progressions
             .get(mode)
             .or_else(|| self.progressions.get("major"));
-        m.and_then(|m| m.get(role).or_else(|| m.get("default")))
-            .cloned()
-            .unwrap_or_else(|| vec![vec!["I".into()]])
+        m.and_then(|m| {
+            crate::vocab::like_chain(role)
+                .iter()
+                .find_map(|r| m.get(r))
+                .or_else(|| m.get("default"))
+        })
+        .cloned()
+        .unwrap_or_else(|| vec![vec!["I".into()]])
     }
     /// The textures of a section: its role's list, else its energy level's.
     pub fn textures_for(&self, role: &str, energy: f64) -> Vec<String> {
-        self.textures
-            .get(role)
+        crate::vocab::like_chain(role)
+            .iter()
+            .find_map(|r| self.textures.get(r))
             .or_else(|| self.textures.get(level(energy)))
             .cloned()
             .unwrap_or_default()

@@ -234,6 +234,43 @@ pub static LAYERS: &[(&str, &str, &str)] = &[
 pub static LEVELS: &[(&str, f64, f64)] =
     &[("low", 0.0, 0.5), ("mid", 0.5, 0.85), ("high", 0.85, 1.01)];
 
+/// Which role a style's tables fall back to when they say nothing about a
+/// role: a pre-chorus plays like a build (and the reverse), a final chorus like
+/// a chorus. One relation for every consumer (styles, the Studio, the apps).
+pub static PLAYS_LIKE: &[(&str, &str)] = &[
+    ("interlude", "intro"),
+    ("pre", "build"),
+    ("build", "pre"),
+    ("final", "chorus"),
+    ("drop", "chorus"),
+    ("break", "bridge"),
+    ("hook", "chorus"),
+    ("reveal", "drop"),
+    ("proof", "chorus"),
+    ("cta", "outro"),
+    ("hit", "drop"),
+    ("hold", "bridge"),
+    ("problem", "verse"),
+    ("card", "intro"),
+    ("talk", "verse"),
+    ("view", "chorus"),
+];
+
+/// The role and the roles it falls back to, in order, stopping at a repeat:
+/// `pre` → [pre, build]; `reveal` → [reveal, drop, chorus]; unknown → [it].
+pub fn like_chain(id: &str) -> Vec<String> {
+    let mut out = vec![id.to_string()];
+    let mut cur = PLAYS_LIKE.iter().find(|(a, _)| *a == id).map(|(_, b)| *b);
+    while let Some(next) = cur {
+        if out.iter().any(|x| x == next) {
+            break;
+        }
+        out.push(next.to_string());
+        cur = PLAYS_LIKE.iter().find(|(a, _)| *a == next).map(|(_, b)| *b);
+    }
+    out
+}
+
 pub fn role(id: &str) -> Option<&'static Role> {
     ROLES.iter().find(|r| r.id == id)
 }
@@ -295,6 +332,7 @@ pub fn to_json() -> serde_json::Value {
     serde_json::json!({
         "roles": ROLES,
         "layers": LAYERS.iter().map(|(id, en, ru)| serde_json::json!({"id": id, "en": en, "ru": ru})).collect::<Vec<_>>(),
+        "plays_like": PLAYS_LIKE.iter().map(|(a, b)| serde_json::json!({"role": a, "like": b})).collect::<Vec<_>>(),
         "levels": LEVELS.iter().map(|(id, a, b)| serde_json::json!({"id": id, "from": a, "to": b.min(1.0)})).collect::<Vec<_>>(),
     })
 }
@@ -319,6 +357,17 @@ mod tests {
         assert_eq!(p("Диалог · «Как настроение?»"), Some(("talk", 1)));
         assert_eq!(p("call to action"), Some(("cta", 1)));
         assert_eq!(p("Лирическое отступление"), None);
+    }
+
+    #[test]
+    fn a_role_falls_back_to_the_one_it_plays_like() {
+        assert_eq!(like_chain("pre"), ["pre", "build"]);
+        assert_eq!(like_chain("final"), ["final", "chorus"]);
+        assert_eq!(like_chain("reveal"), ["reveal", "drop", "chorus"]);
+        assert_eq!(like_chain("solo"), ["solo"]);
+        for (a, b) in PLAYS_LIKE {
+            assert!(role(a).is_some() && role(b).is_some(), "{a} → {b}");
+        }
     }
 
     #[test]

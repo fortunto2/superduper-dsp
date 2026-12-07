@@ -125,3 +125,26 @@ fn the_piano_plays_a4_at_440_and_velocity_is_dynamics() {
     let soft = rms(&a.l[(1.55 * sr) as usize..(2.0 * sr) as usize]);
     assert!(20.0 * (loud / soft).log10() > 6.0, "velocity 100 vs 20: {:.1} dB", 20.0 * (loud / soft).log10());
 }
+
+/// Space in the stereo chain: Stereo layout by default (7.1 would drop the
+/// centre, ~3 dB), and Distance pushes the source away (quieter).
+#[test]
+fn space_is_stereo_by_default_and_distance_moves_the_source_away() {
+    let tone = |seconds: f64| {
+        let n = (seconds * SR) as usize;
+        let s: Vec<f32> = (0..n).map(|i| (0.3 * (2.0 * std::f64::consts::PI * 330.0 * i as f64 / SR).sin()) as f32).collect();
+        Audio { l: s.clone(), r: s, sr: SR }
+    };
+    let run = |extra: &str| {
+        let cfg: StageCfg = toml::from_str(&format!("plugin = \"space\"\nparams = {{ {extra} }}")).unwrap();
+        let st = resolve_stage(&cfg).unwrap();
+        let a = tone(1.0);
+        let out = (st.spec.render)(&st.params, &st.auto, StageIo { input: &a, sidechain: None });
+        let rms = |x: &[f32]| (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
+        20.0 * ((rms(&out.l) + rms(&out.r)) / (rms(&a.l) + rms(&a.r))).log10()
+    };
+    let near = run("Distance = 0.0");
+    let far = run("Distance = 0.9");
+    assert!(near > -2.0, "stereo default keeps the level: {near:.1} dB");
+    assert!(near - far > 6.0, "distance 0.9 is {:.1} dB quieter", near - far);
+}

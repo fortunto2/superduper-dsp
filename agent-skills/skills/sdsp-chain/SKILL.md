@@ -6,7 +6,7 @@ description: "Render SuperDuper DSP plugin chains headlessly from the CLI — no
 # sdsp-chain — headless renderer for plugin chains
 
 `tools/sdsp-chain` in the superduper-dsp repository (fortunto2/superduper-dsp on GitHub) statically links
-**25 effects + 8 instruments** of the SuperDuper CLAP plugins and renders a whole arrangement
+**26 effects + 8 instruments** of the SuperDuper CLAP plugins and renders a whole arrangement
 from one TOML file — including playing the instruments from a notes list. Same
 DSP REAPER would load, in one process: no DAW, no plugin scan, no GUI. This is the
 engine a future GUI app is meant to sit on.
@@ -84,6 +84,10 @@ decodes its `Sample` slot headlessly.
   `params = { Instrument = <index> }` picks one; `Hold = 1` latches the sustain pedal,
   `Release`, `Tone`, `Width`, `Vel Curve` shape it. Velocity is real dynamics (v100 vs v20
   ≈ 27 dB). Output defaults to −6 dB: raise `gain_db` in a mix.
+- **space** (effect): SuperDuper Space, a source placed in a room. `Distance` and `Spread`
+  (0..1) push it away and widen it, `X`/`Y`/`Z` place it. Here it renders in the Stereo layout
+  unless `Layout` is set (the plugin's own default is 7.1, which would drop the centre).
+  Distance 0.9 ≈ 11 dB quieter and diffuse: automate it for a drop that pulls back.
 - **sampler**: pick the shot with `params = { Sample = <index> }` — index is
   the (pack, path)-sorted position from the bank scan.
 - An all-instrument config has no WAV to take the rate from: `sample_rate =
@@ -175,7 +179,7 @@ Plugins with a sidechain input: `compressor`, `reverb`, `supermass`, `delay`,
 
 ## Plugins
 
-`--list` is authoritative. Currently 25: `eq`, `lineq`, `compressor`, `saturator`,
+`--list` is authoritative. Currently 26: `space`, `eq`, `lineq`, `compressor`, `saturator`,
 `limiter`, `midside`, `vocal`, `filter`, `reverb`, `supermass`, `delay`, `chorus`,
 `formant`, `granular`, `stretch`, `pitch`, `tune`, `vocoder`, `harmonic`, `wind`,
 `soothe`, `multiband`, `morph`, `double`, `denoise`.

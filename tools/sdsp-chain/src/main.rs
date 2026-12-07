@@ -458,6 +458,7 @@ impl_stage!(stage_vocoder,    superduper_vocoder::SuperDuperVocoder,       "co.s
 impl_stage!(stage_harmonic,   superduper_harmonic::SuperDuperHarmonic,     "co.superduperai.harmonic",   "/sdsp-chain/harm");
 impl_stage!(stage_wind,       superduper_wind::SuperDuperWind,             "co.superduperai.wind",       "/sdsp-chain/wind");
 impl_stage!(stage_soothe,     superduper_soothe::SuperDuperSoothe,         "co.superduperai.soothe",     "/sdsp-chain/sth");
+impl_stage!(stage_space,      superduper_space::SuperDuperSpace,           "co.superduperai.space",      "/sdsp-chain/spc");
 impl_stage!(stage_multiband,  superduper_multiband::SuperDuperMultiband,   "co.superduperai.multiband",  "/sdsp-chain/mb");
 impl_stage!(stage_morph,      superduper_morph::SuperDuperMorph,           "co.superduperai.morph",      "/sdsp-chain/mrf");
 impl_stage!(stage_double,     superduper_double::SuperDuperDouble,         "co.superduperai.double",     "/sdsp-chain/dbl");
@@ -728,6 +729,7 @@ fn registry() -> &'static [PluginSpec] {
         PluginSpec { key: "harmonic",   params: superduper_harmonic::PARAMS,   presets: || superduper_harmonic::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_harmonic,   sidechain: false },
         PluginSpec { key: "wind",       params: superduper_wind::PARAMS,       presets: || superduper_wind::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_wind,       sidechain: false },
         PluginSpec { key: "soothe",     params: superduper_soothe::PARAMS,     presets: || superduper_soothe::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_soothe,     sidechain: false },
+        PluginSpec { key: "space",      params: superduper_space::PARAMS,      presets: || superduper_space::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_space,      sidechain: false },
         PluginSpec { key: "multiband",  params: superduper_multiband::PARAMS,  presets: || superduper_multiband::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_multiband,  sidechain: false },
         // Morph's sidechain is the target timbre; Double is a vocal doubler.
         PluginSpec { key: "morph",      params: superduper_morph::PARAMS,      presets: || superduper_morph::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_morph,      sidechain: true  },
@@ -1065,6 +1067,10 @@ fn resolve_stage(cfg: &StageCfg) -> Result<ResolvedStage, String> {
         let id = resolve_param(spec, key)?;
         check_range(spec, id, v);
         params.push((id, v));
+    }
+    // the chain renders stereo: Space defaults to its Stereo layout here, not 7.1
+    if spec.key == "space" && !params.iter().any(|(id, _)| *id == 0) {
+        params.insert(0, (0, 0.0));
     }
     let mut auto = AutoSet::new();
     for (key, val) in cfg.automate.iter() {

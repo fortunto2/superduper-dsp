@@ -62,10 +62,11 @@ pub fn texture_with(
         for bar in 0..h.bars {
             let b0 = bar as f64 * 4.0;
             for (i, [beat, tone, oct]) in fig.iter().enumerate() {
-                let next = fig
-                    .get(i + 1)
+                // a chord in the figure is rows on one beat: each lasts to the next beat
+                let next = fig[i + 1..]
+                    .iter()
                     .map(|n| n[0])
-                    .filter(|n| *n > *beat)
+                    .find(|n| *n > *beat)
                     .unwrap_or(4.0);
                 let t = tones(h, b0 + beat, key);
                 let (d, a) = t[(*tone as usize).min(2)];

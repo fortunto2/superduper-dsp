@@ -13,7 +13,7 @@ use soundtrack::grid::Grid;
 use soundtrack::model::{Arrangement, Seeds};
 use soundtrack::ost::OpenSoundtrack;
 use soundtrack::plan::{self, Plan};
-use soundtrack::{doc, fit, legacy, otio, rpp, smf, style};
+use soundtrack::{doc, fit, legacy, otio, rpp, smf, snapshot, style};
 
 const HELP: &str = "soundtrack — one dramaturgy drives the music and the cuts
 
@@ -38,6 +38,8 @@ const HELP: &str = "soundtrack — one dramaturgy drives the music and the cuts
   soundtrack rpp diff <project.rpp>
   soundtrack arrange <theme.json> [--form SPEC | --form-file form.json | --length S] [--theme2 t.json] [--out DIR]
                                                          the sdsp-score arranger (parity engine)
+  soundtrack style-from-snapshot <snapshot.json> --map <map.toml> [--out style.toml] [--theme-out theme.json] [--chain sdsp-chain]
+                                                         a REAPER snapshot → a style (+ theme); the map names the song's tracks and sections
   soundtrack validate <file.json>
 
 DIR outputs: arrangement.json, grid.json, grid.otio, plan.json, plan.otio, score.mid.";
@@ -518,6 +520,13 @@ fn run(argv: &[String]) -> Result<()> {
                 dir.display()
             );
         }
+        "style-from-snapshot" => snapshot::run(
+            a.need(0, "a snapshot.json")?,
+            a.get("map").ok_or_else(|| anyhow!("style-from-snapshot needs --map map.toml"))?,
+            a.get("chain").unwrap_or("sdsp-chain"),
+            a.get("out"),
+            a.get("theme-out"),
+        )?,
         "validate" => {
             let p = a.need(0, "a file")?;
             let v: Value = serde_json::from_str(&std::fs::read_to_string(p)?)?;

@@ -23,6 +23,7 @@ pub mod otio;
 pub mod plan;
 pub mod rpp;
 pub mod smf;
+pub mod snapshot;
 pub mod style;
 pub mod tempo;
 pub mod textures;

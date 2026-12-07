@@ -33,6 +33,9 @@ pub struct Style {
     /// of the chord in force, octave added in octaves.
     #[serde(default)]
     pub figures: BTreeMap<String, Vec<[f64; 3]>>,
+    /// The performance over the notes (see `humanize`); absent = on the grid.
+    #[serde(default)]
+    pub humanize: Option<crate::humanize::Humanize>,
 }
 
 /// One layer's sound: an sdsp-chain instrument, its preset or params, level,

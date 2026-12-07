@@ -15,6 +15,7 @@ pub mod fit;
 pub mod form;
 pub mod generate;
 pub mod grid;
+pub mod humanize;
 pub mod legacy;
 pub mod model;
 pub mod ost;

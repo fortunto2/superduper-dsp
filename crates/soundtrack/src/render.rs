@@ -264,6 +264,9 @@ pub fn render(arr: &Arrangement, st: &Style, out: &Path, bin: &Path) -> anyhow::
             "mid" => 0.6,
             _ => 0.95,
         };
+        if let Some(h) = &st.humanize {
+            crate::humanize::apply(h, &layer, &mut notes, arr.seeds.melody, bar_secs);
+        }
         let Some(voice) = st.voice(&layer, e) else {
             continue;
         };

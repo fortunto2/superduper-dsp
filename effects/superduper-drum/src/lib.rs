@@ -59,8 +59,8 @@ use superduper_dsp_sdk::clap_helpers::{output_slice, ParamDef};
 use superduper_dsp_sdk::{build_date, build_num, plugin_display_name, version_string};
 
 use voices::{
-    Clap as ClapVoice, Cowbell, DrumParams, HiHat, Kick, NoteMap, Snare, VoiceKind,
-    note_to_voice_with,
+    resolve_note, Clap as ClapVoice, Cowbell, DrumParams, Hit, HiHat, Kick, NoteMap, Snare, Tom,
+    VoiceKind, TOM_KEYS,
 };
 use presets::{PRESETS, PRESET_COUNT};
 use superduper_synth_core::drumlib::SampleHit;
@@ -164,6 +164,12 @@ pub const PARAMS: &[ParamDef] = &[
     // Each sample moves to the key by the shortest way (±6 st); Tune stays
     // the user's offset on top.
     ParamDef { id: 44, name: b"Key",       min: 0.0, max: 13.0,   default: 0.0, unit: "" },
+    // The six GM toms (41 43 45 47 48 50) share one strip: the note sets each
+    // tom's pitch, these move and shape the set. Appended: ids above stay put.
+    ParamDef { id: 45, name: b"Tom Tune",  min: -24.0, max: 24.0, default: 0.0,  unit: "ST" },
+    ParamDef { id: 46, name: b"Tom Decay", min: 0.05,  max: 1.5,  default: 0.35, unit: "s"  },
+    ParamDef { id: 47, name: b"Tom Level", min: 0.0,   max: 1.0,  default: 0.8,  unit: ""   },
+    ParamDef { id: 48, name: b"Tom Pan",   min: -1.0,  max: 1.0,  default: 0.0,  unit: ""   },
 ];
 
 /// Params that are discrete: enums, booleans, the preset selector. Declared to
@@ -189,6 +195,8 @@ pub const P_KIT_PACK: usize = 41;
 pub const P_KIT_DICE: usize = 42;
 pub const P_KIT_FILE: usize = 43;
 pub const P_KEY: usize = 44;
+/// First of the four Tom params (Tune, Decay, Level, Pan).
+pub const P_TOM0: usize = 45;
 pub const KEY_AUTO: i32 = 13;
 /// The synth kick sits on 55 Hz = A.
 const SYNTH_KICK_KEY: u8 = 9;
@@ -313,6 +321,8 @@ pub struct PluginAudioProcessor<'a> {
     hat_open: HiHat,
     clap_voice: ClapVoice,
     cowbell: Cowbell,
+    /// One per GM tom note, in `TOM_KEYS` order.
+    toms: [Tom; TOM_KEYS.len()],
     sample_rate: f32,
     /// The sample each pad plays (None = not loaded yet).
     pad_sample: [Option<std::sync::Arc<superduper_synth_core::sfz::SampleBuf>>; 6],
@@ -356,6 +366,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             hat_open: HiHat::default(),
             clap_voice: ClapVoice::default(),
             cowbell: Cowbell::default(),
+            toms: Default::default(),
             sample_rate: audio_config.sample_rate as f32,
             pad_sample: Default::default(),
             hits: Default::default(),
@@ -476,9 +487,9 @@ impl<'a> PluginAudioProcessor<'a> {
                 // writes to a file, and a 16th-note hat pattern is
                 // ~9 events a second. sdk/src/log.rs says outright
                 // that it is not RT-safe.
-                let voice = note_to_voice_with(note_map, key);
-                if let Some(voice) = voice {
-                    self.trigger(voice, velocity);
+                let hit = resolve_note(note_map, key);
+                if let Some(hit) = hit {
+                    self.trigger_hit(hit, velocity);
                 } else if note_passthrough {
                     self.shared.pads.note_hist[key as usize % 12].fetch_add(1, Ordering::Relaxed);
                     // Forward — same timing, same channel, same key.
@@ -497,7 +508,7 @@ impl<'a> PluginAudioProcessor<'a> {
                     Match::Specific(k) => k as u8,
                     _ => return,
                 };
-                if note_to_voice_with(note_map, key).is_none() && note_passthrough {
+                if resolve_note(note_map, key).is_none() && note_passthrough {
                     let fwd = NoteOffEvent::new(
                         n.header().time(),
                         Pckn::new(0u16, 0u16, key as u16, 0u32),
@@ -516,8 +527,8 @@ impl<'a> PluginAudioProcessor<'a> {
                     0x90 if data[2] > 0 => {
                         let key = data[1];
                         let vel = data[2] as f32 / 127.0;
-                        if let Some(voice) = note_to_voice_with(note_map, key) {
-                            self.trigger(voice, vel);
+                        if let Some(hit) = resolve_note(note_map, key) {
+                            self.trigger_hit(hit, vel);
                         } else if note_passthrough {
                             self.shared.pads.note_hist[key as usize % 12].fetch_add(1, Ordering::Relaxed);
                             let fwd = NoteOnEvent::new(
@@ -530,7 +541,7 @@ impl<'a> PluginAudioProcessor<'a> {
                     }
                     0x90 | 0x80 => {
                         let key = data[1];
-                        if note_to_voice_with(note_map, key).is_none() && note_passthrough {
+                        if resolve_note(note_map, key).is_none() && note_passthrough {
                             let fwd = NoteOffEvent::new(
                                 m.header().time(),
                                 Pckn::new(0u16, 0u16, key as u16, 0u32),
@@ -575,6 +586,13 @@ impl<'a> PluginAudioProcessor<'a> {
         match pads::effective_key(&self.shared) {
             Some(song) => superduper_synth_core::drumlib::key_shift(key as u8, song) as f32,
             None => 0.0,
+        }
+    }
+
+    fn trigger_hit(&mut self, hit: Hit, velocity: f32) {
+        match hit {
+            Hit::Voice(v) => self.trigger(v, velocity),
+            Hit::Tom(i) => self.toms[i].trigger(velocity),
         }
     }
 
@@ -652,6 +670,12 @@ impl<'a> PluginAudioProcessor<'a> {
             level: load(voice_param_idx(5, 2)),
             pan: load(voice_param_idx(5, 3)),
         };
+        let p_tom = DrumParams {
+            tune_st: load(P_TOM0),
+            decay_s: load(P_TOM0 + 1),
+            level: load(P_TOM0 + 2),
+            pan: load(P_TOM0 + 3),
+        };
         let drive = self.shared.params[P_DRIVE].load(Ordering::Relaxed);
         let master_db = self.shared.params[P_MASTER].load(Ordering::Relaxed);
         let master_lin = 10f32.powf(master_db / 20.0);
@@ -677,6 +701,11 @@ impl<'a> PluginAudioProcessor<'a> {
             pan_mix(self.hat_open.process(sr, p_hho), p_hho.pan, &mut l, &mut r);
             pan_mix(self.clap_voice.process(sr, p_clap), p_clap.pan, &mut l, &mut r);
             pan_mix(self.cowbell.process(sr, p_cow), p_cow.pan, &mut l, &mut r);
+            let mut tom_sum = 0.0;
+            for (tom, key) in self.toms.iter_mut().zip(TOM_KEYS) {
+                tom_sum += tom.process(sr, key, p_tom);
+            }
+            pan_mix(tom_sum, p_tom.pan, &mut l, &mut r);
 
             // Sample hits, panned like their pad's synth voice.
             for (pad, pan) in [p_kick.pan, p_snare.pan, p_hhc.pan, p_hho.pan, p_clap.pan, p_cow.pan].into_iter().enumerate() {

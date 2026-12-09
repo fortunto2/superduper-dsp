@@ -114,12 +114,10 @@ pub struct Stage {
     pub follow: BTreeMap<String, [f64; 2]>,
 }
 
-/// The mix around the parts: a bed in the key, a riser into the peak section,
-/// an impact on it, the pump depth, the master loudness.
+/// The mix around the parts: a riser into the peak section, an impact on it,
+/// the pump depth, the master loudness.
 #[derive(Clone, Debug, Deserialize, serde::Serialize)]
 pub struct MixStyle {
-    #[serde(default)]
-    pub bed: Option<Voice>,
     #[serde(default)]
     pub riser: Option<Voice>,
     /// Bars the riser takes before the peak section.
@@ -146,7 +144,6 @@ fn lufs() -> f64 {
 impl Default for MixStyle {
     fn default() -> Self {
         MixStyle {
-            bed: None,
             riser: None,
             riser_bars: 2,
             impact: None,
@@ -222,7 +219,10 @@ pub fn drum_gm(part: &str) -> u8 {
         "clap" => 39,
         "hat" => 42,
         "open" => 46,
+        // GM toms: low floor, low (the plain `tom`), high
+        "tom_low" => 41,
         "tom" => 45,
+        "tom_high" => 50,
         "crash" => 49,
         "rim" => 37,
         "ride" => 51,

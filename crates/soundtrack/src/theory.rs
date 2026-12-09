@@ -38,6 +38,33 @@ impl Key {
             NAMES[i]
         }
     }
+    /// A scale degree with an accidental, spelled by letter: the degree's own
+    /// letter plus a flat or sharp (bIII in Ab is Cb, #IV in E is A#). An
+    /// accidental past one step falls back to `spell`.
+    pub fn spell_degree(&self, deg: i32, acc: i32) -> String {
+        const LETTERS: [(char, i32); 7] = [
+            ('C', 0),
+            ('D', 2),
+            ('E', 4),
+            ('F', 5),
+            ('G', 7),
+            ('A', 9),
+            ('B', 11),
+        ];
+        let target = (self.pc() + self.degree_semis(deg) + acc).rem_euclid(12);
+        let tonic_letter = self.tonic.chars().next().unwrap_or('C');
+        let start = LETTERS
+            .iter()
+            .position(|l| l.0 == tonic_letter)
+            .unwrap_or(0);
+        let (letter, natural) = LETTERS[(start as i32 + deg - 1).rem_euclid(7) as usize];
+        match (target - natural + 6).rem_euclid(12) - 6 {
+            0 => letter.to_string(),
+            -1 => format!("{letter}b"),
+            1 => format!("{letter}#"),
+            _ => self.spell(target).to_string(),
+        }
+    }
     pub fn pc(&self) -> i32 {
         key_pc(&self.tonic).unwrap_or(0) as i32
     }
@@ -166,9 +193,9 @@ impl Roman {
         };
         let slash = self
             .bass
-            .map(|(d, a)| format!("/{}", key.spell(key.pc() + key.degree_semis(d) + a)))
+            .map(|(d, a)| format!("/{}", key.spell_degree(d, a)))
             .unwrap_or_default();
-        format!("{}{q}{slash}", key.spell(self.root_pc(key)))
+        format!("{}{q}{slash}", key.spell_degree(self.degree, self.acc))
     }
     /// The lowest note as a scale degree: the slash bass, else the root.
     pub fn bass_degree(&self) -> (i32, i32) {
@@ -320,5 +347,19 @@ mod slash_tests {
         );
         assert_eq!(parse_roman("V").unwrap().bass_degree(), (5, 0));
         assert!(parse_roman("I/9").is_err());
+    }
+
+    #[test]
+    fn borrowed_chords_are_spelled_by_letter_in_their_key() {
+        let name = |r: &str, k: &Key| parse_roman(r).unwrap().name(k);
+        let ab = Key::new("Ab", "major");
+        assert_eq!(name("bIII", &ab), "Cb");
+        assert_eq!(name("bVI", &ab), "Fb");
+        assert_eq!(name("bVII", &Key::new("F", "major")), "Eb");
+        assert_eq!(name("#IV", &Key::new("E", "major")), "A#");
+        assert_eq!(name("bVII", &Key::new("D", "major")), "C");
+        // the spelled names read back to the same pitch class
+        let (pc, _) = crate::legacy::theme::parse_chord("Cb").unwrap();
+        assert_eq!(pc as i32, parse_roman("bIII").unwrap().root_pc(&ab));
     }
 }

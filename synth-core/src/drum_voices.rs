@@ -332,6 +332,51 @@ impl Cowbell {
 }
 
 // ---------------------------------------------------------------------------
+// TOM — a pitched sine with a short pitch drop, a quieter inharmonic partial
+// and a stick click. One instance per GM tom note; the note sets the pitch.
+// ---------------------------------------------------------------------------
+
+/// The GM tom notes the kit answers to, low to high. Index = `Tom` instance.
+pub const TOM_KEYS: [u8; 6] = [41, 43, 45, 47, 48, 50];
+
+#[derive(Copy, Clone, Default)]
+pub struct Tom {
+    pitch_env: OneShotEnv,
+    amp_env: OneShotEnv,
+    click_env: OneShotEnv,
+    phase: f32,
+    phase_hi: f32,
+    noise: Noise,
+}
+
+impl Tom {
+    pub fn trigger(&mut self, velocity: f32) {
+        self.amp_env.trigger(velocity);
+        self.pitch_env.trigger(1.0);
+        self.click_env.trigger(velocity * 0.3);
+        self.phase = 0.0;
+        self.phase_hi = 0.0;
+    }
+    pub fn is_idle(&self) -> bool { self.amp_env.is_idle() && self.click_env.is_idle() }
+    /// `key` is the GM note: it sets the pitch (A2 = 110 Hz for 45, a semitone
+    /// per key), `tune_st` moves the whole set.
+    pub fn process(&mut self, sr: f32, key: u8, p: DrumParams) -> f32 {
+        let base_hz = 110.0 * 2f32.powf((key as f32 - 45.0 + p.tune_st) / 12.0);
+        // Falls from 1.5x to the base over ~35 ms: the head relaxing after the stick.
+        let drop = self.pitch_env.step(sr, 0.035);
+        let freq = base_hz * (1.0 + drop * 0.5);
+        self.phase += freq / sr;
+        if self.phase >= 1.0 { self.phase -= 1.0; }
+        self.phase_hi += freq * 1.59 / sr;
+        if self.phase_hi >= 1.0 { self.phase_hi -= 1.0; }
+        let amp = self.amp_env.step(sr, p.decay_s);
+        let body = (self.phase * TAU).sin() + 0.25 * (self.phase_hi * TAU).sin() * amp;
+        let click = self.noise.next() * self.click_env.step(sr, 0.004);
+        (body * amp + click) * p.level
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Voice index — must match the GUI order and the GM drum-key map.
 // ---------------------------------------------------------------------------
 
@@ -437,6 +482,31 @@ pub fn note_to_voice_gm(key: u8) -> Option<VoiceKind> {
     }
 }
 
+/// The tom a GM note plays: the index into [`TOM_KEYS`] (and the plugin's
+/// `Tom` array), `None` for any other note.
+pub fn note_to_tom_gm(key: u8) -> Option<usize> {
+    TOM_KEYS.iter().position(|k| *k == key)
+}
+
+/// What a note plays: one of the six pad voices, or a tom.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Voice(VoiceKind),
+    Tom(usize),
+}
+
+/// Resolve a note through the selected layout. In Auto the order is GM voices,
+/// GM toms, then the white keys: a note in the percussion octave almost
+/// certainly came from a GM pattern (see [`note_to_voice_auto`]).
+pub fn resolve_note(map: NoteMap, key: u8) -> Option<Hit> {
+    let gm = || note_to_voice_gm(key).map(Hit::Voice).or_else(|| note_to_tom_gm(key).map(Hit::Tom));
+    match map {
+        NoteMap::Auto => gm().or_else(|| note_to_voice(key).map(Hit::Voice)),
+        NoteMap::WhiteKeys => note_to_voice(key).map(Hit::Voice),
+        NoteMap::Gm => gm(),
+    }
+}
+
 /// GM first, white keys as the fallback — the default, and the one layout
 /// that does not surprise anybody.
 ///
@@ -472,5 +542,38 @@ mod tests {
         clap.trigger(1.0);
         let peak = (0..4800).map(|_| clap.process(48_000.0, p).abs()).fold(0f32, f32::max);
         assert!(peak > 0.05, "a triggered clap is silent: {peak}");
+    }
+
+    /// Zero crossings per second over the body of a hit, after the pitch drop.
+    fn tom_hz(key: u8) -> f32 {
+        let sr = 48_000.0;
+        let p = DrumParams { tune_st: 0.0, decay_s: 0.5, level: 1.0, pan: 0.0 };
+        let mut tom = Tom::default();
+        tom.trigger(1.0);
+        let hit: Vec<f32> = (0..24_000).map(|_| tom.process(sr, key, p)).collect();
+        assert!(hit.iter().fold(0f32, |m, x| m.max(x.abs())) > 0.5, "tom {key} is silent");
+        // 150..350 ms: the drop is over and the tail has not died
+        let body = &hit[7_200..16_800];
+        let crossings = body.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+        crossings as f32 / (body.len() as f32 / sr)
+    }
+
+    #[test]
+    fn a_tom_note_sounds_at_its_pitch_and_rises_across_the_set() {
+        let hz: Vec<f32> = TOM_KEYS.iter().map(|k| tom_hz(*k)).collect();
+        // GM 45 is A2 = 110 Hz
+        assert!((hz[2] - 110.0).abs() < 12.0, "mid tom at {} Hz", hz[2]);
+        assert!(hz.windows(2).all(|w| w[1] > w[0]), "pitches do not rise: {hz:?}");
+    }
+
+    #[test]
+    fn toms_resolve_in_gm_and_auto_but_not_on_the_white_key_layout() {
+        for (i, k) in TOM_KEYS.iter().enumerate() {
+            assert_eq!(resolve_note(NoteMap::Gm, *k), Some(Hit::Tom(i)));
+            assert_eq!(resolve_note(NoteMap::Auto, *k), Some(Hit::Tom(i)));
+        }
+        assert_eq!(resolve_note(NoteMap::WhiteKeys, 45), Some(Hit::Voice(VoiceKind::Cowbell)));
+        assert_eq!(resolve_note(NoteMap::Auto, 36), Some(Hit::Voice(VoiceKind::Kick)));
+        assert_eq!(resolve_note(NoteMap::Auto, 69), Some(Hit::Voice(VoiceKind::Cowbell)));
     }
 }

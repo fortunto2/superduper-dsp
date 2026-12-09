@@ -177,3 +177,42 @@ fn a_style_naming_an_unknown_model_is_refused() {
         Some("billboard")
     );
 }
+
+#[test]
+fn regen_harmony_keeps_the_themes_progression_choice() {
+    use soundtrack::commands::{apply, Command};
+    let axis = soundtrack::progressions::by_id("axis")
+        .unwrap()
+        .numerals
+        .clone();
+    let mut th = theme_dm();
+    th.chords.clear();
+    th.progression = Some("axis".into());
+    let mut arr = song(&th);
+    assert_eq!(arr.choices.progression.as_deref(), Some("axis"));
+    for seed in [5, 6] {
+        apply(
+            &mut arr,
+            &Command::RegenLayer {
+                layer: "harmony".into(),
+                seed: Some(seed),
+            },
+        )
+        .unwrap();
+        let used: Vec<String> = arr
+            .patterns
+            .values()
+            .filter(|p| p.layer == "harmony")
+            .flat_map(|p| p.chords.iter().map(|c| c.degree.clone()))
+            .collect();
+        assert!(!used.is_empty());
+        assert!(
+            used.iter().all(|d| axis.contains(d)),
+            "after regen {seed}: {used:?} is not the axis {axis:?}"
+        );
+    }
+    // and it survives the file: the choice is stored in the arrangement
+    let back: soundtrack::model::Arrangement =
+        serde_json::from_str(&serde_json::to_string(&arr).unwrap()).unwrap();
+    assert_eq!(back.choices, arr.choices);
+}

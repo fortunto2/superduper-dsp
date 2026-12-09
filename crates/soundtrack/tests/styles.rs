@@ -79,3 +79,23 @@ fn it_keeps_electronic_drums_off_the_humanizer() {
         }
     }
 }
+
+#[test]
+fn cinematic_and_epic_trailer_play_real_toms_not_a_pitched_snare() {
+    for name in ["cinematic", "epic-trailer"] {
+        let st = soundtrack::style::load(name).unwrap();
+        let gms: std::collections::BTreeSet<u8> = [0.1, 0.5, 0.9]
+            .iter()
+            .flat_map(|e| generate::drums("d", *e, &st, 1).notes)
+            .filter_map(|n| n.gm)
+            .collect();
+        assert!(
+            [41, 45, 50].iter().all(|k| gms.contains(k)),
+            "{name} plays {gms:?}, wanted the toms 41 45 50"
+        );
+        // the kit is told how to voice them, and no longer tunes the snare down to fake them
+        let palette = serde_json::to_string(&st.palette).unwrap();
+        assert!(palette.contains("Tom Decay"), "{name}");
+        assert!(!palette.contains("Snare Tune"), "{name}");
+    }
+}

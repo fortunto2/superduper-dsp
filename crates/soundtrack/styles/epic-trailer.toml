@@ -1,7 +1,7 @@
 # Epic trailer: a low string-like pad, huge low hits, a rising ostinato, riser and impact.
 # For a reveal, a launch teaser, a dramatic title: best at 80-100 bpm in a minor key.
 name = "epic-trailer"
-description = "trailer epic: low string pad, tuned-down boom hits (no real toms: kick and snare pitched low), a pulsing ostinato, a long riser into a big impact; minor i-bVI-bIII-bVII"
+description = "trailer epic: low string pad, tuned-down kick and low toms, a pulsing ostinato, a long riser into a big impact; minor i-bVI-bIII-bVII"
 tags = ["trailer", "epic", "dramatic", "reveal", "teaser"]
 
 [progressions.major]
@@ -41,14 +41,17 @@ rhythms = [[2.0, 1.0, 1.0], [1.0, 1.0, 2.0], [3.0, 1.0]]
 
 [drums.low]
 kick = [0.0]
+tom_low = [0.0]
 
 [drums.mid]
 kick = [0.0, 2.0]
-snare = [3.0]
+tom = [3.0]
 
 [drums.high]
 kick = [0.0, 0.75, 1.5, 2.0, 3.0]
-snare = [1.0, 3.5]
+tom_low = [1.0]
+tom = [3.5]
+tom_high = [3.75]
 crash = [0.0]
 
 [figures]
@@ -66,7 +69,7 @@ high = ["drone", "arp", "counter"]
 [palette.drums.any]
 instrument = "drum"
 preset = 3
-params = { "Kick Tune" = -9.0, "Kick Decay" = 1.2, "Snare Tune" = -12.0, "Snare Decay" = 0.8, "Snare Level" = 0.9 }
+params = { "Kick Tune" = -9.0, "Kick Decay" = 1.2, "Tom Tune" = -5.0, "Tom Decay" = 0.9, "Tom Level" = 1.0 }
 gain_db = -4.0
 fx = [{ plugin = "reverb", params = { Size = 1.5, Decay = 0.85, Mix = 0.35 } }, { plugin = "saturator", params = { Drive = 5.0, Mix = 0.3 } }]
 

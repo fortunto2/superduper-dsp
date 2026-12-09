@@ -430,7 +430,7 @@ pub fn drums_with(
                 let base: u8 = match part.as_str() {
                     "kick" => 100,
                     "snare" | "clap" => 92,
-                    "crash" => 96,
+                    "crash" | "tom" | "tom_low" | "tom_high" => 96,
                     _ => 64,
                 };
                 let vel = base.saturating_add((rng.below(9) as u8).saturating_sub(4));
@@ -533,10 +533,10 @@ pub fn restyle(old: &Arrangement, arc: &Arc, st: &Style) -> Arrangement {
         name: old.title.clone(),
         key: Some(old.key.clone()),
         bpm: None,
-        chords: vec![],
-        progression: None,
-        mood: None,
-        groove: None,
+        chords: old.choices.chords.clone(),
+        progression: old.choices.progression.clone(),
+        mood: old.choices.mood.clone(),
+        groove: old.choices.groove.clone(),
         motif: old.motif.clone(),
     };
     let mut arr = build_keeping(arc, &theme, st, old.tempo.clone(), old.seeds.clone(), &keep);
@@ -566,6 +566,12 @@ fn build_keeping(
     arr.style = st.name.clone();
     arr.seeds = seeds;
     arr.motif = theme.motif.clone();
+    arr.choices = ThemeChoices {
+        chords: theme.chords.clone(),
+        progression: theme.progression.clone(),
+        mood: theme.mood.clone(),
+        groove: theme.groove.clone(),
+    };
     arr.patterns
         .extend(keep.iter().map(|(k, p)| (k.clone(), p.clone())));
     arr.render_key = Some(RenderKey {
@@ -852,16 +858,16 @@ pub fn rederive_over(
     out
 }
 
-/// The theme a stored arrangement was made with (its motif), for regen.
+/// The theme a stored arrangement was made with (its motif and choices), for regen.
 pub fn theme_of(arr: &Arrangement) -> Theme {
     Theme {
         name: arr.title.clone(),
         key: Some(arr.key.clone()),
         bpm: Some(arr.bpm),
-        chords: vec![],
-        progression: None,
-        mood: None,
-        groove: None,
+        chords: arr.choices.chords.clone(),
+        progression: arr.choices.progression.clone(),
+        mood: arr.choices.mood.clone(),
+        groove: arr.choices.groove.clone(),
         motif: arr.motif.clone(),
     }
 }

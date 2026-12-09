@@ -6,7 +6,7 @@
 //! finished tracks rendered with no top end before anyone noticed.
 
 use superduper_drum::voices::{
-    NoteMap, VoiceKind, note_to_voice, note_to_voice_auto, note_to_voice_gm, note_to_voice_with,
+    resolve_note, Hit, NoteMap, VoiceKind, note_to_voice, note_to_voice_auto, note_to_voice_gm, note_to_voice_with,
 };
 
 #[test]
@@ -25,10 +25,21 @@ fn gm_pattern_reaches_every_voice_we_model() {
 
 #[test]
 fn gm_notes_for_instruments_we_lack_stay_unmapped() {
-    // Toms, ride, crash, tambourine: no voice, so they pass through to the
-    // note output for a chained synth rather than triggering something wrong.
-    for key in [41, 43, 45, 47, 48, 49, 51, 54] {
+    // Ride, crash, tambourine: no voice, so they pass through to the note
+    // output for a chained synth rather than triggering something wrong.
+    for key in [49, 51, 54] {
         assert_eq!(note_to_voice_gm(key), None, "GM {key} should not map");
+        assert_eq!(resolve_note(NoteMap::Auto, key), None, "GM {key} should pass through");
+    }
+}
+
+#[test]
+fn gm_toms_are_their_own_voice_not_a_pad() {
+    // Toms are not one of the six pad voices; they resolve to a Tom hit.
+    for (i, key) in [41, 43, 45, 47, 48, 50].into_iter().enumerate() {
+        assert_eq!(note_to_voice_gm(key), None, "GM {key} is no pad voice");
+        assert_eq!(resolve_note(NoteMap::Gm, key), Some(Hit::Tom(i)));
+        assert_eq!(resolve_note(NoteMap::Auto, key), Some(Hit::Tom(i)));
     }
 }
 

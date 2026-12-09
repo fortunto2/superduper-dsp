@@ -23,6 +23,10 @@ fn flat(name: &str) -> &str {
         "Gb" => "F#",
         "Ab" => "G#",
         "Bb" => "A#",
+        "Cb" => "B",
+        "Fb" => "E",
+        "B#" => "C",
+        "E#" => "F",
         other => other,
     }
 }

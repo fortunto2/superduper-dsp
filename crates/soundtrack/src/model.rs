@@ -294,6 +294,26 @@ fn one_f() -> f64 {
     1.0
 }
 
+/// What the theme asked of the harmony and the drums, kept so a regen of one
+/// layer makes the same choice again instead of falling back to the style.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ThemeChoices {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chords: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progression: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mood: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub groove: Option<String>,
+}
+
+impl ThemeChoices {
+    pub fn is_empty(&self) -> bool {
+        *self == ThemeChoices::default()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Arrangement {
     pub opensoundtrack: String,
@@ -318,6 +338,8 @@ pub struct Arrangement {
     pub seeds: Seeds,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub motif: Vec<MotifNote>,
+    #[serde(default, skip_serializing_if = "ThemeChoices::is_empty")]
+    pub choices: ThemeChoices,
     pub sections: Vec<Section>,
     #[serde(default)]
     pub patterns: BTreeMap<String, Pattern>,
@@ -380,6 +402,7 @@ impl Arrangement {
                 drums: 4,
             },
             motif: vec![],
+            choices: ThemeChoices::default(),
             sections: vec![],
             patterns: BTreeMap::new(),
             markers: vec![],

@@ -81,6 +81,11 @@ pub struct Voice {
     pub preset: Option<u32>,
     #[serde(default)]
     pub params: BTreeMap<String, f64>,
+    /// Drum only: the sample pack the kit is filled from, by name
+    /// (`kit = "kshmr"`, `"TR909"`). The plugin resolves the name; without it
+    /// the kit plays its synth voices.
+    #[serde(default)]
+    pub kit: Option<String>,
     #[serde(default)]
     pub gain_db: f64,
     /// Semitones added to every note (12 = an octave up).

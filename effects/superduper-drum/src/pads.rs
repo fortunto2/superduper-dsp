@@ -205,6 +205,23 @@ pub fn mark_kit_applied(shared: &SharedParamsInner) {
     for i in 0..3 { shared.pads.applied_kit[i].store(kit_param(shared, i), Ordering::Relaxed); }
 }
 
+/// True when the params ask for samples the pads do not hold yet: a kit
+/// request not acted on, a pad on Sample/Layer, or a path to reload.
+/// `activate()` then runs one loader pass itself (main thread).
+pub fn needs_load(shared: &SharedParamsInner) -> bool {
+    let kit = (0..3).any(|i| {
+        let now = kit_param(shared, i);
+        now != shared.pads.applied_kit[i].load(Ordering::Relaxed) && (i == 1 || now > 0)
+    });
+    let pads = (0..PADS).any(|pad| {
+        shared.pads.requested_path[pad].lock().is_some()
+            || (shared.params[P_SRC0 + pad].load(Ordering::Relaxed).round() as u8 != src::SYNTH
+                && shared.pads.pending[pad].lock().is_none()
+                && shared.pads.loaded_idx[pad].load(Ordering::Relaxed) < 0)
+    });
+    kit || pads
+}
+
 /// Act on Kit Pack / Kit Dice / Kit File when they changed. Loader thread.
 pub fn apply_kit_params(shared: &SharedParamsInner) {
     let now: [i32; 3] = std::array::from_fn(|i| kit_param(shared, i));

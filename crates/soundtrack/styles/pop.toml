@@ -76,6 +76,7 @@ open = [3.5]
 
 [palette.drums.any]
 instrument = "drum"
+kit = "kshmr"
 preset = 0
 gain_db = -1.0
 

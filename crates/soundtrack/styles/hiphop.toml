@@ -55,6 +55,7 @@ high = ["accomp", "counter"]
 
 [palette.drums.any]
 instrument = "drum"
+kit = "Cassette808"
 preset = 2
 gain_db = -3.0
 fx = [{ plugin = "saturator", params = { Drive = 5.0, Mix = 0.35 } }]

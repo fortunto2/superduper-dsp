@@ -68,6 +68,7 @@ high = ["drone", "arp", "counter"]
 
 [palette.drums.any]
 instrument = "drum"
+kit = "kshmr"
 preset = 3
 params = { "Kick Tune" = -9.0, "Kick Decay" = 1.2, "Tom Tune" = -5.0, "Tom Decay" = 0.9, "Tom Level" = 1.0 }
 gain_db = -4.0

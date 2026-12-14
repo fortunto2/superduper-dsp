@@ -100,8 +100,16 @@ fn track_toml(
     if let Some(p) = v.preset {
         let _ = writeln!(s, "preset = {p}");
     }
-    if !v.params.is_empty() {
-        let _ = writeln!(s, "params = {}", fmt_params(&v.params));
+    let mut params: Vec<String> = v
+        .params
+        .iter()
+        .map(|(k, x)| format!("\"{k}\" = {x}"))
+        .collect();
+    if let Some(kit) = &v.kit {
+        params.push(format!("\"Kit Pack\" = \"{kit}\""));
+    }
+    if !params.is_empty() {
+        let _ = writeln!(s, "params = {{ {} }}", params.join(", "));
     }
     let _ = writeln!(s, "gain_db = {:.2}", v.gain_db);
     if !t.gain_automate.is_empty() {

@@ -78,6 +78,7 @@ use clack_common::events::event_types::{NoteOffEvent, NoteOnEvent, ParamValueEve
 use clack_common::events::Pckn;
 use clack_common::utils::{ClapId, Cookie};
 use clack_extensions::log::{HostLog, HostLogImpl, LogSeverity};
+use clack_extensions::params::PluginParams;
 use clack_host::events::io::{EventBuffer, InputEvents, OutputEvents};
 use clack_host::prelude::*;
 use clack_host::extensions::prelude::*;
@@ -228,7 +229,10 @@ struct NoteEv {
 
 /// Renders an instrument from notes alone: no input audio exists yet, the
 /// instrument IS the source. `preset` is (param id, preset index).
-type InstRenderFn = fn(&ParamSet, Option<(u32, f64)>, &[NoteEv], usize, f64) -> Audio;
+/// Params given as text in the TOML (`"Kit Pack" = "kshmr"`), resolved by the
+/// plugin's own `text_to_value` once it exists — the plugin owns its names.
+type TextParams = Vec<(u32, String)>;
+type InstRenderFn = fn(&ParamSet, &TextParams, Option<(u32, f64)>, &[NoteEv], usize, f64) -> Audio;
 
 struct PluginSpec {
     key: &'static str,
@@ -468,6 +472,7 @@ macro_rules! impl_instrument {
     ($fn_name:ident, $plugin_ty:path, $bundle_id:literal, $entry_path:literal, $n_in:expr) => {
         fn $fn_name(
             params: &ParamSet,
+            texts: &TextParams,
             preset: Option<(u32, f64)>,
             notes: &[NoteEv],
             frames: usize,
@@ -488,6 +493,22 @@ macro_rules! impl_instrument {
                 &host_info,
             )
             .expect("instantiate");
+
+            // Text values go through the plugin's own parser (pack names,
+            // key names); an unknown text is an error, not a silent default.
+            let mut params: ParamSet = params.clone();
+            if !texts.is_empty() {
+                let mut handle = plugin.plugin_handle();
+                let ext = handle.get_extension::<PluginParams>().expect("params extension");
+                for (id, text) in texts {
+                    let c = std::ffi::CString::new(text.as_str()).unwrap_or_default();
+                    match ext.text_to_value(&mut handle, ClapId::new(*id), &c) {
+                        Some(v) => params.push((*id, v)),
+                        None => { eprintln!("sdsp-chain: {}: param {id} does not understand \"{text}\"", $bundle_id); std::process::exit(2); }
+                    }
+                }
+            }
+            let params = &params;
 
             // The factory preset, through `clap.preset-load/2` (the Preset
             // param is a label; a param event recalls nothing). Before
@@ -1374,6 +1395,7 @@ fn real_main() -> Result<(), String> {
         key: String,
         render: InstRenderFn,
         params: ParamSet,
+        texts: TextParams,
         preset: Option<(u32, f64)>,
         /// (start_s, dur_s, midi key, CLAP velocity 0..1)
         notes: Vec<(f64, f64, u16, f64)>,
@@ -1449,7 +1471,12 @@ fn real_main() -> Result<(), String> {
                     ));
                 }
                 let mut params = ParamSet::new();
+                let mut texts = TextParams::new();
                 for (key, val) in t.params.iter() {
+                    if let Some(text) = val.as_str() {
+                        texts.push((resolve_param_in(ikey, ispec.params, key)?, text.to_string()));
+                        continue;
+                    }
                     let v = val
                         .as_float()
                         .or_else(|| val.as_integer().map(|x| x as f64))
@@ -1501,6 +1528,7 @@ fn real_main() -> Result<(), String> {
                         key: ikey.clone(),
                         render: ispec.render,
                         params,
+                        texts,
                         preset,
                         notes,
                         duration_s: t.duration_s,
@@ -1610,7 +1638,7 @@ fn real_main() -> Result<(), String> {
                 })
                 .collect();
             println!("── {} ← {} ({} notes)", t.name, job.key, evs.len());
-            t.audio = (job.render)(&job.params, job.preset, &evs, frames, sr);
+            t.audio = (job.render)(&job.params, &job.texts, job.preset, &evs, frames, sr);
         } else {
             t.audio.resize(frames);
         }

@@ -56,6 +56,7 @@ high = ["drone", "counter", "arp"]
 
 [palette.drums.any]
 instrument = "drum"
+kit = "kubyz-drumkit"
 preset = 2
 params = { "Kick Tune" = -4.0, "Kick Decay" = 0.35, "Snare Level" = 0.5, "HHc Level" = 0.35 }
 gain_db = -6.0

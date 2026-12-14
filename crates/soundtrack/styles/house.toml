@@ -61,6 +61,7 @@ high = ["stab", "arp", "counter"]
 
 [palette.drums.any]
 instrument = "drum"
+kit = "TR909"
 preset = 4
 gain_db = -1.0
 

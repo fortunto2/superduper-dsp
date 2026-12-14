@@ -85,6 +85,7 @@ high = ["drone", "counter", "arp"]
 # real toms (GM 41/45/50 on the drum instrument); a tuned-down kick adds weight
 [palette.drums.any]
 instrument = "drum"
+kit = "kshmr"
 preset = 3
 params = { "Kick Tune" = -6.0, "Kick Decay" = 0.9, "Tom Tune" = -3.0, "Tom Decay" = 0.7 }
 gain_db = -5.0

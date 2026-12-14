@@ -61,6 +61,7 @@ high = ["acid", "arp", "stab"]
 
 [palette.drums.any]
 instrument = "drum"
+kit = "kshmr"
 preset = 5
 params = { "Snare Decay" = 0.4, "Snare Level" = 0.9 }
 gain_db = -5.0

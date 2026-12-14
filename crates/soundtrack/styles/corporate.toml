@@ -59,6 +59,7 @@ high = ["arp", "stab", "counter"]
 
 [palette.drums.any]
 instrument = "drum"
+kit = "kshmr"
 preset = 0
 params = { "Clap Level" = 0.5, "HHc Level" = 0.4, "Kick Level" = 0.7 }
 gain_db = -3.0

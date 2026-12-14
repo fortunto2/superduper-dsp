@@ -55,6 +55,7 @@ high = ["accomp", "stab", "arp"]
 
 [palette.drums.any]
 instrument = "drum"
+kit = "kshmr"
 preset = 0
 params = { "Cowb Level" = 0.5 }
 gain_db = -1.0

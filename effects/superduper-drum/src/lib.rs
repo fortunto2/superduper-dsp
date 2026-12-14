@@ -306,7 +306,10 @@ pub struct PluginMainThread<'a> {
 impl<'a> clack_plugin::plugin::PluginMainThread<'a, PluginShared> for PluginMainThread<'a> {
     /// Host main-thread callback — the audio thread calls request_callback()
     /// when the Preset param moved; here (main thread) the recall is legal.
+    /// Also where a kit asked for by param events lands before an offline
+    /// render's first block (sdsp-chain calls this after its setup block).
     fn on_main_thread(&mut self) {
+        if pads::needs_load(&self.shared.inner) { pads::loader_step(&self.shared.inner); }
     }
 }
 
@@ -357,6 +360,10 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 }
             }
         }
+        // An offline render (sdsp-chain, a DAW's render) starts processing
+        // right after activate: the 20 ms loader would miss it and the kit
+        // would play its synth voices. Load what the params ask for now.
+        if pads::needs_load(&shared.inner) { pads::loader_step(&shared.inner); }
         Ok(Self {
             shared,
             host,
@@ -852,6 +859,9 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
                 let q = q.trim().to_lowercase();
                 if !q.is_empty() && q.parse::<f64>().is_err() {
                     let names: Vec<String> = if pid == P_KIT_PACK {
+                        // A host may ask before the loader's first scan
+                        // (sdsp-chain resolves "kshmr" right after instantiate).
+                        if !self.shared.pads.scanned.load(Ordering::Relaxed) { pads::rescan(&self.shared.inner); }
                         pads::packs(&self.shared.inner)
                     } else {
                         pads::kit_files(&pads::kits_dir()).iter().filter_map(|f| f.file_stem().map(|s| s.to_string_lossy().into_owned())).collect()

@@ -82,6 +82,7 @@ high = ["accomp", "counter"]
 
 [palette.drums.any]
 instrument = "drum"
+kit = "Cassette808"
 preset = 6
 gain_db = -2.0
 fx = [{ plugin = "filter", params = { Type = 0.0, Cutoff = 7000.0, Reso = 0.1 } }]
@@ -90,8 +91,8 @@ fx = [{ plugin = "filter", params = { Type = 0.0, Cutoff = 7000.0, Reso = 0.1 } 
 instrument = "wave"
 preset = 3
 params = { Sub = 0.4, Cutoff = 500.0 }
-gain_db = -3.0
-fx = [{ plugin = "saturator", params = { Drive = 5.0, Mix = 0.4 } }]
+gain_db = -4.0
+fx = [{ plugin = "saturator", params = { Drive = 2.0, Mix = 0.3 } }]
 
 # a tape-warbled electric piano: piano through chorus, saturation and a closed filter
 [palette.harmony.any]
@@ -118,7 +119,7 @@ fx = [{ plugin = "reverb", params = { Size = 1.0, Decay = 0.7, Mix = 0.35 } }]
 
 [mix]
 lufs = -14.0
-master = [{ plugin = "saturator", params = { Drive = 3.0, Mix = 0.35 } }, { plugin = "compressor", params = { Threshold = -18.0, Ratio = 2.0, Attack = 25.0, Release = 200.0 } }, { plugin = "limiter", params = { Ceiling = -1.5 } }]
+master = [{ plugin = "saturator", params = { Drive = 1.5, Mix = 0.2 } }, { plugin = "compressor", params = { Threshold = -18.0, Ratio = 2.0, Attack = 25.0, Release = 200.0 } }, { plugin = "limiter", params = { Ceiling = -1.5 } }]
 
 [humanize]
 time_ms = 14.0

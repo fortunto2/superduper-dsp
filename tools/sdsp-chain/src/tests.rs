@@ -105,7 +105,7 @@ fn the_piano_plays_a4_at_440_and_velocity_is_dynamics() {
     }
     let sr = 48_000.0;
     let n = |on: f64, off: f64, vel: f64| NoteEv { on: (on * sr) as usize, off: (off * sr) as usize, key: 69, vel };
-    let a = inst_piano(&vec![], None, &[n(0.0, 1.0, 100.0 / 127.0), n(1.5, 2.5, 20.0 / 127.0)], (3.5 * sr) as usize, sr);
+    let a = inst_piano(&vec![], &vec![], None, &[n(0.0, 1.0, 100.0 / 127.0), n(1.5, 2.5, 20.0 / 127.0)], (3.5 * sr) as usize, sr);
     // the strongest bin of the loud note
     let seg = &a.l[(0.1 * sr) as usize..(0.9 * sr) as usize];
     let best = (400..480)

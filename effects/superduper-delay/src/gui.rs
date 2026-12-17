@@ -4,6 +4,7 @@ use baseview::{PhySize, Size, WindowHandle, WindowOpenOptions, WindowScalePolicy
 use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::{P_DRIVE, P_FEEDBACK, P_KEY_DUCK, P_KEY_RANGE, P_MIX, P_MODE, P_TIME, P_TIME_DIV, P_TIME_SYNC, P_TONE, P_WIDTH, PARAMS, SharedParams};
@@ -72,7 +73,6 @@ pub fn open_window<P: HasRawWindowHandle>(
 }
 
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
-    use std::sync::atomic::Ordering;
     egui::CentralPanel::default().show(ctx, |ui| {
         if let Some(i) = superduper_synth_core::preset_bar::header_compat(ui, Some(&state.shared.scope), "SuperDuper Delay", env!("SDSP_BUILD_NUM"), &mut state.bar, &state.preset_names, &mut state.selected_preset, superduper_synth_core::preset_bar::PresetIo { params: &state.shared.params, defs: PARAMS, dirty: &state.shared.dirty_params, ab: &state.shared.ab_snapshot, bypass: &state.shared.bypass, ignore: &[] }) {
             if let Some(preset) = PRESETS.get(i) {
@@ -87,38 +87,27 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         );
         core_gui::draw_spectrum_strip(ui, &state.shared.scope, sdsp_scope_rect, 48_000.0);
 
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+            .with_display(|i, v| match i {
+                P_TIME_DIV => Some(superduper_synth_core::dsp_blocks::sync_division_label(v.round() as u32).to_string()),
+                _ => None,
+            });
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Time", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_TIME], &PARAMS[P_TIME], &state.shared.dirty_params[P_TIME], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_TIME);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_WIDTH], &PARAMS[P_WIDTH], &state.shared.dirty_params[P_WIDTH], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_WIDTH);
-                core_gui::dirty_toggle_row_g(ui, &state.shared.params[P_TIME_SYNC], &PARAMS[P_TIME_SYNC], &state.shared.dirty_params[P_TIME_SYNC], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_TIME_SYNC);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_TIME_DIV], &PARAMS[P_TIME_DIV], &state.shared.dirty_params[P_TIME_DIV], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_TIME_DIV);
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_MODE],
-                    &PARAMS[P_MODE],
-                    &MODE_NAMES,
-                    &state.shared.dirty_params[P_MODE],
-                    core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end },
-                    P_MODE,
-                );
+            card(ui, "Time", |ui| {
+                ctl.knobs_lead(ui, 1, &[P_TIME, P_WIDTH]);
+                ctl.toggle(ui, P_TIME_SYNC);
+                ctl.slider(ui, P_TIME_DIV);
+                ctl.chips_row(ui, P_MODE, &MODE_NAMES);
             });
 
-            core_gui::section(ui, "Feedback", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_FEEDBACK], &PARAMS[P_FEEDBACK], &state.shared.dirty_params[P_FEEDBACK], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_FEEDBACK);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_TONE], &PARAMS[P_TONE], &state.shared.dirty_params[P_TONE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_TONE);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DRIVE], &PARAMS[P_DRIVE], &state.shared.dirty_params[P_DRIVE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_DRIVE);
-            });
-
-            core_gui::section(ui, "Output", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MIX], &PARAMS[P_MIX], &state.shared.dirty_params[P_MIX], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MIX);
-            });
+            card(ui, "Feedback · output", |ui| ctl.knobs(ui, &[P_FEEDBACK, P_TONE, P_DRIVE, P_MIX]));
             // Bus key: duck the echoes while another track (the lead vocal)
             // plays. Slow — the key arrives 50–100 ms late.
-            core_gui::section(ui, "Key (duck the echoes under another track)", |ui| {
+            card(ui, "Key (duck the echoes under another track)", |ui| {
                 superduper_synth_core::mix_view::key_picker(ui, &state.shared.scope);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_KEY_DUCK], &PARAMS[P_KEY_DUCK], &state.shared.dirty_params[P_KEY_DUCK], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_KEY_DUCK);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_KEY_RANGE], &PARAMS[P_KEY_RANGE], &state.shared.dirty_params[P_KEY_RANGE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_KEY_RANGE);
+                ctl.slider(ui, P_KEY_DUCK);
+                ctl.slider(ui, P_KEY_RANGE);
             });
         });
     });

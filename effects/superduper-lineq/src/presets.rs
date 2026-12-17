@@ -1,6 +1,6 @@
 use crate::{
     PARAMS, P_HP, P_HIGH_FREQ, P_HIGH_GAIN, P_LOW_FREQ, P_LOW_GAIN, P_MID_FREQ, P_MID_GAIN,
-    P_MID_Q, P_OUTPUT,
+    P_MID_Q,
 };
 
 superduper_dsp_sdk::define_preset!(PARAMS);

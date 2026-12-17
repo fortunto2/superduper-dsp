@@ -6,6 +6,7 @@ use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::track::{TrackCommand, TrackState};
 use crate::{
@@ -83,31 +84,37 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 
         ui.add_space(6.0);
 
-        // Four track strips side by side.
-        let strip_w = (ui.available_width() / TRACK_COUNT as f32 - 8.0).max(140.0);
-        ui.horizontal(|ui| {
-            for t in 0..TRACK_COUNT {
-                draw_track_strip(ui, state, t, strip_w);
-                ui.add_space(4.0);
-            }
-        });
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+            .with_display(|i, v| match i {
+                P_BARS if v.round() == 0.0 => Some("Auto".to_string()),
+                P_BARS => Some(format!("{v:.0}")),
+                _ => None,
+            });
+        egui::ScrollArea::both().show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let width = (ui.available_width() / TRACK_COUNT as f32 - 20.0).max(146.0);
+                for t in 0..TRACK_COUNT {
+                    draw_track_strip(ui, state, &ctl, t, width);
+                }
+            });
 
-        ui.add_space(8.0);
-        core_gui::section(ui, "Master", |ui| {
-            core_gui::dirty_toggle_row_g(ui, &state.shared.params[P_SYNC], &PARAMS[P_SYNC], &state.shared.dirty_params[P_SYNC], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_SYNC);
-            core_gui::dirty_param_row_g(ui, &state.shared.params[P_BARS], &PARAMS[P_BARS], &state.shared.dirty_params[P_BARS], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_BARS);
-            core_gui::dirty_param_row_g(ui, &state.shared.params[P_DRY], &PARAMS[P_DRY], &state.shared.dirty_params[P_DRY], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_DRY);
-            core_gui::dirty_param_row_g(ui, &state.shared.params[P_MASTER], &PARAMS[P_MASTER], &state.shared.dirty_params[P_MASTER], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MASTER);
-        });
+            ui.add_space(8.0);
+            card(ui, "Master", |ui| {
+                ctl.toggle(ui, P_SYNC);
+                ctl.knobs(ui, &[P_BARS, P_DRY, P_MASTER]);
+            });
 
-        ui.add_space(4.0);
-        ui.label(egui::RichText::new(
-            "MIDI CC map (any channel):  Rec = CC 20-23  ·  Play/Stop = CC 24-27  ·  Overdub = CC 28-31  ·  Clear = CC 60-63   (press = value ≥64)")
-            .color(core_gui::GREEN_DIM).monospace().small());
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(
+                "MIDI CC map (any channel):  Rec = CC 20-23  ·  Play/Stop = CC 24-27  ·  Overdub = CC 28-31  ·  Clear = CC 60-63   (press = value ≥64)")
+                .color(core_gui::GREEN_DIM).monospace().small());
+        });
     });
 }
 
-fn draw_track_strip(ui: &mut egui::Ui, state: &GuiState, t: usize, w: f32) {
+fn draw_track_strip(ui: &mut egui::Ui, state: &GuiState, ctl: &Ctl<'_>, t: usize, w: f32) {
     let state_atom = TrackState::from_u32(
         state.shared.track_state[t].load(Ordering::Relaxed)
     );
@@ -115,7 +122,7 @@ fn draw_track_strip(ui: &mut egui::Ui, state: &GuiState, t: usize, w: f32) {
     egui::Frame::group(ui.style())
         .fill(core_gui::PANEL_BG)
         .show(ui, |ui| {
-            ui.set_min_width(w);
+            ui.set_width(w);
 
             // Title + state indicator dot.
             ui.horizontal(|ui| {
@@ -183,12 +190,11 @@ fn draw_track_strip(ui: &mut egui::Ui, state: &GuiState, t: usize, w: f32) {
 
             ui.add_space(4.0);
 
-            // Per-track sliders.
+            // Per-track level and feedback.
             let level_idx = track_level_idx(t);
             let fb_idx = track_fb_idx(t);
             let mute_idx = track_mute_idx(t);
-            core_gui::dirty_param_row_g(ui, &state.shared.params[level_idx], &PARAMS[level_idx], &state.shared.dirty_params[level_idx], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, level_idx);
-            core_gui::dirty_param_row_g(ui, &state.shared.params[fb_idx], &PARAMS[fb_idx], &state.shared.dirty_params[fb_idx], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, fb_idx);
+            ctl.knobs(ui, &[level_idx, fb_idx]);
 
             // Mute toggle as a button instead of a slider for clarity.
             let muted = state.shared.params[mute_idx].load(Ordering::Relaxed) >= 0.5;

@@ -3,6 +3,7 @@ use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::{
@@ -141,35 +142,22 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 
         ui.add_space(4.0);
 
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            let g = || core_gui::GestureBridge {
-                begin: &state.shared.gesture_begin,
-                end: &state.shared.gesture_end,
-            };
-            core_gui::section(ui, "Suppression", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_AMOUNT], &PARAMS[P_AMOUNT], &state.shared.dirty_params[P_AMOUNT], g(), P_AMOUNT);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_SENS], &PARAMS[P_SENS], &state.shared.dirty_params[P_SENS], g(), P_SENS);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_Q], &PARAMS[P_Q], &state.shared.dirty_params[P_Q], g(), P_Q);
+            card(ui, "Suppression", |ui| {
+                ctl.knobs_lead(ui, 1, &[P_AMOUNT, P_SENS, P_Q]);
                 const MODE_NAMES: [&str; 3] = ["Soft", "Sharp", "Hard"];
-                core_gui::dirty_choice_row_g(ui, &state.shared.params[P_MODE], &PARAMS[P_MODE], &MODE_NAMES, &state.shared.dirty_params[P_MODE], g(), P_MODE);
+                ctl.chips_row(ui, P_MODE, &MODE_NAMES);
             });
-            core_gui::section(ui, "Spectral Range", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_LO], &PARAMS[P_LO], &state.shared.dirty_params[P_LO], g(), P_LO);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_HI], &PARAMS[P_HI], &state.shared.dirty_params[P_HI], g(), P_HI);
-            });
-            core_gui::section(ui, "Key (duck under another track)", |ui| {
+            card(ui, "Spectral Range", |ui| ctl.knobs(ui, &[P_LO, P_HI]));
+            card(ui, "Key (duck under another track)", |ui| {
                 superduper_synth_core::mix_view::key_picker(ui, &state.shared.scope);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_KEY_DEPTH], &PARAMS[P_KEY_DEPTH], &state.shared.dirty_params[P_KEY_DEPTH], g(), P_KEY_DEPTH);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_KEY_RANGE], &PARAMS[P_KEY_RANGE], &state.shared.dirty_params[P_KEY_RANGE], g(), P_KEY_RANGE);
+                ctl.slider(ui, P_KEY_DEPTH);
+                ctl.slider(ui, P_KEY_RANGE);
             });
-            core_gui::section(ui, "Dynamics", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_ATTACK], &PARAMS[P_ATTACK], &state.shared.dirty_params[P_ATTACK], g(), P_ATTACK);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_RELEASE], &PARAMS[P_RELEASE], &state.shared.dirty_params[P_RELEASE], g(), P_RELEASE);
-            });
-            core_gui::section(ui, "Output", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MIX], &PARAMS[P_MIX], &state.shared.dirty_params[P_MIX], g(), P_MIX);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_OUTPUT], &PARAMS[P_OUTPUT], &state.shared.dirty_params[P_OUTPUT], g(), P_OUTPUT);
-            });
+            card(ui, "Dynamics", |ui| ctl.knobs(ui, &[P_ATTACK, P_RELEASE]));
+            card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
             core_gui::help_block(
                 ui,
                 "soothe_help",

@@ -5,6 +5,7 @@ use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::{PARAMS, P_MB_SLOPE, P_MID, P_MODE, P_MONO_BELOW, P_OUTPUT, P_SIDE, P_WIDTH, SharedParams};
@@ -85,17 +86,11 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 50.0), egui::Sense::hover());
         core_gui::draw_spectrum_strip(ui, &state.shared.scope, scope_rect, 48_000.0);
 
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Mode", |ui| {
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_MODE],
-                    &PARAMS[P_MODE],
-                    &MODE_NAMES,
-                    &state.shared.dirty_params[P_MODE],
-                    core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end },
-                    P_MODE,
-                );
+            card(ui, "Mode", |ui| {
+                ctl.chips_row(ui, P_MODE, &MODE_NAMES);
                 let cur = state.shared.params[P_MODE].load(Ordering::Relaxed).round() as i32;
                 ui.label(
                     egui::RichText::new(match cur {
@@ -109,16 +104,9 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 );
             });
 
-            core_gui::section(ui, "Width / Gains", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_WIDTH], &PARAMS[P_WIDTH], &state.shared.dirty_params[P_WIDTH], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_WIDTH);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MID], &PARAMS[P_MID], &state.shared.dirty_params[P_MID], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MID);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_SIDE], &PARAMS[P_SIDE], &state.shared.dirty_params[P_SIDE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_SIDE);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MONO_BELOW], &PARAMS[P_MONO_BELOW], &state.shared.dirty_params[P_MONO_BELOW], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MONO_BELOW);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MB_SLOPE], &PARAMS[P_MB_SLOPE], &state.shared.dirty_params[P_MB_SLOPE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MB_SLOPE);
-            });
-
-            core_gui::section(ui, "Output", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_OUTPUT], &PARAMS[P_OUTPUT], &state.shared.dirty_params[P_OUTPUT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_OUTPUT);
+            card(ui, "Width · gains · output", |ui| {
+                ctl.knobs_lead(ui, 1, &[P_WIDTH, P_MID, P_SIDE, P_MONO_BELOW, P_OUTPUT]);
+                ctl.chips_row(ui, P_MB_SLOPE, &["12 dB/oct", "24 dB/oct"]);
             });
         });
     });

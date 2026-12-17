@@ -3,6 +3,7 @@ use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::targets::KUBYZ_NAMES;
@@ -65,26 +66,6 @@ pub fn open_window<P: HasRawWindowHandle>(parent: &P, shared: SharedParams, resi
             ctx.request_repaint();
         },
     )
-}
-
-/// The big Morph slider: the one control that matters, full width.
-fn morph_slider(ui: &mut egui::Ui, s: &SharedParams) {
-    let mut v = s.params[P_MORPH].load(Ordering::Relaxed);
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("MORPH").monospace().strong().size(18.0));
-        ui.spacing_mut().slider_width = (ui.available_width() - 80.0).max(120.0);
-        let r = ui.add(egui::Slider::new(&mut v, 0.0..=1.0).show_value(true).fixed_decimals(2));
-        if r.drag_started() {
-            s.gesture_begin[P_MORPH].store(true, Ordering::Relaxed);
-        }
-        if r.changed() {
-            s.write_param(P_MORPH, v);
-        }
-        if r.drag_stopped() {
-            s.gesture_end[P_MORPH].store(true, Ordering::Relaxed);
-        }
-    });
-    ui.label(egui::RichText::new("voice  ←────────────────→  target").monospace().weak());
 }
 
 /// Voice / target / output harmonic levels at the current f0, as bars.
@@ -154,30 +135,19 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             }
         }
         ui.add_space(6.0);
-        morph_slider(ui, &s);
-        ui.add_space(4.0);
         harmonic_display(ui, &s);
+        let ctl = Ctl::new(&s.params, PARAMS, &s.dirty_params, &s.gesture_begin, &s.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            let g = || core_gui::GestureBridge { begin: &s.gesture_begin, end: &s.gesture_end };
-            let row = |ui: &mut egui::Ui, i: usize| core_gui::dirty_param_row_g(ui, &s.params[i], &PARAMS[i], &s.dirty_params[i], g(), i);
-            let choice = |ui: &mut egui::Ui, i: usize, names: &[&str]| {
-                core_gui::dirty_choice_row_g(ui, &s.params[i], &PARAMS[i], names, &s.dirty_params[i], g(), i)
-            };
-            core_gui::section(ui, "Target", |ui| {
-                choice(ui, P_SOURCE, &SOURCE_NAMES);
-                choice(ui, P_TARGET, &KUBYZ_NAMES);
+            card(ui, "Morph · voice → target", |ui| {
+                ctl.knobs_lead(ui, 1, &[P_MORPH, P_VOWELS, P_BREATH, P_TILT]);
+                ctl.chips_row(ui, P_MODE, &MODE_NAMES);
+            });
+            card(ui, "Target", |ui| {
+                ctl.chips_row(ui, P_SOURCE, &SOURCE_NAMES);
+                ctl.chips_row(ui, P_TARGET, &KUBYZ_NAMES);
                 capture_row(ui, &s);
             });
-            core_gui::section(ui, "Morph", |ui| {
-                choice(ui, P_MODE, &MODE_NAMES);
-                row(ui, P_VOWELS);
-                row(ui, P_BREATH);
-                row(ui, P_TILT);
-            });
-            core_gui::section(ui, "Output", |ui| {
-                row(ui, P_MIX);
-                row(ui, P_OUTPUT);
-            });
+            card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
             help(ui);
         });
     });

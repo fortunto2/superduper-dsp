@@ -5,6 +5,7 @@ use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::{
     pick_instrument, refresh_library, SharedParams, PARAMS, P_HOLD, P_OUTPUT, P_RELEASE, P_TONE,
@@ -59,13 +60,6 @@ pub fn open_window<P: HasRawWindowHandle>(parent: &P, shared: SharedParams, resi
     )
 }
 
-fn row(ui: &mut egui::Ui, s: &SharedParams, i: usize) {
-    core_gui::dirty_param_row_g(
-        ui, &s.params[i], &PARAMS[i], &s.dirty_params[i],
-        core_gui::GestureBridge { begin: &s.gesture_begin, end: &s.gesture_end }, i,
-    );
-}
-
 fn open_in_finder(path: &std::path::Path) {
     let _ = std::fs::create_dir_all(path);
     #[cfg(target_os = "macos")]
@@ -105,8 +99,9 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 
         draw_keyboard(ui, &s, info.key_range);
 
+        let ctl = Ctl::new(&s.params, PARAMS, &s.dirty_params, &s.gesture_begin, &s.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Instruments", |ui| {
+            card(ui, "Instruments", |ui| {
                 ui.horizontal(|ui| {
                     ui.label("Find:");
                     ui.text_edit_singleline(&mut state.search);
@@ -134,21 +129,11 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                     }
                 });
             });
-            core_gui::section(ui, "Play", |ui| {
-                row(ui, &s, P_TRANSPOSE);
-                row(ui, &s, P_TUNE);
-                row(ui, &s, P_VEL_CURVE);
-                row(ui, &s, P_RELEASE);
-                core_gui::dirty_toggle_row_g(
-                    ui, &s.params[P_HOLD], &PARAMS[P_HOLD], &s.dirty_params[P_HOLD],
-                    core_gui::GestureBridge { begin: &s.gesture_begin, end: &s.gesture_end }, P_HOLD,
-                );
+            card(ui, "Play", |ui| {
+                ctl.knobs(ui, &[P_TRANSPOSE, P_TUNE, P_VEL_CURVE, P_RELEASE]);
+                ctl.toggle(ui, P_HOLD);
             });
-            core_gui::section(ui, "Colour", |ui| {
-                row(ui, &s, P_TONE);
-                row(ui, &s, P_WIDTH);
-                row(ui, &s, P_OUTPUT);
-            });
+            card(ui, "Colour", |ui| ctl.knobs_lead(ui, 1, &[P_TONE, P_WIDTH, P_OUTPUT]));
             core_gui::help_block_with_links(ui, "piano_help", &[
                 ("Adding instruments",
                  "Any folder with an .sfz file under ~/Music/SFZ becomes an entry: the first folder is the pack, the .sfz name is the instrument. Drop it in, press Rescan. Samples stay where the .sfz expects them (usually a Samples/ folder next to it). FLAC, WAV and OGG are read.",

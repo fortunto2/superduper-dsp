@@ -5,7 +5,7 @@
 //! loop — but having it in one place is what makes a quality suite per plugin
 //! cheap enough that all thirty can have one.
 
-use clack_host::events::io::{EventBuffer, InputEvents, OutputEvents};
+use clack_host::events::io::{EventBuffer, OutputEvents};
 use clack_host::prelude::*;
 use clack_host::process::audio_buffers::{
     AudioPortBuffer, AudioPortBufferType, AudioPorts, InputChannel,

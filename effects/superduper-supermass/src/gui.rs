@@ -6,6 +6,7 @@ use baseview::{PhySize, Size, WindowHandle, WindowOpenOptions, WindowScalePolicy
 use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::{P_DRIVE, P_DUCK_AMOUNT, P_DUCK_ATTACK, P_DUCK_RELEASE, P_MIX, P_TILT, P_WIDTH,
@@ -87,20 +88,14 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             egui::Sense::hover(),
         );
         core_gui::draw_spectrum_strip(ui, &state.shared.scope, sdsp_scope_rect, 48_000.0);
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Tone", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DRIVE], &PARAMS[P_DRIVE], &state.shared.dirty_params[P_DRIVE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_DRIVE);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_TILT], &PARAMS[P_TILT], &state.shared.dirty_params[P_TILT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_TILT);
+            ui.columns(2, |c| {
+                card(&mut c[0], "Tone", |ui| ctl.knobs(ui, &[P_DRIVE, P_TILT]));
+                card(&mut c[1], "Output", |ui| ctl.knobs(ui, &[P_WIDTH, P_MIX]));
             });
-            core_gui::section(ui, "Output", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_WIDTH], &PARAMS[P_WIDTH], &state.shared.dirty_params[P_WIDTH], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_WIDTH);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MIX], &PARAMS[P_MIX], &state.shared.dirty_params[P_MIX], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MIX);
-            });
-            core_gui::section(ui, "Ducking", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DUCK_AMOUNT], &PARAMS[P_DUCK_AMOUNT], &state.shared.dirty_params[P_DUCK_AMOUNT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_DUCK_AMOUNT);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DUCK_ATTACK], &PARAMS[P_DUCK_ATTACK], &state.shared.dirty_params[P_DUCK_ATTACK], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_DUCK_ATTACK);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DUCK_RELEASE], &PARAMS[P_DUCK_RELEASE], &state.shared.dirty_params[P_DUCK_RELEASE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_DUCK_RELEASE);
-            });
+            card(ui, "Ducking", |ui| ctl.knobs(ui, &[P_DUCK_AMOUNT, P_DUCK_ATTACK, P_DUCK_RELEASE]));
         });
     });
 }

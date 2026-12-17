@@ -6,6 +6,7 @@ use baseview::{PhySize, Size, WindowHandle, WindowOpenOptions, WindowScalePolicy
 use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::{P_CEILING, P_DITHER, P_INPUT, P_RELEASE, P_TRUE_PEAK, PARAMS, SharedParams};
@@ -93,17 +94,15 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         );
         ui.add_space(4.0);
 
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Levels", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_INPUT], &PARAMS[P_INPUT], &state.shared.dirty_params[P_INPUT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_INPUT);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_CEILING], &PARAMS[P_CEILING], &state.shared.dirty_params[P_CEILING], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_CEILING);
-            });
-            core_gui::section(ui, "Envelope", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_RELEASE], &PARAMS[P_RELEASE], &state.shared.dirty_params[P_RELEASE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_RELEASE);
-            });
-            core_gui::section(ui, "Detection", |ui| {
-                core_gui::dirty_toggle_row_g(ui, &state.shared.params[P_TRUE_PEAK], &PARAMS[P_TRUE_PEAK], &state.shared.dirty_params[P_TRUE_PEAK], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_TRUE_PEAK);
-                core_gui::dirty_toggle_row_g(ui, &state.shared.params[P_DITHER], &PARAMS[P_DITHER], &state.shared.dirty_params[P_DITHER], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_DITHER);
+            card(ui, "Limiting", |ui| {
+                ctl.knobs_lead(ui, 2, &[P_INPUT, P_CEILING, P_RELEASE]);
+                ui.horizontal_wrapped(|ui| {
+                    ctl.toggle(ui, P_TRUE_PEAK);
+                    ctl.toggle(ui, P_DITHER);
+                });
             });
         });
     });

@@ -3,6 +3,7 @@ use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::{try_load_nam, PARAMS, P_DRIVE, P_INPUT, P_MIX, P_OUTPUT, P_TONE, SharedParams};
@@ -264,12 +265,17 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             }
         }
 
+        draw_model_controls(ui, state);
+    });
+}
 
+fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
+    egui::ScrollArea::vertical().show(ui, |ui| {
         // ============= File-drop accept zone ==============
         // egui exposes raw dropped-file events on the context. We accept
         // any .nam path the user drags from Finder / a browser onto the
         // plugin window and copy it into the library.
-        let dropped: Vec<egui::DroppedFile> = ctx.input(|i| i.raw.dropped_files.clone());
+        let dropped: Vec<egui::DroppedFile> = ui.input(|i| i.raw.dropped_files.clone());
         for f in dropped {
             if let Some(path) = f.path {
                 match import_nam_into_library(&path) {
@@ -290,7 +296,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             }
         }
         // Show hover feedback while files are mid-drag.
-        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
         if hovering {
             ui.label(
                 egui::RichText::new("DROP .nam FILES HERE")
@@ -686,79 +692,66 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 
         ui.add_space(4.0);
 
-        let g = || core_gui::GestureBridge {
-            begin: &state.shared.gesture_begin,
-            end: &state.shared.gesture_end,
-        };
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Network", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_INPUT], &PARAMS[P_INPUT], &state.shared.dirty_params[P_INPUT], g(), P_INPUT);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DRIVE], &PARAMS[P_DRIVE], &state.shared.dirty_params[P_DRIVE], g(), P_DRIVE);
-            });
-            core_gui::section(ui, "Tone", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_TONE], &PARAMS[P_TONE], &state.shared.dirty_params[P_TONE], g(), P_TONE);
-            });
-            core_gui::section(ui, "Output", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_OUTPUT], &PARAMS[P_OUTPUT], &state.shared.dirty_params[P_OUTPUT], g(), P_OUTPUT);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MIX], &PARAMS[P_MIX], &state.shared.dirty_params[P_MIX], g(), P_MIX);
-            });
-            ui.add_space(8.0);
-            core_gui::help_block_with_links(
-                ui,
-                "nam_help",
-                &[
-                    (
-                        "What is NAM?",
-                        "Neural Amp Modeler — neural-network emulation of guitar amps, \
-                         tube preamps, and stompboxes. A `.nam` file contains the \
-                         trained weights of a small WaveNet or LSTM. Drop one on the \
-                         window or paste its URL — the plugin loads it on the fly.",
-                        &[],
-                    ),
-                    (
-                        "Where to find models",
-                        "ToneHunt is the biggest library (free account required to \
-                         download; once logged in, drag the .nam file off the page). \
-                         Tone3000 hosts NAM + AIDA-X models with direct links. NAM \
-                         Hub aggregates curator picks. GitHub example_models has the \
-                         reference models from sdatkinson.",
-                        &[
-                            ("ToneHunt", "https://tonehunt.org"),
-                            ("Tone3000", "https://tone3000.com"),
-                            ("NAM Hub", "https://nam.parametric.audio"),
-                            (
-                                "GitHub examples",
-                                "https://github.com/sdatkinson/NeuralAmpModelerCore/tree/main/example_models",
-                            ),
-                        ],
-                    ),
-                    (
-                        "How to load",
-                        "1) Drag .nam from the browser/Finder onto this window. \
-                         2) Paste a direct .nam URL into the [url] field. \
-                         3) Drop files into ~/.superduper-dsp/nam/ and hit [reload]. \
-                         All three update the library list below. Clicking a name \
-                         switches the model — Input/Drive scale into the network, \
-                         Output/Tone shape the result.",
-                        &[],
-                    ),
-                    (
-                        "Supported architectures",
-                        "WaveNet: Standard, Lite, Nano, with optional gated/blended \
-                         activation and head1x1. LSTM: any number of layers, any \
-                         hidden size. FiLM modulation and grouped convolutions are \
-                         not supported (no community models use them in practice).",
-                        &[],
-                    ),
-                    (
-                        "Tools",
-                        "Run `cargo run --release -p nam-test` from the repo to \
-                         smoke-test every file in your library — silence / DC / 1 kHz \
-                         sine / 50 Hz→8 kHz sweep probes, with finite + RMS checks.",
-                        &[],
-                    ),
-                ],
-            );
-        });
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
+        card(ui, "Network · tone", |ui| ctl.knobs_lead(ui, 1, &[P_INPUT, P_DRIVE, P_TONE]));
+        card(ui, "Output", |ui| ctl.knobs(ui, &[P_OUTPUT, P_MIX]));
+        ui.add_space(8.0);
+        core_gui::help_block_with_links(
+            ui,
+            "nam_help",
+            &[
+                (
+                    "What is NAM?",
+                    "Neural Amp Modeler — neural-network emulation of guitar amps, \
+                     tube preamps, and stompboxes. A `.nam` file contains the \
+                     trained weights of a small WaveNet or LSTM. Drop one on the \
+                     window or paste its URL — the plugin loads it on the fly.",
+                    &[],
+                ),
+                (
+                    "Where to find models",
+                    "ToneHunt is the biggest library (free account required to \
+                     download; once logged in, drag the .nam file off the page). \
+                     Tone3000 hosts NAM + AIDA-X models with direct links. NAM \
+                     Hub aggregates curator picks. GitHub example_models has the \
+                     reference models from sdatkinson.",
+                    &[
+                        ("ToneHunt", "https://tonehunt.org"),
+                        ("Tone3000", "https://tone3000.com"),
+                        ("NAM Hub", "https://nam.parametric.audio"),
+                        (
+                            "GitHub examples",
+                            "https://github.com/sdatkinson/NeuralAmpModelerCore/tree/main/example_models",
+                        ),
+                    ],
+                ),
+                (
+                    "How to load",
+                    "1) Drag .nam from the browser/Finder onto this window. \
+                     2) Paste a direct .nam URL into the [url] field. \
+                     3) Drop files into ~/.superduper-dsp/nam/ and hit [reload]. \
+                     All three update the library list below. Clicking a name \
+                     switches the model — Input/Drive scale into the network, \
+                     Output/Tone shape the result.",
+                    &[],
+                ),
+                (
+                    "Supported architectures",
+                    "WaveNet: Standard, Lite, Nano, with optional gated/blended \
+                     activation and head1x1. LSTM: any number of layers, any \
+                     hidden size. FiLM modulation and grouped convolutions are \
+                     not supported (no community models use them in practice).",
+                    &[],
+                ),
+                (
+                    "Tools",
+                    "Run `cargo run --release -p nam-test` from the repo to \
+                     smoke-test every file in your library — silence / DC / 1 kHz \
+                     sine / 50 Hz→8 kHz sweep probes, with finite + RMS checks.",
+                    &[],
+                ),
+            ],
+        );
     });
 }

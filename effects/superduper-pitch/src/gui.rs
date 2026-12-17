@@ -4,6 +4,7 @@ use baseview::{PhySize, Size, WindowHandle, WindowOpenOptions, WindowScalePolicy
 use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::keydetect::{key_name, KEY_NONE};
 use crate::presets::PRESETS;
@@ -105,31 +106,15 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             ui.label(egui::RichText::new(text).color(core_gui::GREEN_BRIGHT).monospace());
         }
 
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Engine", |ui| {
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_MODE],
-                    &PARAMS[P_MODE],
-                    &MODE_NAMES,
-                    &state.shared.dirty_params[P_MODE],
-                    core_gui::GestureBridge {
-                        begin: &state.shared.gesture_begin,
-                        end: &state.shared.gesture_end,
-                    },
-                    P_MODE,
-                );
+            card(ui, "Engine", |ui| {
+                ctl.chips_row(ui, P_MODE, &MODE_NAMES);
             });
-            core_gui::section(ui, "Shift", |ui| {
-                param(ui, state, P_PITCH);
-                param(ui, state, P_FORMANT);
-            });
-            core_gui::section(ui, "Output", |ui| {
-                param(ui, state, P_MIX);
-                param(ui, state, P_OUTPUT);
-            });
+            card(ui, "Shift · output", |ui| ctl.knobs_lead(ui, 2, &[P_PITCH, P_FORMANT, P_MIX, P_OUTPUT]));
 
-            core_gui::section(ui, "Key Match (Track)", |ui| {
+            card(ui, "Key Match (Track)", |ui| {
                 key_match_ui(ui, state);
             });
 
@@ -236,20 +221,6 @@ fn key_match_ui(ui: &mut egui::Ui, state: &GuiState) {
             );
         }
     });
-}
-
-fn param(ui: &mut egui::Ui, state: &GuiState, idx: usize) {
-    core_gui::dirty_param_row_g(
-        ui,
-        &state.shared.params[idx],
-        &PARAMS[idx],
-        &state.shared.dirty_params[idx],
-        core_gui::GestureBridge {
-            begin: &state.shared.gesture_begin,
-            end: &state.shared.gesture_end,
-        },
-        idx,
-    );
 }
 
 fn apply_preset(state: &mut GuiState, index: usize) {

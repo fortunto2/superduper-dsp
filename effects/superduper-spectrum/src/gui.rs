@@ -24,6 +24,7 @@ use raw_window_handle::HasRawWindowHandle;
 use rtrb::Consumer;
 use superduper_synth_core::analysis::magnitude_spectrum_db;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::Ctl;
 
 use crate::palette::{db_to_color, Palette};
 use crate::ring::SlidingHistory;
@@ -48,18 +49,6 @@ pub(crate) fn set_from_gui(shared: &crate::SharedParamsInner, idx: usize, v: f32
     shared.dirty_params[idx].store(true, Ordering::Release);
     shared.gesture_begin[idx].store(true, Ordering::Release);
     shared.gesture_end[idx].store(true, Ordering::Release);
-}
-
-/// A slider that reports its edits to the host (dirty + gestures).
-fn slider_row(ui: &mut egui::Ui, shared: &SharedParams, idx: usize) {
-    core_gui::dirty_param_row_g(
-        ui,
-        &shared.params[idx],
-        &PARAMS[idx],
-        &shared.dirty_params[idx],
-        core_gui::GestureBridge { begin: &shared.gesture_begin, end: &shared.gesture_end },
-        idx,
-    );
 }
 
 /// The host's sample rate as `activate` stored it in the scope; the axis
@@ -286,7 +275,9 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 state.mix = !state.mix;
             }
         });
-        ui.horizontal(|ui| {
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
+        ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("fft:").color(core_gui::GREEN).monospace());
             let raw = state.shared.params[P_FFT_SIZE].load(Ordering::Relaxed) as usize;
             let fft_size = clamp_fft(raw);
@@ -303,11 +294,9 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                     });
             });
             ui.add_space(6.0);
-            slider_row(ui, &state.shared, P_SMOOTHING);
-        });
-        ui.horizontal(|ui| {
-            slider_row(ui, &state.shared, P_TILT);
-            slider_row(ui, &state.shared, P_WINDOW);
+            ctl.knob(ui, P_SMOOTHING);
+            ctl.knob(ui, P_TILT);
+            ctl.knob(ui, P_WINDOW);
         });
         ui.add_space(4.0);
 

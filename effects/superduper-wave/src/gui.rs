@@ -4,6 +4,7 @@ use raw_window_handle::HasRawWindowHandle;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::{
@@ -803,7 +804,7 @@ fn draw_mod_slot(
         // ---- Source dropdown ----
         let mut src_v = state.shared.params[src_idx].load(Ordering::Relaxed) as u32;
         let prev_src = src_v;
-        egui::ComboBox::from_id_source(format!("mod_src_{label}"))
+        egui::ComboBox::from_id_salt(format!("mod_src_{label}"))
             .selected_text(mod_src_label(src_v))
             .show_ui(ui, |ui| {
                 for i in 0..=5u32 {
@@ -817,7 +818,7 @@ fn draw_mod_slot(
         // ---- Destination dropdown ----
         let mut dst_v = state.shared.params[dst_idx].load(Ordering::Relaxed) as u32;
         let prev_dst = dst_v;
-        egui::ComboBox::from_id_source(format!("mod_dst_{label}"))
+        egui::ComboBox::from_id_salt(format!("mod_dst_{label}"))
             .selected_text(mod_dst_label(dst_v))
             .show_ui(ui, |ui| {
                 for i in 0..=6u32 {
@@ -1239,7 +1240,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
     }
 
     egui::CentralPanel::default().show(ctx, |ui| {
-        if let Some(i) = core_gui::top_bar_mix(&state.shared.scope, 
+        if let Some(i) = core_gui::top_bar_mix(&state.shared.scope,
             ui,
             "SuperDuper Wave",
             env!("SDSP_BUILD_NUM"),
@@ -1668,8 +1669,9 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         ui.add_space(4.0);
 
         let wt_pos = state.shared.params[P_WT_POS].load(Ordering::Relaxed).clamp(0.0, 1.0);
+        let canvas_height = (ui.available_height() - 150.0).clamp(100.0, 200.0);
         let (rect, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 200.0), egui::Sense::hover());
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), canvas_height), egui::Sense::hover());
         if draw_wave_canvas(ui, state, wt_pos, rect) {
             curve_changed = true;
         }
@@ -1682,37 +1684,28 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         }
         ui.add_space(6.0);
 
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+            .with_learn(&sh.midi_learn)
+            .with_display(|i, v| match i {
+                P_LFO_SHAPE => Some(shape_label(v as u32).to_string()),
+                P_LFO_DEST => Some(dest_label(v as u32).to_string()),
+                P_LFO_DIV => Some(superduper_synth_core::dsp_blocks::sync_division_label(v as u32).to_string()),
+                _ => None,
+            });
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Oscillator", |ui| {
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_WT_POS], &PARAMS[P_WT_POS], &state.shared.dirty_params[P_WT_POS], &state.shared.midi_learn, P_WT_POS, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_UNISON], &PARAMS[P_UNISON], &state.shared.dirty_params[P_UNISON], &state.shared.midi_learn, P_UNISON, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_DETUNE], &PARAMS[P_DETUNE], &state.shared.dirty_params[P_DETUNE], &state.shared.midi_learn, P_DETUNE, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_SUB], &PARAMS[P_SUB], &state.shared.dirty_params[P_SUB], &state.shared.midi_learn, P_SUB, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
+            card(ui, "Oscillator", |ui| ctl.knobs_lead(ui, 1, &[P_WT_POS, P_UNISON, P_DETUNE, P_SUB, P_NOISE]));
+            card(ui, "Sync + FM", |ui| {
+                ctl.toggle(ui, P_SYNC);
+                ctl.knobs(ui, &[P_SYNC_RATIO, P_FM_RATIO, P_FM_AMT]);
             });
-            core_gui::section(ui, "Sync + FM", |ui| {
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_SYNC], &PARAMS[P_SYNC], &state.shared.dirty_params[P_SYNC], &state.shared.midi_learn, P_SYNC, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_SYNC_RATIO], &PARAMS[P_SYNC_RATIO], &state.shared.dirty_params[P_SYNC_RATIO], &state.shared.midi_learn, P_SYNC_RATIO, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_FM_RATIO], &PARAMS[P_FM_RATIO], &state.shared.dirty_params[P_FM_RATIO], &state.shared.midi_learn, P_FM_RATIO, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_FM_AMT], &PARAMS[P_FM_AMT], &state.shared.dirty_params[P_FM_AMT], &state.shared.midi_learn, P_FM_AMT, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-            });
-            core_gui::section(ui, "Mix", |ui| {
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_NOISE], &PARAMS[P_NOISE], &state.shared.dirty_params[P_NOISE], &state.shared.midi_learn, P_NOISE, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-            });
-            core_gui::section(ui, "Filter", |ui| {
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_CUTOFF], &PARAMS[P_CUTOFF], &state.shared.dirty_params[P_CUTOFF], &state.shared.midi_learn, P_CUTOFF, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_RESONANCE], &PARAMS[P_RESONANCE], &state.shared.dirty_params[P_RESONANCE], &state.shared.midi_learn, P_RESONANCE, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
+            card(ui, "Filter", |ui| {
+                ctl.knobs_lead(ui, 1, &[P_CUTOFF, P_RESONANCE, P_DRIVE]);
                 const WAVE_FILTER_NAMES: [&str; 3] = ["LP", "HP", "BP"];
-                core_gui::dirty_choice_row_g(ui, &state.shared.params[P_FILTER_MODE], &PARAMS[P_FILTER_MODE], &WAVE_FILTER_NAMES, &state.shared.dirty_params[P_FILTER_MODE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_FILTER_MODE);
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_DRIVE], &PARAMS[P_DRIVE], &state.shared.dirty_params[P_DRIVE], &state.shared.midi_learn, P_DRIVE, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
+                ctl.chips_row(ui, P_FILTER_MODE, &WAVE_FILTER_NAMES);
             });
-            core_gui::section(ui, "Filter Envelope", |ui| {
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_FENV_AMOUNT], &PARAMS[P_FENV_AMOUNT], &state.shared.dirty_params[P_FENV_AMOUNT], &state.shared.midi_learn, P_FENV_AMOUNT, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_FENV_A], &PARAMS[P_FENV_A], &state.shared.dirty_params[P_FENV_A], &state.shared.midi_learn, P_FENV_A, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_FENV_D], &PARAMS[P_FENV_D], &state.shared.dirty_params[P_FENV_D], &state.shared.midi_learn, P_FENV_D, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_FENV_S], &PARAMS[P_FENV_S], &state.shared.dirty_params[P_FENV_S], &state.shared.midi_learn, P_FENV_S, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_FENV_R], &PARAMS[P_FENV_R], &state.shared.dirty_params[P_FENV_R], &state.shared.midi_learn, P_FENV_R, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-            });
-            core_gui::section(ui, "LFO 1", |ui| {
+            card(ui, "Filter Envelope", |ui| ctl.knobs(ui, &[P_FENV_AMOUNT, P_FENV_A, P_FENV_D, P_FENV_S, P_FENV_R]));
+            card(ui, "LFO 1", |ui| {
                 let shape_idx = state.shared.params[P_LFO_SHAPE]
                     .load(Ordering::Relaxed) as u32;
                 let dest_idx = state.shared.params[P_LFO_DEST]
@@ -1722,10 +1715,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                     shape_label(shape_idx),
                     dest_label(dest_idx)
                 ));
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_LFO_SHAPE], &PARAMS[P_LFO_SHAPE], &state.shared.dirty_params[P_LFO_SHAPE], &state.shared.midi_learn, P_LFO_SHAPE, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_LFO_DEST], &PARAMS[P_LFO_DEST], &state.shared.dirty_params[P_LFO_DEST], &state.shared.midi_learn, P_LFO_DEST, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_LFO_RATE], &PARAMS[P_LFO_RATE], &state.shared.dirty_params[P_LFO_RATE], &state.shared.midi_learn, P_LFO_RATE, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_LFO_DEPTH], &PARAMS[P_LFO_DEPTH], &state.shared.dirty_params[P_LFO_DEPTH], &state.shared.midi_learn, P_LFO_DEPTH, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
+                ctl.knobs(ui, &[P_LFO_SHAPE, P_LFO_DEST, P_LFO_RATE, P_LFO_DEPTH]);
                 let sync_on = state.shared.params[P_LFO_SYNC]
                     .load(Ordering::Relaxed)
                     >= 0.5;
@@ -1733,27 +1723,22 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                     .load(Ordering::Relaxed) as u32;
                 ui.weak(if sync_on {
                     format!(
-                        "sync:  on  ·  {}  ·  rate slider above ignored",
+                        "sync:  on  ·  {}  ·  rate knob above ignored",
                         superduper_synth_core::dsp_blocks::sync_division_label(div_idx)
                     )
                 } else {
                     "sync:  off  ·  free Hz".to_string()
                 });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_LFO_SYNC], &PARAMS[P_LFO_SYNC], &state.shared.dirty_params[P_LFO_SYNC], &state.shared.midi_learn, P_LFO_SYNC, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_LFO_DIV], &PARAMS[P_LFO_DIV], &state.shared.dirty_params[P_LFO_DIV], &state.shared.midi_learn, P_LFO_DIV, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
+                ctl.toggle(ui, P_LFO_SYNC);
+                ctl.slider(ui, P_LFO_DIV);
             });
-            core_gui::section(ui, "Mod Matrix", |ui| {
+            card(ui, "Mod Matrix", |ui| {
                 draw_mod_slot(ui, state, "1", P_MOD1_SRC, P_MOD1_DST, P_MOD1_AMT);
                 draw_mod_slot(ui, state, "2", P_MOD2_SRC, P_MOD2_DST, P_MOD2_AMT);
             });
-            core_gui::section(ui, "Amp Envelope", |ui| {
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_ATTACK], &PARAMS[P_ATTACK], &state.shared.dirty_params[P_ATTACK], &state.shared.midi_learn, P_ATTACK, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_DECAY], &PARAMS[P_DECAY], &state.shared.dirty_params[P_DECAY], &state.shared.midi_learn, P_DECAY, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_SUSTAIN], &PARAMS[P_SUSTAIN], &state.shared.dirty_params[P_SUSTAIN], &state.shared.midi_learn, P_SUSTAIN, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_RELEASE], &PARAMS[P_RELEASE], &state.shared.dirty_params[P_RELEASE], &state.shared.midi_learn, P_RELEASE, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
-            });
-            core_gui::section(ui, "Output", |ui| {
-                core_gui::learn_param_row_g(ui, &state.shared.params[P_OUTPUT], &PARAMS[P_OUTPUT], &state.shared.dirty_params[P_OUTPUT], &state.shared.midi_learn, P_OUTPUT, core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end });
+            card(ui, "Amp Envelope", |ui| ctl.knobs(ui, &[P_ATTACK, P_DECAY, P_SUSTAIN, P_RELEASE]));
+            card(ui, "Output", |ui| {
+                ctl.knob(ui, P_OUTPUT);
                 // Anti-alias as a checkbox so it's obvious + accessible
                 // without typing — still backed by the param so the host
                 // can automate and remember it.

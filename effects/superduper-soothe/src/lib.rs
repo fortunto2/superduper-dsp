@@ -24,7 +24,6 @@ pub mod gui;
 pub mod presets;
 
 use atomic_float::AtomicF32;
-use clack_common::stream::{InputStream, OutputStream};
 use clack_common::utils::ClapId;
 use clack_extensions::audio_ports::{
     AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts,
@@ -34,7 +33,7 @@ use clack_extensions::params::{
     ParamDisplayWriter, ParamInfoWriter, PluginAudioProcessorParams, PluginMainThreadParams,
     PluginParams,
 };
-use clack_extensions::state::{PluginState, PluginStateImpl};
+use clack_extensions::state::PluginState;
 
 use clack_plugin::plugin::features::*;
 use clack_plugin::prelude::*;

@@ -8,6 +8,7 @@ use baseview::{PhySize, Size, WindowHandle, WindowOpenOptions, WindowScalePolicy
 use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::dsp::{MAX_BANDS, MODE_SPECTRAL};
 use crate::presets::PRESETS;
@@ -99,96 +100,36 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 84.0), egui::Sense::hover());
         draw_vocoder_activity(ui, state, viz_rect);
 
-        let gesture = || core_gui::GestureBridge {
-            begin: &state.shared.gesture_begin,
-            end: &state.shared.gesture_end,
-        };
-
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Engine", |ui| {
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_MODE],
-                    &PARAMS[P_MODE],
-                    &MODE_NAMES,
-                    &state.shared.dirty_params[P_MODE],
-                    gesture(),
-                    P_MODE,
-                );
+            card(ui, "Engine", |ui| {
+                ctl.chips_row(ui, P_MODE, &MODE_NAMES);
             });
 
             // In Spectral mode the band bank is replaced by an FFT, so the
             // 11/16/20 "bands" choice becomes a formant-envelope Detail control.
             let spectral =
                 state.shared.params[P_MODE].load(std::sync::atomic::Ordering::Relaxed) >= 0.5;
-            core_gui::section(ui, "Modulator", |ui| {
-                param(ui, state, P_ATTACK);
-                param(ui, state, P_RELEASE);
+            card(ui, "Modulator", |ui| {
+                ctl.knobs(ui, &[P_ATTACK, P_RELEASE]);
                 if spectral {
-                    core_gui::dirty_choice_row_g(
-                        ui,
-                        &state.shared.params[P_DETAIL],
-                        &PARAMS[P_DETAIL],
-                        &DETAIL_NAMES,
-                        &state.shared.dirty_params[P_DETAIL],
-                        gesture(),
-                        P_DETAIL,
-                    );
+                    ctl.chips_row(ui, P_DETAIL, &DETAIL_NAMES);
                 } else {
-                    core_gui::dirty_choice_row_g(
-                        ui,
-                        &state.shared.params[P_BANDS],
-                        &PARAMS[P_BANDS],
-                        &BAND_NAMES,
-                        &state.shared.dirty_params[P_BANDS],
-                        gesture(),
-                        P_BANDS,
-                    );
+                    ctl.chips_row(ui, P_BANDS, &BAND_NAMES);
                 }
             });
 
-            core_gui::section(ui, "Carrier", |ui| {
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_SOURCE],
-                    &PARAMS[P_SOURCE],
-                    &SOURCE_NAMES,
-                    &state.shared.dirty_params[P_SOURCE],
-                    gesture(),
-                    P_SOURCE,
-                );
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_PITCH_SOURCE],
-                    &PARAMS[P_PITCH_SOURCE],
-                    &PITCH_SRC_NAMES,
-                    &state.shared.dirty_params[P_PITCH_SOURCE],
-                    gesture(),
-                    P_PITCH_SOURCE,
-                );
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_WAVE],
-                    &PARAMS[P_WAVE],
-                    &WAVE_NAMES,
-                    &state.shared.dirty_params[P_WAVE],
-                    gesture(),
-                    P_WAVE,
-                );
-                param(ui, state, P_PITCH);
-                param(ui, state, P_DETUNE);
+            card(ui, "Carrier", |ui| {
+                ctl.chips_row(ui, P_SOURCE, &SOURCE_NAMES);
+                ctl.chips_row(ui, P_PITCH_SOURCE, &PITCH_SRC_NAMES);
+                ctl.chips_row(ui, P_WAVE, &WAVE_NAMES);
+                ctl.knobs_lead(ui, 1, &[P_PITCH, P_DETUNE]);
             });
 
-            core_gui::section(ui, "Character", |ui| {
-                param(ui, state, P_FORMANT);
-                param(ui, state, P_UNVOICED);
-                param(ui, state, P_DRIVE);
-            });
+            card(ui, "Character", |ui| ctl.knobs(ui, &[P_FORMANT, P_UNVOICED, P_DRIVE]));
 
-            core_gui::section(ui, "Output", |ui| {
-                param(ui, state, P_MIX);
-                param(ui, state, P_OUTPUT);
-            });
+            card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
 
             core_gui::help_block(
                 ui,
@@ -349,20 +290,6 @@ fn draw_vocoder_activity(ui: &mut egui::Ui, state: &mut GuiState, rect: egui::Re
         label,
         egui::FontId::proportional(11.0),
         egui::Color32::from_gray(150),
-    );
-}
-
-fn param(ui: &mut egui::Ui, state: &GuiState, idx: usize) {
-    core_gui::dirty_param_row_g(
-        ui,
-        &state.shared.params[idx],
-        &PARAMS[idx],
-        &state.shared.dirty_params[idx],
-        core_gui::GestureBridge {
-            begin: &state.shared.gesture_begin,
-            end: &state.shared.gesture_end,
-        },
-        idx,
     );
 }
 

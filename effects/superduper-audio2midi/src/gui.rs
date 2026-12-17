@@ -9,6 +9,7 @@ use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 pub const DEFAULT_WIDTH: u32 = 760;
 pub const DEFAULT_HEIGHT: u32 = 640;
@@ -57,18 +58,6 @@ pub fn open_window<P: HasRawWindowHandle>(parent: &P, shared: SharedParams, resi
             ctx.request_repaint();
         },
     )
-}
-
-fn gb(s: &SharedParams) -> core_gui::GestureBridge<'_> {
-    core_gui::GestureBridge { begin: &s.gesture_begin, end: &s.gesture_end }
-}
-
-fn row(ui: &mut egui::Ui, s: &SharedParams, i: usize) {
-    core_gui::dirty_param_row_g(ui, &s.params[i], &PARAMS[i], &s.dirty_params[i], gb(s), i);
-}
-
-fn toggle(ui: &mut egui::Ui, s: &SharedParams, i: usize) {
-    core_gui::dirty_toggle_row_g(ui, &s.params[i], &PARAMS[i], &s.dirty_params[i], gb(s), i);
 }
 
 fn reveal(path: &std::path::Path) {
@@ -131,20 +120,26 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             }
         });
 
-        core_gui::section(ui, "Transcribe", |ui| {
-            core_gui::dirty_choice_row_g(ui, &s.params[P_MODE], &PARAMS[P_MODE], &["Any", "Guitar"], &s.dirty_params[P_MODE], gb(&s), P_MODE);
-            if s.params[P_MODE].load(Ordering::Relaxed) >= 0.5 {
-                row(ui, &s, P_CAPO);
-                row(ui, &s, P_MAX_FRET);
-            }
-            row(ui, &s, P_ONSET_THR);
-            row(ui, &s, P_FRAME_THR);
-            toggle(ui, &s, P_CAPTURE);
-            toggle(ui, &s, P_AUTO);
-        });
-        core_gui::section(ui, "Play", |ui| {
-            toggle(ui, &s, P_PLAY);
-            row(ui, &s, P_THRU);
+        let ctl = Ctl::new(&s.params, PARAMS, &s.dirty_params, &s.gesture_begin, &s.gesture_end);
+        egui::ScrollArea::vertical().max_height((ui.available_height() - 150.0).max(100.0)).show(ui, |ui| {
+            card(ui, "Transcribe", |ui| {
+                ctl.chips_row(ui, P_MODE, &["Any", "Guitar"]);
+                if ctl.get(P_MODE) >= 0.5 {
+                    ctl.knobs(ui, &[P_CAPO, P_MAX_FRET, P_ONSET_THR, P_FRAME_THR]);
+                } else {
+                    ctl.knobs(ui, &[P_ONSET_THR, P_FRAME_THR]);
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ctl.toggle(ui, P_CAPTURE);
+                    ctl.toggle(ui, P_AUTO);
+                });
+            });
+            card(ui, "Play", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ctl.toggle(ui, P_PLAY);
+                    ctl.knob(ui, P_THRU);
+                });
+            });
         });
 
         let rec = s.record.lock().clone();

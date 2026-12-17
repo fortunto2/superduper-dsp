@@ -69,7 +69,7 @@ use clack_plugin::plugin::features::*;
 use clack_plugin::prelude::*;
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicU32, Ordering};
-use superduper_dsp_sdk::clap_helpers::{split_io, ParamDef};
+use superduper_dsp_sdk::clap_helpers::ParamDef;
 use superduper_dsp_sdk::{build_date, build_num, plugin_display_name, version_string};
 
 fn init_logging() {

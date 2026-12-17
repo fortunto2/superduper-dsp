@@ -2,6 +2,7 @@ use baseview::{PhySize, Size, WindowHandle, WindowOpenOptions, WindowScalePolicy
 use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::{P_CUTOFF, P_DRIVE, P_MODULATION, P_OUTPUT, P_RESONANCE, P_ROOT,
@@ -77,25 +78,12 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         );
         core_gui::draw_spectrum_strip(ui, &state.shared.scope, sdsp_scope_rect, 48_000.0);
 
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Chord", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_ROOT], &PARAMS[P_ROOT], &state.shared.dirty_params[P_ROOT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_ROOT);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_VOICE2], &PARAMS[P_VOICE2], &state.shared.dirty_params[P_VOICE2], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_VOICE2);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_VOICE3], &PARAMS[P_VOICE3], &state.shared.dirty_params[P_VOICE3], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_VOICE3);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_VOICE4], &PARAMS[P_VOICE4], &state.shared.dirty_params[P_VOICE4], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_VOICE4);
-            });
-            core_gui::section(ui, "Filter", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_CUTOFF], &PARAMS[P_CUTOFF], &state.shared.dirty_params[P_CUTOFF], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_CUTOFF);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_RESONANCE], &PARAMS[P_RESONANCE], &state.shared.dirty_params[P_RESONANCE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_RESONANCE);
-            });
-            core_gui::section(ui, "Motion", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MODULATION], &PARAMS[P_MODULATION], &state.shared.dirty_params[P_MODULATION], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MODULATION);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DRIVE], &PARAMS[P_DRIVE], &state.shared.dirty_params[P_DRIVE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_DRIVE);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_WIDTH], &PARAMS[P_WIDTH], &state.shared.dirty_params[P_WIDTH], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_WIDTH);
-            });
-            core_gui::section(ui, "Output", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_OUTPUT], &PARAMS[P_OUTPUT], &state.shared.dirty_params[P_OUTPUT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_OUTPUT);
-            });
+            card(ui, "Chord", |ui| ctl.knobs_lead(ui, 1, &[P_ROOT, P_VOICE2, P_VOICE3, P_VOICE4]));
+            card(ui, "Filter", |ui| ctl.knobs_lead(ui, 1, &[P_CUTOFF, P_RESONANCE, P_DRIVE]));
+            card(ui, "Motion · output", |ui| ctl.knobs(ui, &[P_MODULATION, P_WIDTH, P_OUTPUT]));
         });
     });
 }

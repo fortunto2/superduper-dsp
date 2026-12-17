@@ -10,6 +10,7 @@ use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::granular::{BUFFER_SECONDS, MAX_GRAINS};
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::{
@@ -95,64 +96,32 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), egui::Sense::hover());
         draw_buffer_strip(ui, state, strip);
 
-        let gesture = || core_gui::GestureBridge {
-            begin: &state.shared.gesture_begin,
-            end: &state.shared.gesture_end,
-        };
-
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+            .with_display(|i, v| match i {
+                P_DIV => Some(superduper_synth_core::dsp_blocks::sync_division_label(v.round() as u32).to_string()),
+                _ => None,
+            });
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Capture", |ui| {
-                core_gui::dirty_toggle_row_g(
-                    ui,
-                    &state.shared.params[P_FREEZE],
-                    &PARAMS[P_FREEZE],
-                    &state.shared.dirty_params[P_FREEZE],
-                    gesture(),
-                    P_FREEZE,
-                );
-                param(ui, state, P_POSITION);
-                param(ui, state, P_SPRAY);
-                param(ui, state, P_FEEDBACK);
+            card(ui, "Capture", |ui| {
+                ctl.toggle(ui, P_FREEZE);
+                ctl.knobs_lead(ui, 1, &[P_POSITION, P_SPRAY, P_FEEDBACK]);
             });
 
-            core_gui::section(ui, "Grains", |ui| {
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_SYNC],
-                    &PARAMS[P_SYNC],
-                    &SYNC_NAMES,
-                    &state.shared.dirty_params[P_SYNC],
-                    gesture(),
-                    P_SYNC,
-                );
+            card(ui, "Grains", |ui| {
+                ctl.chips_row(ui, P_SYNC, &SYNC_NAMES);
                 if state.shared.params[P_SYNC].load(Ordering::Relaxed) >= 0.5 {
-                    param(ui, state, P_DIV);
+                    ctl.slider(ui, P_DIV);
+                    ctl.knobs(ui, &[P_SIZE, P_REVERSE]);
                 } else {
-                    param(ui, state, P_DENSITY);
+                    ctl.knobs(ui, &[P_DENSITY, P_SIZE, P_REVERSE]);
                 }
-                param(ui, state, P_SIZE);
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_SHAPE],
-                    &PARAMS[P_SHAPE],
-                    &SHAPE_NAMES,
-                    &state.shared.dirty_params[P_SHAPE],
-                    gesture(),
-                    P_SHAPE,
-                );
-                param(ui, state, P_REVERSE);
+                ctl.chips_row(ui, P_SHAPE, &SHAPE_NAMES);
             });
 
-            core_gui::section(ui, "Pitch & Space", |ui| {
-                param(ui, state, P_PITCH);
-                param(ui, state, P_JITTER);
-                param(ui, state, P_SPREAD);
-            });
+            card(ui, "Pitch & Space", |ui| ctl.knobs_lead(ui, 1, &[P_PITCH, P_JITTER, P_SPREAD]));
 
-            core_gui::section(ui, "Output", |ui| {
-                param(ui, state, P_MIX);
-                param(ui, state, P_OUTPUT);
-            });
+            card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
 
             core_gui::help_block(
                 ui,
@@ -270,20 +239,6 @@ fn draw_buffer_strip(ui: &mut egui::Ui, state: &mut GuiState, rect: egui::Rect) 
         format!("{:.0} grains", state.grain_avg),
         egui::FontId::monospace(11.0),
         core_gui::GREEN,
-    );
-}
-
-fn param(ui: &mut egui::Ui, state: &GuiState, idx: usize) {
-    core_gui::dirty_param_row_g(
-        ui,
-        &state.shared.params[idx],
-        &PARAMS[idx],
-        &state.shared.dirty_params[idx],
-        core_gui::GestureBridge {
-            begin: &state.shared.gesture_begin,
-            end: &state.shared.gesture_end,
-        },
-        idx,
     );
 }
 

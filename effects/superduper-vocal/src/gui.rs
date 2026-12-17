@@ -3,6 +3,7 @@ use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::{
@@ -145,10 +146,12 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         // 5) Ess tracker — always on top, with live GR readout.
         core_gui::draw_spectrum_marker_colored(ui, sdsp_scope_rect, "Ess", tracked, ess_gr_now, col_ess, true);
 
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         // Stage meters: two GR bars side by side.
         let ess_gr = state.shared.ess_gr_db.load(Ordering::Relaxed);
         let click_gr = state.shared.click_gr_db.load(Ordering::Relaxed);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(
                 egui::RichText::new(format!("ess GR {ess_gr:>5.1} dB"))
                     .color(core_gui::GREEN_BRIGHT)
@@ -162,27 +165,9 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             );
             ui.add_space(20.0);
             // Listen as a top-level LED toggle — most-used during tuning.
-            let g = core_gui::GestureBridge {
-                begin: &state.shared.gesture_begin,
-                end: &state.shared.gesture_end,
-            };
-            core_gui::dirty_toggle_row_g(
-                ui,
-                &state.shared.params[P_ESS_LISTEN],
-                &PARAMS[P_ESS_LISTEN],
-                &state.shared.dirty_params[P_ESS_LISTEN],
-                g,
-                P_ESS_LISTEN,
-            );
+            ctl.toggle(ui, P_ESS_LISTEN);
             ui.add_space(12.0);
-            core_gui::dirty_toggle_row_g(
-                ui,
-                &state.shared.params[P_SUB_MODE],
-                &PARAMS[P_SUB_MODE],
-                &state.shared.dirty_params[P_SUB_MODE],
-                g,
-                P_SUB_MODE,
-            );
+            ctl.toggle(ui, P_SUB_MODE);
         });
         let sub_mode = state.shared.params[P_SUB_MODE].load(Ordering::Relaxed) >= 0.5;
         if sub_mode {
@@ -199,12 +184,9 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         ui.add_space(4.0);
 
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "De-Esser", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_ESS_THR], &PARAMS[P_ESS_THR], &state.shared.dirty_params[P_ESS_THR], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_ESS_THR);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_ESS_FREQ], &PARAMS[P_ESS_FREQ], &state.shared.dirty_params[P_ESS_FREQ], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_ESS_FREQ);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_ESS_AMT], &PARAMS[P_ESS_AMT], &state.shared.dirty_params[P_ESS_AMT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_ESS_AMT);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_ESS_RANGE], &PARAMS[P_ESS_RANGE], &state.shared.dirty_params[P_ESS_RANGE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_ESS_RANGE);
-                core_gui::dirty_toggle_row_g(ui, &state.shared.params[P_ESS_TRACK], &PARAMS[P_ESS_TRACK], &state.shared.dirty_params[P_ESS_TRACK], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_ESS_TRACK);
+            card(ui, "De-Esser", |ui| {
+                ctl.knobs_lead(ui, 1, &[P_ESS_THR, P_ESS_FREQ, P_ESS_AMT, P_ESS_RANGE]);
+                ctl.toggle(ui, P_ESS_TRACK);
                 let track_on = state.shared.params[P_ESS_TRACK].load(std::sync::atomic::Ordering::Relaxed) >= 0.5;
                 let listen_on = state.shared.params[P_ESS_LISTEN].load(std::sync::atomic::Ordering::Relaxed) >= 0.5;
                 let hint = match (track_on, listen_on) {
@@ -217,35 +199,21 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                     ui.label(egui::RichText::new(hint).color(core_gui::GREEN_DIM).monospace().small());
                 }
             });
-            core_gui::section(ui, "Low Band (plosives)", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_LO_THR], &PARAMS[P_LO_THR], &state.shared.dirty_params[P_LO_THR], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_LO_THR);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_LO_FREQ], &PARAMS[P_LO_FREQ], &state.shared.dirty_params[P_LO_FREQ], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_LO_FREQ);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_LO_AMT], &PARAMS[P_LO_AMT], &state.shared.dirty_params[P_LO_AMT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_LO_AMT);
+            card(ui, "Low Band (plosives)", |ui| ctl.knobs(ui, &[P_LO_THR, P_LO_FREQ, P_LO_AMT]));
+            card(ui, "Sidechain", |ui| {
+                ctl.toggle(ui, P_EXT_KEY);
             });
-            core_gui::section(ui, "Sidechain", |ui| {
-                core_gui::dirty_toggle_row_g(ui, &state.shared.params[P_EXT_KEY], &PARAMS[P_EXT_KEY], &state.shared.dirty_params[P_EXT_KEY], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_EXT_KEY);
+            card(ui, "Plosive Killer (sub <250 Hz)", |ui| {
+                ctl.toggle(ui, P_PLOS_ON);
+                ctl.knobs(ui, &[P_PLOS_THR, P_PLOS_AMT, P_PLOS_FREQ]);
             });
-            core_gui::section(ui, "Plosive Killer (sub <250 Hz)", |ui| {
-                core_gui::dirty_toggle_row_g(ui, &state.shared.params[P_PLOS_ON], &PARAMS[P_PLOS_ON], &state.shared.dirty_params[P_PLOS_ON], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_PLOS_ON);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_PLOS_THR], &PARAMS[P_PLOS_THR], &state.shared.dirty_params[P_PLOS_THR], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_PLOS_THR);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_PLOS_AMT], &PARAMS[P_PLOS_AMT], &state.shared.dirty_params[P_PLOS_AMT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_PLOS_AMT);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_PLOS_FREQ], &PARAMS[P_PLOS_FREQ], &state.shared.dirty_params[P_PLOS_FREQ], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_PLOS_FREQ);
+            card(ui, "Hum Remover (50/60 Hz + 5 harmonics)", |ui| {
+                ctl.toggle(ui, P_HUM_ON);
+                ctl.knobs(ui, &[P_HUM_FREQ, P_HUM_STR]);
             });
-            core_gui::section(ui, "Hum Remover (50/60 Hz + 5 harmonics)", |ui| {
-                core_gui::dirty_toggle_row_g(ui, &state.shared.params[P_HUM_ON], &PARAMS[P_HUM_ON], &state.shared.dirty_params[P_HUM_ON], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_HUM_ON);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_HUM_FREQ], &PARAMS[P_HUM_FREQ], &state.shared.dirty_params[P_HUM_FREQ], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_HUM_FREQ);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_HUM_STR], &PARAMS[P_HUM_STR], &state.shared.dirty_params[P_HUM_STR], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_HUM_STR);
-            });
-            core_gui::section(ui, "De-Clicker", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_CLK_SENS], &PARAMS[P_CLK_SENS], &state.shared.dirty_params[P_CLK_SENS], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_CLK_SENS);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_CLK_AMT], &PARAMS[P_CLK_AMT], &state.shared.dirty_params[P_CLK_AMT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_CLK_AMT);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_CLK_FLOOR], &PARAMS[P_CLK_FLOOR], &state.shared.dirty_params[P_CLK_FLOOR], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_CLK_FLOOR);
-            });
-            core_gui::section(ui, "Output", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_OUTPUT], &PARAMS[P_OUTPUT], &state.shared.dirty_params[P_OUTPUT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_OUTPUT);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MIX], &PARAMS[P_MIX], &state.shared.dirty_params[P_MIX], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MIX);
-            });
-            rider_section(ui, state);
+            card(ui, "De-Clicker", |ui| ctl.knobs(ui, &[P_CLK_SENS, P_CLK_AMT, P_CLK_FLOOR]));
+            card(ui, "Output", |ui| ctl.knobs(ui, &[P_OUTPUT, P_MIX]));
+            rider_section(ui, state, &ctl);
 
             core_gui::help_block(
                 ui,
@@ -294,15 +262,13 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 }
 
 /// The rider section: key picker, Rider / Target / Max, live ride gain.
-fn rider_section(ui: &mut egui::Ui, state: &GuiState) {
+fn rider_section(ui: &mut egui::Ui, state: &GuiState, ctl: &Ctl<'_>) {
     // Rider: hold the vocal Target dB over the key (the backing). The
     // picker lists ordinary tracks; the master is keyed through the
     // bus mailbox: plugin_set(track, "Vocal", "key", {track: "Master"}).
-    core_gui::section(ui, "Rider (hold the vocal over the key)", |ui| {
+    card(ui, "Rider (hold the vocal over the key)", |ui| {
         superduper_synth_core::mix_view::key_picker(ui, &state.shared.scope);
-        core_gui::dirty_param_row_g(ui, &state.shared.params[P_RIDER], &PARAMS[P_RIDER], &state.shared.dirty_params[P_RIDER], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_RIDER);
-        core_gui::dirty_param_row_g(ui, &state.shared.params[P_RIDER_TARGET], &PARAMS[P_RIDER_TARGET], &state.shared.dirty_params[P_RIDER_TARGET], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_RIDER_TARGET);
-        core_gui::dirty_param_row_g(ui, &state.shared.params[P_RIDER_MAX], &PARAMS[P_RIDER_MAX], &state.shared.dirty_params[P_RIDER_MAX], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_RIDER_MAX);
+        ctl.knobs(ui, &[P_RIDER, P_RIDER_TARGET, P_RIDER_MAX]);
         let g = state.shared.rider_gain_db.load(std::sync::atomic::Ordering::Relaxed);
         ui.label(egui::RichText::new(format!("ride {g:+.1} dB · key = instrumental bus, or Master (agent: key doc)")).color(core_gui::GREEN_DIM).monospace().small());
     });

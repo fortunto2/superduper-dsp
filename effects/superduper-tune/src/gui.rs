@@ -4,6 +4,7 @@ use baseview::{PhySize, Size, WindowHandle, WindowOpenOptions, WindowScalePolicy
 use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::scale;
@@ -82,45 +83,41 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             apply_preset(state, i);
         }
 
-
-        // ---- Auto-Tune-style pitch wheel + keyboard ------------------------
-        {
-            use std::sync::atomic::Ordering::Relaxed;
-            let hz = state.shared.detected_hz.load(Relaxed);
-            let corr = state.shared.correction_st.load(Relaxed);
-            let key = state.shared.params[P_KEY].load(Relaxed).round().clamp(0.0, 11.0) as u8;
-            let sidx = (state.shared.params[P_SCALE].load(Relaxed).round() as usize)
-                .min(scale::NUM_SCALES - 1);
-            let mask = scale::SCALES[sidx].1;
-
-            let (wheel_rect, _) = ui
-                .allocate_exact_size(egui::vec2(ui.available_width(), 188.0), egui::Sense::hover());
-            crate::wheel::draw_wheel(ui.painter(), wheel_rect, hz, corr);
-
-            ui.add_space(4.0);
-            let (kb_rect, _) = ui
-                .allocate_exact_size(egui::vec2(ui.available_width(), 64.0), egui::Sense::hover());
-            crate::wheel::draw_keyboard(ui.painter(), kb_rect, hz, corr, key, mask);
-        }
-
-        ui.add_space(6.0);
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Target", |ui| {
-                choice(ui, state, P_TARGET, &TARGET_NAMES);
-                choice(ui, state, P_KEY, &scale::KEY_NAMES);
-                choice(ui, state, P_SCALE, &scale_names);
+            // ---- Auto-Tune-style pitch wheel + keyboard ------------------------
+            {
+                use std::sync::atomic::Ordering::Relaxed;
+                let hz = state.shared.detected_hz.load(Relaxed);
+                let corr = state.shared.correction_st.load(Relaxed);
+                let key = state.shared.params[P_KEY].load(Relaxed).round().clamp(0.0, 11.0) as u8;
+                let sidx = (state.shared.params[P_SCALE].load(Relaxed).round() as usize)
+                    .min(scale::NUM_SCALES - 1);
+                let mask = scale::SCALES[sidx].1;
+
+                let (wheel_rect, _) = ui
+                    .allocate_exact_size(egui::vec2(ui.available_width(), 188.0), egui::Sense::hover());
+                crate::wheel::draw_wheel(ui.painter(), wheel_rect, hz, corr);
+
+                ui.add_space(4.0);
+                let (kb_rect, _) = ui
+                    .allocate_exact_size(egui::vec2(ui.available_width(), 64.0), egui::Sense::hover());
+                crate::wheel::draw_keyboard(ui.painter(), kb_rect, hz, corr, key, mask);
+            }
+
+            ui.add_space(6.0);
+            card(ui, "Target", |ui| {
+                ctl.chips_row(ui, P_TARGET, &TARGET_NAMES);
+                ctl.chips_row(ui, P_KEY, &scale::KEY_NAMES);
+                ctl.chips_row(ui, P_SCALE, &scale_names);
             });
-            core_gui::section(ui, "Tune", |ui| {
-                param(ui, state, P_RETUNE);
-                param(ui, state, P_AMOUNT);
-                param(ui, state, P_FORMANT);
-                choice(ui, state, P_MODEL, &MODEL_NAMES);
-                choice(ui, state, P_ENGINE, &ENGINE_NAMES);
+            card(ui, "Tune", |ui| {
+                ctl.knobs_lead(ui, 1, &[P_RETUNE, P_AMOUNT, P_FORMANT]);
+                ctl.chips_row(ui, P_MODEL, &MODEL_NAMES);
+                ctl.chips_row(ui, P_ENGINE, &ENGINE_NAMES);
             });
-            core_gui::section(ui, "Output", |ui| {
-                param(ui, state, P_MIX);
-                param(ui, state, P_OUTPUT);
-            });
+            card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
 
             core_gui::help_block(
                 ui,
@@ -179,35 +176,6 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             );
         });
     });
-}
-
-fn param(ui: &mut egui::Ui, state: &GuiState, idx: usize) {
-    core_gui::dirty_param_row_g(
-        ui,
-        &state.shared.params[idx],
-        &PARAMS[idx],
-        &state.shared.dirty_params[idx],
-        core_gui::GestureBridge {
-            begin: &state.shared.gesture_begin,
-            end: &state.shared.gesture_end,
-        },
-        idx,
-    );
-}
-
-fn choice(ui: &mut egui::Ui, state: &GuiState, idx: usize, options: &[&str]) {
-    core_gui::dirty_choice_row_g(
-        ui,
-        &state.shared.params[idx],
-        &PARAMS[idx],
-        options,
-        &state.shared.dirty_params[idx],
-        core_gui::GestureBridge {
-            begin: &state.shared.gesture_begin,
-            end: &state.shared.gesture_end,
-        },
-        idx,
-    );
 }
 
 fn apply_preset(state: &mut GuiState, index: usize) {

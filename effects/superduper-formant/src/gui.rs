@@ -10,6 +10,7 @@ use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 use superduper_synth_core::kubyz::trajectory::MouthShape;
 
 use crate::dsp::{EX_F1, EX_F2, MODE_FOLLOW, MODE_MOTION};
@@ -35,7 +36,7 @@ const MODE_NAMES: [&str; 3] = ["Manual", "Follow", "Motion"];
 const PATH_NAMES: [&str; 5] = ["Circle", "Sine", "Figure-8", "Triangle", "Line"];
 const SYNC_NAMES: [&str; 2] = ["Free", "Sync"];
 
-/// Pad axis spans — taken from the param table so the pad and the sliders can
+/// Pad axis spans — taken from the param table so the pad and the knobs can
 /// never disagree.
 fn f1_span() -> (f32, f32) {
     (PARAMS[P_F1].min as f32, PARAMS[P_F1].max as f32)
@@ -139,71 +140,38 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             ui.colored_label(colour, text);
         }
 
-        let gesture = || core_gui::GestureBridge {
-            begin: &state.shared.gesture_begin,
-            end: &state.shared.gesture_end,
-        };
-
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+            .with_display(|i, v| match i {
+                P_DIV => Some(superduper_synth_core::dsp_blocks::sync_division_label(v.round() as u32).to_string()),
+                _ => None,
+            });
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Articulation", |ui| {
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_MODE],
-                    &PARAMS[P_MODE],
-                    &MODE_NAMES,
-                    &state.shared.dirty_params[P_MODE],
-                    gesture(),
-                    P_MODE,
-                );
+            card(ui, "Articulation", |ui| {
+                ctl.chips_row(ui, P_MODE, &MODE_NAMES);
                 if mode == MODE_FOLLOW {
-                    param(ui, state, P_FOLLOW);
+                    ctl.knobs(ui, &[P_FOLLOW, P_GLIDE]);
+                } else {
+                    ctl.knob(ui, P_GLIDE);
                 }
-                param(ui, state, P_GLIDE);
             });
 
-            core_gui::section(ui, "Formants", |ui| {
-                param(ui, state, P_F1);
-                param(ui, state, P_F2);
-                param(ui, state, P_F3);
-                param(ui, state, P_WIDTH);
-                param(ui, state, P_SHIFT);
-            });
+            card(ui, "Formants", |ui| ctl.knobs_lead(ui, 1, &[P_F1, P_F2, P_F3, P_WIDTH, P_SHIFT]));
 
             if mode == MODE_MOTION {
-                core_gui::section(ui, "Motion", |ui| {
-                    core_gui::dirty_choice_row_g(
-                        ui,
-                        &state.shared.params[P_PATH],
-                        &PARAMS[P_PATH],
-                        &PATH_NAMES,
-                        &state.shared.dirty_params[P_PATH],
-                        gesture(),
-                        P_PATH,
-                    );
-                    core_gui::dirty_choice_row_g(
-                        ui,
-                        &state.shared.params[P_SYNC],
-                        &PARAMS[P_SYNC],
-                        &SYNC_NAMES,
-                        &state.shared.dirty_params[P_SYNC],
-                        gesture(),
-                        P_SYNC,
-                    );
+                card(ui, "Motion", |ui| {
+                    ctl.chips_row(ui, P_PATH, &PATH_NAMES);
+                    ctl.chips_row(ui, P_SYNC, &SYNC_NAMES);
                     if state.shared.params[P_SYNC].load(Ordering::Relaxed) >= 0.5 {
-                        param(ui, state, P_DIV);
+                        ctl.slider(ui, P_DIV);
+                        ctl.knobs(ui, &[P_DEPTH, P_STEREO]);
                     } else {
-                        param(ui, state, P_RATE);
+                        ctl.knobs_lead(ui, 1, &[P_RATE, P_DEPTH, P_STEREO]);
                     }
-                    param(ui, state, P_DEPTH);
-                    param(ui, state, P_STEREO);
                 });
             }
 
-            core_gui::section(ui, "Output", |ui| {
-                param(ui, state, P_DRIVE);
-                param(ui, state, P_MIX);
-                param(ui, state, P_OUTPUT);
-            });
+            card(ui, "Output", |ui| ctl.knobs_lead(ui, 1, &[P_DRIVE, P_MIX, P_OUTPUT]));
 
             core_gui::help_block(
                 ui,
@@ -400,20 +368,6 @@ fn draw_vowel_pad(ui: &mut egui::Ui, state: &GuiState, rect: egui::Rect, mode: u
         ),
         egui::FontId::monospace(10.0),
         core_gui::GREEN,
-    );
-}
-
-fn param(ui: &mut egui::Ui, state: &GuiState, idx: usize) {
-    core_gui::dirty_param_row_g(
-        ui,
-        &state.shared.params[idx],
-        &PARAMS[idx],
-        &state.shared.dirty_params[idx],
-        core_gui::GestureBridge {
-            begin: &state.shared.gesture_begin,
-            end: &state.shared.gesture_end,
-        },
-        idx,
     );
 }
 

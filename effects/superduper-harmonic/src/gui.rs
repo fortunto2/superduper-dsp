@@ -10,6 +10,7 @@ use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::{
@@ -79,13 +80,6 @@ pub fn open_window<P: HasRawWindowHandle>(
     )
 }
 
-fn gesture(state: &GuiState) -> core_gui::GestureBridge<'_> {
-    core_gui::GestureBridge {
-        begin: &state.shared.gesture_begin,
-        end: &state.shared.gesture_end,
-    }
-}
-
 /// The live readout: detected fundamental + a reduction bar.
 fn draw_readout(ui: &mut egui::Ui, state: &GuiState) {
     let f0 = state.shared.detected_f0.load(Ordering::Relaxed);
@@ -145,32 +139,25 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 
         draw_readout(ui, state);
 
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Denoise", |ui| {
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_MODE],
-                    &PARAMS[P_MODE],
-                    &MODE_NAMES,
-                    &state.shared.dirty_params[P_MODE],
-                    gesture(state),
-                    P_MODE,
-                );
+            card(ui, "Denoise", |ui| {
+                ctl.chips_row(ui, P_MODE, &MODE_NAMES);
                 ui.label(
                     egui::RichText::new("Median rejects transient echo (default, best for piezo clicks); Mean = classic average")
                         .color(core_gui::GREEN_DIM)
                         .monospace()
                         .small(),
                 );
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_AMOUNT], &PARAMS[P_AMOUNT], &state.shared.dirty_params[P_AMOUNT], gesture(state), P_AMOUNT);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_BANDWIDTH], &PARAMS[P_BANDWIDTH], &state.shared.dirty_params[P_BANDWIDTH], gesture(state), P_BANDWIDTH);
+                ctl.knobs_lead(ui, 1, &[P_AMOUNT, P_BANDWIDTH]);
                 ui.label(
                     egui::RichText::new("low Bandwidth = narrow keep-band = aggressive; high = gentle")
                         .color(core_gui::GREEN_DIM)
                         .monospace()
                         .small(),
                 );
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_TRANSIENT], &PARAMS[P_TRANSIENT], &state.shared.dirty_params[P_TRANSIENT], gesture(state), P_TRANSIENT);
+                ctl.knob(ui, P_TRANSIENT);
                 ui.label(
                     egui::RichText::new("Transient up = plucks pass through clean (comb re-opens on attacks)")
                         .color(core_gui::GREEN_DIM)
@@ -179,13 +166,10 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 );
             });
 
-            core_gui::section(ui, "Output", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MIX], &PARAMS[P_MIX], &state.shared.dirty_params[P_MIX], gesture(state), P_MIX);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_OUTPUT], &PARAMS[P_OUTPUT], &state.shared.dirty_params[P_OUTPUT], gesture(state), P_OUTPUT);
-            });
+            card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
 
-            core_gui::section(ui, "Tracker", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_RANGE], &PARAMS[P_RANGE], &state.shared.dirty_params[P_RANGE], gesture(state), P_RANGE);
+            card(ui, "Tracker", |ui| {
+                ctl.knob(ui, P_RANGE);
                 ui.label(
                     egui::RichText::new("Range = lowest note to lock — raise it if the comb chases an octave-down ghost")
                         .color(core_gui::GREEN_DIM)

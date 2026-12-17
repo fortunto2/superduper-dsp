@@ -9,6 +9,7 @@ use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::{
@@ -36,23 +37,6 @@ struct GuiState {
     selected_preset: Option<usize>,
     preset_names: Vec<&'static str>,
     bar: Option<superduper_synth_core::preset_bar::PresetBar>,
-}
-
-/// Shorthand for the `dirty_param_row_g` call — every row needs the same
-/// atom/def/dirty/gesture quadruple, this just saves repeating `state.shared`
-/// four times per parameter.
-fn row(ui: &mut egui::Ui, state: &GuiState, idx: usize) {
-    core_gui::dirty_param_row_g(
-        ui,
-        &state.shared.params[idx],
-        &PARAMS[idx],
-        &state.shared.dirty_params[idx],
-        core_gui::GestureBridge {
-            begin: &state.shared.gesture_begin,
-            end: &state.shared.gesture_end,
-        },
-        idx,
-    );
 }
 
 pub fn open_window<P: HasRawWindowHandle>(
@@ -109,21 +93,12 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         );
         core_gui::draw_spectrum_strip(ui, &state.shared.scope, scope_rect, 48_000.0);
 
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Mode", |ui| {
+            card(ui, "Mode", |ui| {
                 let on_overlay = state.shared.params[P_MODE].load(Ordering::Relaxed) >= 0.5;
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_MODE],
-                    &PARAMS[P_MODE],
-                    &["Instrument", "Overlay"],
-                    &state.shared.dirty_params[P_MODE],
-                    core_gui::GestureBridge {
-                        begin: &state.shared.gesture_begin,
-                        end: &state.shared.gesture_end,
-                    },
-                    P_MODE,
-                );
+                ctl.chips_row(ui, P_MODE, &["Instrument", "Overlay"]);
                 ui.label(
                     egui::RichText::new(if on_overlay {
                         "Overlay reads the track's audio and layers breath on top."
@@ -135,32 +110,13 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 );
             });
 
-            core_gui::section(ui, "Tone", |ui| {
-                row(ui, state, P_TONE);
-                row(ui, state, P_FORMANT);
-            });
+            card(ui, "Tone", |ui| ctl.knobs_lead(ui, 1, &[P_TONE, P_FORMANT]));
 
-            core_gui::section(ui, "Wind", |ui| {
-                row(ui, state, P_BREATH);
-                row(ui, state, P_JITTER);
-                row(ui, state, P_SHIMMER);
-                row(ui, state, P_CHIFF);
-                row(ui, state, P_COLOR);
-                row(ui, state, P_HOWL);
-                row(ui, state, P_GUST);
-                row(ui, state, P_WHISTLE);
-            });
+            card(ui, "Wind", |ui| ctl.knobs(ui, &[P_BREATH, P_JITTER, P_SHIMMER, P_CHIFF, P_COLOR, P_HOWL, P_GUST, P_WHISTLE]));
 
-            core_gui::section(ui, "Envelope", |ui| {
-                row(ui, state, P_ATTACK);
-                row(ui, state, P_RELEASE);
-            });
+            card(ui, "Envelope", |ui| ctl.knobs(ui, &[P_ATTACK, P_RELEASE]));
 
-            core_gui::section(ui, "Output", |ui| {
-                row(ui, state, P_MIX);
-                row(ui, state, P_OUTPUT);
-                row(ui, state, P_BEND_RANGE);
-            });
+            card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT, P_BEND_RANGE]));
 
             core_gui::help_block(
                 ui,

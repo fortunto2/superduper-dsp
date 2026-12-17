@@ -31,17 +31,15 @@ use clack_extensions::params::{
     ParamDisplayWriter, ParamInfoWriter, PluginAudioProcessorParams, PluginMainThreadParams,
     PluginParams,
 };
-use clack_common::stream::{InputStream, OutputStream};
-use clack_extensions::state::{PluginState, PluginStateImpl};
+use clack_extensions::state::PluginState;
 
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::plugin::features::*;
 use clack_plugin::prelude::*;
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use parking_lot::Mutex;
-use superduper_dsp_sdk::clap_helpers::{split_io, ParamDef};
-use superduper_dsp_sdk::{build_date, build_num, plugin_display_name, version_string};
+use superduper_dsp_sdk::clap_helpers::ParamDef;
+use superduper_dsp_sdk::{plugin_display_name, version_string};
 
 use track::{LoopTrack, TrackCommand, TrackState, MAX_LAYERS};
 

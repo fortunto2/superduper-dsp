@@ -24,7 +24,7 @@ use clack_plugin::plugin::features::*;
 use clack_plugin::prelude::*;
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicU32, Ordering};
-use superduper_dsp_sdk::clap_helpers::{enum_text_to_value, enum_value_to_text, split_io, ParamDef};
+use superduper_dsp_sdk::clap_helpers::{enum_text_to_value, enum_value_to_text, ParamDef};
 use superduper_dsp_sdk::{build_date, build_num, plugin_display_name, version_string};
 use superduper_synth_core::bus_key::{self, KeyEnvelope};
 pub use superduper_synth_core::doubler::{DoubleMode, Doubler, DoublerParams, MAX_VOICES};

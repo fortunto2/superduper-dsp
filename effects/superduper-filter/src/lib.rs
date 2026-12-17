@@ -40,8 +40,7 @@ use clack_extensions::params::{
     ParamDisplayWriter, ParamInfoWriter, PluginAudioProcessorParams, PluginMainThreadParams,
     PluginParams,
 };
-use clack_common::stream::{InputStream, OutputStream};
-use clack_extensions::state::{PluginState, PluginStateImpl};
+use clack_extensions::state::PluginState;
 
 use clack_plugin::events::event_types::{TransportEvent, TransportFlags};
 use clack_plugin::events::spaces::CoreEventSpace;
@@ -498,7 +497,6 @@ impl PluginMainThread<'_> {
         // Special-case the LFO Div param so it shows musical labels
         // ("1/4", "1/8t", …) instead of a raw integer.
         if id.get() as usize == P_LFO_DIV {
-            use core::fmt::Write;
             let idx = (v.round() as i32).max(0) as u32;
             return write!(w, "{}", sync_division_label(idx));
         }

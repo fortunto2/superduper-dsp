@@ -9,7 +9,6 @@
 //!
 //! Run: cargo test --release -p superduper-pad --test cc_no_feedback
 
-use clack_common::events::Pckn;
 use clack_common::events::event_types::{MidiEvent, ParamValueEvent};
 use clack_common::utils::ClapId;
 use clack_extensions::log::{HostLog, HostLogImpl, LogSeverity};

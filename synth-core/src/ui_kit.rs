@@ -676,10 +676,10 @@ impl<'a> Ctl<'a> {
         picked
     }
 
-    /// Label + chips on one line.
+    /// Label + chips, wrapping long lists (e.g. keys and scales) at the card edge.
     pub fn chips_row(&self, ui: &mut egui::Ui, i: usize, options: &[&str]) -> Option<usize> {
         let name = self.defs.get(i).map(param_name).unwrap_or("?").to_string();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             row_label(ui, &name);
             self.chips(ui, i, options)
         })

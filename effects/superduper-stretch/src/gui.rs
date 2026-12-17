@@ -10,6 +10,7 @@ use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 use superduper_synth_core::paulstretch::{BUFFER_SECONDS, WINDOW_SIZES};
 
 use crate::presets::PRESETS;
@@ -90,39 +91,23 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 62.0), egui::Sense::hover());
         draw_ring_strip(ui, state, strip);
 
-        let gesture = || core_gui::GestureBridge {
-            begin: &state.shared.gesture_begin,
-            end: &state.shared.gesture_end,
-        };
-
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+            .with_display(|i, v| match i {
+                P_WINDOW => WINDOW_SIZES.get(v.round() as usize).map(|size| format!("{size} smp")),
+                _ => None,
+            });
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Stretch", |ui| {
-                param(ui, state, P_STRETCH);
-                param(ui, state, P_WINDOW);
-                param(ui, state, P_TONAL);
+            card(ui, "Stretch", |ui| ctl.knobs_lead(ui, 1, &[P_STRETCH, P_WINDOW, P_TONAL]));
+
+            card(ui, "Capture", |ui| {
+                ctl.toggle(ui, P_FREEZE);
+                ctl.knob(ui, P_LENGTH);
             });
 
-            core_gui::section(ui, "Capture", |ui| {
-                core_gui::dirty_toggle_row_g(
-                    ui,
-                    &state.shared.params[P_FREEZE],
-                    &PARAMS[P_FREEZE],
-                    &state.shared.dirty_params[P_FREEZE],
-                    gesture(),
-                    P_FREEZE,
-                );
-                param(ui, state, P_LENGTH);
-            });
+            card(ui, "Colour", |ui| ctl.knobs(ui, &[P_SMOOTH, P_PITCH]));
 
-            core_gui::section(ui, "Colour", |ui| {
-                param(ui, state, P_SMOOTH);
-                param(ui, state, P_PITCH);
-            });
-
-            core_gui::section(ui, "Output", |ui| {
-                param(ui, state, P_MIX);
-                param(ui, state, P_OUTPUT);
-            });
+            card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
 
             core_gui::help_block(
                 ui,
@@ -241,20 +226,6 @@ fn draw_ring_strip(ui: &mut egui::Ui, state: &GuiState, rect: egui::Rect) {
         format!("{stretch:.1}×   {win_ms:.0} ms window"),
         egui::FontId::monospace(11.0),
         core_gui::GREEN,
-    );
-}
-
-fn param(ui: &mut egui::Ui, state: &GuiState, idx: usize) {
-    core_gui::dirty_param_row_g(
-        ui,
-        &state.shared.params[idx],
-        &PARAMS[idx],
-        &state.shared.dirty_params[idx],
-        core_gui::GestureBridge {
-            begin: &state.shared.gesture_begin,
-            end: &state.shared.gesture_end,
-        },
-        idx,
     );
 }
 

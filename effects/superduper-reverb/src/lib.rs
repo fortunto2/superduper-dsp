@@ -37,8 +37,7 @@ use clack_extensions::params::{
     ParamDisplayWriter, ParamInfoWriter, PluginAudioProcessorParams,
     PluginMainThreadParams, PluginParams,
 };
-use clack_common::stream::{InputStream, OutputStream};
-use clack_extensions::state::{PluginState, PluginStateImpl};
+use clack_extensions::state::PluginState;
 
 use clack_plugin::prelude::*;
 use clack_plugin::plugin::features::*;

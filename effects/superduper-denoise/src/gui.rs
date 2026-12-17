@@ -5,6 +5,7 @@ use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::{SharedParams, MODE_NAMES, PARAMS, P_AMOUNT, P_LEARN, P_MIX, P_MODE, P_OUTPUT, P_REDUCTION, P_RT60, P_SMOOTHING, P_THRESHOLD};
@@ -83,36 +84,31 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 50.0), egui::Sense::hover());
         core_gui::draw_spectrum_strip(ui, &state.shared.scope, scope_rect, 48_000.0);
 
-        let g = core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end };
-        let row = |ui: &mut egui::Ui, i: usize| {
-            core_gui::dirty_param_row_g(ui, &state.shared.params[i], &PARAMS[i], &state.shared.dirty_params[i], g, i);
-        };
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Mode", |ui| {
-                core_gui::dirty_choice_row_g(ui, &state.shared.params[P_MODE], &PARAMS[P_MODE], &MODE_NAMES, &state.shared.dirty_params[P_MODE], g, P_MODE);
+            card(ui, "Mode", |ui| {
+                ctl.chips_row(ui, P_MODE, &MODE_NAMES);
             });
             let mode = state.shared.params[P_MODE].load(Ordering::Relaxed).round() as i32;
             let hint = |ui: &mut egui::Ui, t: &str| {
                 ui.label(egui::RichText::new(t).color(core_gui::GREEN_DIM).monospace().small());
             };
             match mode {
-                0 => core_gui::section(ui, "Spectral", |ui| {
-                    row(ui, P_REDUCTION);
-                    row(ui, P_THRESHOLD);
-                    row(ui, P_SMOOTHING);
-                    core_gui::dirty_choice_row_g(ui, &state.shared.params[P_LEARN], &PARAMS[P_LEARN], &["Off", "Learning"], &state.shared.dirty_params[P_LEARN], g, P_LEARN);
+                0 => card(ui, "Spectral", |ui| {
+                    ctl.knobs_lead(ui, 1, &[P_REDUCTION, P_THRESHOLD, P_SMOOTHING]);
+                    ctl.chips_row(ui, P_LEARN, &["Off", "Learning"]);
                     hint(ui, if state.shared.has_profile.load(Ordering::Relaxed) {
                         "Learned profile in use (keeps steady tones)"
                     } else {
                         "Adaptive floor. Learn on a noise-only passage to keep held notes"
                     });
                 }),
-                1 => core_gui::section(ui, "Dereverb", |ui| {
-                    row(ui, P_AMOUNT);
-                    row(ui, P_RT60);
+                1 => card(ui, "Dereverb", |ui| {
+                    ctl.knobs_lead(ui, 1, &[P_AMOUNT, P_RT60]);
                     hint(ui, "For a voice in a room; long sustained sounds get cut too");
                 }),
-                _ => core_gui::section(ui, "Neural", |ui| {
+                _ => card(ui, "Neural", |ui| {
                     hint(ui, if state.shared.neural_ready.load(Ordering::Relaxed) {
                         "RNNoise: keeps the voice, removes everything else. Mix sets the strength"
                     } else {
@@ -120,10 +116,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                     });
                 }),
             }
-            core_gui::section(ui, "Output", |ui| {
-                row(ui, P_MIX);
-                row(ui, P_OUTPUT);
-            });
+            card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
         });
     });
 }

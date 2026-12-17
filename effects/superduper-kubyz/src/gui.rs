@@ -3,6 +3,7 @@ use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::{presets, N_HARMONICS};
 use crate::{
@@ -12,31 +13,13 @@ use crate::{
 };
 use crate::trajectory::MouthShape;
 
-/// Wraps `core_gui::param_row` so any change the user makes also raises
-/// the param's dirty bit — the audio thread then emits a ParamValueEvent
-/// to the host so REAPER's automation lane captures the move.
-fn dirty_param_row(ui: &mut egui::Ui, shared: &SharedParams, idx: usize) {
-    core_gui::learn_param_row_g(
-        ui,
-        &shared.params[idx],
-        &PARAMS[idx],
-        &shared.dirty_params[idx],
-        &shared.midi_learn,
-        idx,
-        core_gui::GestureBridge {
-            begin: &shared.gesture_begin,
-            end: &shared.gesture_end,
-        },
-    );
-}
-
 // ---------------------------------------------------------------------------
 // IPA vowel reference points (Peterson-Barney 1952, male average).
 //
 // `f1` ≈ jaw aperture (open/close), `f2` ≈ tongue front/back position,
 // `f3` ≈ rounding/colour.  When the user drops the cursor near one of
 // these we snap F3 to its reference so the vowel reads clearly without
-// a separate slider.
+// a separate knob.
 // ---------------------------------------------------------------------------
 
 struct Vowel {
@@ -395,7 +378,7 @@ fn snapshot_kubyz_preset(
 
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     egui::CentralPanel::default().show(ctx, |ui| {
-        if let Some(i) = core_gui::top_bar_mix(&state.shared.scope, 
+        if let Some(i) = core_gui::top_bar_mix(&state.shared.scope,
             ui,
             "SuperDuper Kubyz",
             env!("SDSP_BUILD_NUM"),
@@ -558,8 +541,16 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         draw_harmonic_bars(ui, &state.shared, rect);
         ui.add_space(8.0);
 
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+            .with_learn(&sh.midi_learn)
+            .with_display(|i, v| match i {
+                P_MOUTH_SHAPE => Some(MouthShape::from_index(v as u32).label().to_string()),
+                P_MOUTH_DIV => Some(superduper_synth_core::dsp_blocks::sync_division_label(v as u32).to_string()),
+                _ => None,
+            });
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Formants (drag to shape)", |ui| {
+            card(ui, "Formants (drag to shape)", |ui| {
                 ui.weak(format!(
                     "{} of {} bands  ·  drag hill = freq/gain (Shift: freq only)  ·  drag ■ = width  ·  \
                      double-click = add  ·  right-click / Del = remove",
@@ -572,7 +563,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 );
                 crate::formant_editor::draw(ui, &state.shared, rect, &mut state.formant_editor);
             });
-            core_gui::section(ui, "Vowel (formant pad)", |ui| {
+            card(ui, "Vowel (formant pad)", |ui| {
                 let cur_f1 = state.shared.params[P_F1].load(Ordering::Relaxed);
                 let cur_f2 = state.shared.params[P_F2].load(Ordering::Relaxed);
                 let cur_f3 = state.shared.params[P_F3].load(Ordering::Relaxed);
@@ -619,24 +610,15 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                     });
                 });
             });
-            core_gui::section(ui, "Formant (fine)", |ui| {
-                dirty_param_row(ui, &state.shared, P_F1);
-                dirty_param_row(ui, &state.shared, P_F2);
-                dirty_param_row(ui, &state.shared, P_F3);
-                dirty_param_row(ui, &state.shared, P_VOX_MIX);
-                dirty_param_row(ui, &state.shared, P_VEL_SHIFT);
-            });
-            core_gui::section(ui, "Mouth Trajectory", |ui| {
+            card(ui, "Formant (fine)", |ui| ctl.knobs_lead(ui, 1, &[P_F1, P_F2, P_F3, P_VOX_MIX, P_VEL_SHIFT]));
+            card(ui, "Mouth Trajectory", |ui| {
                 let shape_idx = state.shared.params[P_MOUTH_SHAPE]
                     .load(Ordering::Relaxed) as u32;
                 ui.weak(format!(
                     "shape: {}  ·  depth=0 = manual / pad drag only  ·  ModWheel → Depth",
                     MouthShape::from_index(shape_idx).label()
                 ));
-                dirty_param_row(ui, &state.shared, P_MOUTH_SHAPE);
-                dirty_param_row(ui, &state.shared, P_MOUTH_RATE);
-                dirty_param_row(ui, &state.shared, P_MOUTH_DEPTH);
-                dirty_param_row(ui, &state.shared, P_MOUTH_STEREO);
+                ctl.knobs(ui, &[P_MOUTH_SHAPE, P_MOUTH_RATE, P_MOUTH_DEPTH, P_MOUTH_STEREO]);
                 ui.horizontal(|ui| {
                     let sync_on = state.shared.params[P_MOUTH_SYNC]
                         .load(Ordering::Relaxed)
@@ -645,38 +627,20 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                         .load(Ordering::Relaxed) as u32;
                     ui.label(if sync_on {
                         format!(
-                            "sync:  on  ·  {}  ·  rate slider above is ignored",
+                            "sync:  on  ·  {}  ·  rate knob above is ignored",
                             superduper_synth_core::dsp_blocks::sync_division_label(div_idx)
                         )
                     } else {
                         "sync:  off  ·  free Hz".to_string()
                     });
                 });
-                core_gui::dirty_toggle_row_g(
-                    ui,
-                    &state.shared.params[P_MOUTH_SYNC],
-                    &PARAMS[P_MOUTH_SYNC],
-                    &state.shared.dirty_params[P_MOUTH_SYNC],
-                    core_gui::GestureBridge {
-                        begin: &state.shared.gesture_begin,
-                        end: &state.shared.gesture_end,
-                    },
-                    P_MOUTH_SYNC,
-                );
-                dirty_param_row(ui, &state.shared, P_MOUTH_DIV);
+                ctl.toggle(ui, P_MOUTH_SYNC);
+                ctl.slider(ui, P_MOUTH_DIV);
             });
-            core_gui::section(ui, "Timbre", |ui| {
-                dirty_param_row(ui, &state.shared, P_BRIGHT);
-                dirty_param_row(ui, &state.shared, P_TONGUE_ST);
-            });
-            core_gui::section(ui, "Envelope", |ui| {
-                dirty_param_row(ui, &state.shared, P_ATTACK);
-                dirty_param_row(ui, &state.shared, P_DECAY);
-                dirty_param_row(ui, &state.shared, P_SUSTAIN);
-                dirty_param_row(ui, &state.shared, P_RELEASE);
-            });
-            core_gui::section(ui, "Output", |ui| {
-                dirty_param_row(ui, &state.shared, P_OUTPUT);
+            card(ui, "Timbre", |ui| ctl.knobs(ui, &[P_BRIGHT, P_TONGUE_ST]));
+            card(ui, "Envelope", |ui| ctl.knobs(ui, &[P_ATTACK, P_DECAY, P_SUSTAIN, P_RELEASE]));
+            card(ui, "Output", |ui| {
+                ctl.knob(ui, P_OUTPUT);
             });
             core_gui::help_block(
                 ui,

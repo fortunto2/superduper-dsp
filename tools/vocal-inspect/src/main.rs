@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use superduper_synth_core::dsp_blocks::{Biquad, EnvelopeDetector};
 use superduper_synth_core::loudness::{LoudnessMeter, TruePeakDetector};
 use superduper_synth_core::wav::{
-    parse_wav_file, write_mono_f32_wav, SINGLE_CYCLE_SAMPLE_RATE,
+    parse_wav_file, write_mono_f32_wav,
 };
 
 const SR: f32 = 44_100.0;

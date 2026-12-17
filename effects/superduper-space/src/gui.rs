@@ -7,6 +7,7 @@ use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::dsp::{Layout, LAYOUT_NAMES};
 use crate::presets::PRESETS;
@@ -81,23 +82,19 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             }
         }
 
-        let gestures = core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end };
-        core_gui::dirty_choice_row_g(ui, &state.shared.params[P_LAYOUT], &PARAMS[P_LAYOUT], &LAYOUT_NAMES, &state.shared.dirty_params[P_LAYOUT], gestures, P_LAYOUT);
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
+        ctl.chips_row(ui, P_LAYOUT, &LAYOUT_NAMES);
 
         let side = ui.available_width().min(ui.available_height() - 230.0).max(160.0);
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click_and_drag());
         draw_map(ui, rect, &resp, &state.shared, &mut state.dragging);
 
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Place", |ui| {
-                for p in [P_Z, P_SPREAD, P_DISTANCE, P_WIDTH] {
-                    core_gui::dirty_param_row_g(ui, &state.shared.params[p], &PARAMS[p], &state.shared.dirty_params[p], gestures, p);
-                }
-            });
-            core_gui::section(ui, "Out", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_LFE], &PARAMS[P_LFE], &state.shared.dirty_params[P_LFE], gestures, P_LFE);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_OUTPUT], &PARAMS[P_OUTPUT], &state.shared.dirty_params[P_OUTPUT], gestures, P_OUTPUT);
-                core_gui::dirty_choice_row_g(ui, &state.shared.params[P_MONITOR], &PARAMS[P_MONITOR], &MONITOR_NAMES, &state.shared.dirty_params[P_MONITOR], gestures, P_MONITOR);
+            card(ui, "Place", |ui| ctl.knobs(ui, &[P_Z, P_SPREAD, P_DISTANCE, P_WIDTH]));
+            card(ui, "Out", |ui| {
+                ctl.knobs(ui, &[P_LFE, P_OUTPUT]);
+                ctl.chips_row(ui, P_MONITOR, &MONITOR_NAMES);
                 ui.label(egui::RichText::new("Monitor folds every speaker onto channels 1–2 — hear the placement on a stereo track; off for a surround bus.").color(core_gui::GREEN_DIM).small());
             });
         });

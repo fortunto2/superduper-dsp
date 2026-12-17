@@ -6,6 +6,7 @@ use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use std::collections::HashMap;
@@ -89,10 +90,6 @@ pub fn open_window<P: HasRawWindowHandle>(
 }
 
 
-fn gesture(s: &SharedParams) -> core_gui::GestureBridge<'_> {
-    core_gui::GestureBridge { begin: &s.gesture_begin, end: &s.gesture_end }
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum KeyFilter {
     All,
@@ -146,7 +143,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         let avail = ui.available_width();
         ui.horizontal_top(|ui| {
             ui.allocate_ui(egui::vec2(avail * 0.42, ui.available_height()), |ui| {
-                ui.vertical(|ui| draw_editor(ui, state));
+                egui::ScrollArea::vertical().id_salt("drum_editor").show(ui, |ui| draw_editor(ui, state));
             });
             ui.separator();
             ui.allocate_ui(egui::vec2(ui.available_width(), ui.available_height()), |ui| {
@@ -326,20 +323,17 @@ fn draw_editor(ui: &mut egui::Ui, state: &mut GuiState) {
         }
     }
     ui.add_space(4.0);
-    for o in 0..4 {
-        let i = voice_param_idx(v, o);
-        core_gui::dirty_param_row_g(ui, &s.params[i], &PARAMS[i], &s.dirty_params[i], gesture(&s), i);
-    }
+    let ctl = Ctl::new(&s.params, PARAMS, &s.dirty_params, &s.gesture_begin, &s.gesture_end);
+    card(ui, voice_name(v), |ui| {
+        ctl.knobs(ui, &[0, 1, 2, 3].map(|offset| voice_param_idx(v, offset)));
+    });
     egui::CollapsingHeader::new("Toms (GM 41 43 45 47 48 50)").default_open(false).show(ui, |ui| {
-        for i in P_TOM0..P_TOM0 + 4 {
-            core_gui::dirty_param_row_g(ui, &s.params[i], &PARAMS[i], &s.dirty_params[i], gesture(&s), i);
-        }
+        ctl.knobs(ui, &[P_TOM0, P_TOM0 + 1, P_TOM0 + 2, P_TOM0 + 3]);
     });
     egui::CollapsingHeader::new("Master").default_open(false).show(ui, |ui| {
-        core_gui::dirty_param_row_g(ui, &s.params[P_DRIVE], &PARAMS[P_DRIVE], &s.dirty_params[P_DRIVE], gesture(&s), P_DRIVE);
-        core_gui::dirty_param_row_g(ui, &s.params[P_MASTER], &PARAMS[P_MASTER], &s.dirty_params[P_MASTER], gesture(&s), P_MASTER);
-        core_gui::dirty_toggle_row_g(ui, &s.params[P_NOTE_OUT], &PARAMS[P_NOTE_OUT], &s.dirty_params[P_NOTE_OUT], gesture(&s), P_NOTE_OUT);
-        core_gui::dirty_choice_row_g(ui, &s.params[P_NOTE_MAP], &PARAMS[P_NOTE_MAP], &["Auto", "White Keys", "GM"], &s.dirty_params[P_NOTE_MAP], gesture(&s), P_NOTE_MAP);
+        ctl.knobs_lead(ui, 1, &[P_DRIVE, P_MASTER]);
+        ctl.toggle(ui, P_NOTE_OUT);
+        ctl.chips_row(ui, P_NOTE_MAP, &["Auto", "White Keys", "GM"]);
         ui.label(egui::RichText::new("Auto: GM (36 kick, 38 snare, 42/46 hats, 39 clap, six toms) + white keys C–A. Other notes go out to a chained synth.")
             .color(core_gui::GREEN_DIM).small());
     });

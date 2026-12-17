@@ -31,19 +31,18 @@ use clack_extensions::params::{
     ParamDisplayWriter, ParamInfoWriter, PluginAudioProcessorParams, PluginMainThreadParams,
     PluginParams,
 };
-use clack_common::stream::{InputStream, OutputStream};
-use clack_extensions::state::{PluginState, PluginStateImpl};
+use clack_extensions::state::PluginState;
 
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::plugin::features::*;
 use clack_plugin::prelude::*;
 use std::ffi::CStr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use parking_lot::Mutex;
-use superduper_dsp_sdk::clap_helpers::{output_slice, ParamDef};
-use superduper_dsp_sdk::{build_date, build_num, plugin_display_name, version_string};
+use superduper_dsp_sdk::clap_helpers::ParamDef;
+use superduper_dsp_sdk::{plugin_display_name, version_string};
 use superduper_synth_core::dsp_blocks::{AdsrParams, SvfMode};
 
 /// Map the P_FILTER_TYPE param value to the SVF mode the voice uses.

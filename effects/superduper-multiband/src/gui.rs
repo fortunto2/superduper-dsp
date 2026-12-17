@@ -5,13 +5,13 @@
 //! (`gui_spectrum`) → band tabs with Solo / Bypass → the selected band's
 //! dynamics → the bus key → global (band count, crossovers, mix, output).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
-use atomic_float::AtomicF32;
 use baseview::{PhySize, Size, WindowHandle, WindowOpenOptions, WindowScalePolicy};
 use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::dsp::{band_range, MAX_BANDS};
 use crate::presets::PRESETS;
@@ -87,12 +87,6 @@ pub fn open_window<P: HasRawWindowHandle>(parent: &P, shared: SharedParams, resi
     )
 }
 
-/// Slider row for param `i` with dirty + gesture plumbing.
-pub(crate) fn row(ui: &mut egui::Ui, sh: &crate::SharedParamsInner, i: usize) {
-    let g = core_gui::GestureBridge { begin: &sh.gesture_begin, end: &sh.gesture_end };
-    core_gui::dirty_param_row_g(ui, &sh.params[i], &PARAMS[i], &sh.dirty_params[i], g, i);
-}
-
 /// Store a param from the GUI the way the host must hear it: value, dirty,
 /// and a begin/end gesture pulse.
 pub(crate) fn set_param(sh: &crate::SharedParamsInner, i: usize, v: f32) {
@@ -119,9 +113,11 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         band_tabs(ui, state);
         ui.add_space(2.0);
 
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            band_section(ui, state);
-            core_gui::section(ui, "Key (bus track — one per instance)", |ui| {
+            band_section(ui, &ctl, state.selected_band);
+            card(ui, "Key (bus track — one per instance)", |ui| {
                 superduper_synth_core::mix_view::key_picker(ui, &state.shared.scope);
                 ui.label(
                     egui::RichText::new("Each band hears the key only in its own range. B<n> Key: 0 % = own signal, 100 % = the key alone.")
@@ -129,7 +125,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                         .small(),
                 );
             });
-            global_section(ui, &state.shared);
+            global_section(ui, sh, &ctl);
             help(ui);
         });
     });
@@ -163,18 +159,16 @@ fn band_tabs(ui: &mut egui::Ui, state: &mut GuiState) {
     });
 }
 
-fn band_section(ui: &mut egui::Ui, state: &GuiState) {
-    let sh = &state.shared;
-    let b = state.selected_band;
-    core_gui::section(ui, &format!("Band {}", b + 1), |ui| {
-        for f in [F_THRESHOLD, F_RATIO, F_KNEE, F_ATTACK, F_RELEASE, F_RANGE, F_MAKEUP, F_KEY] {
-            row(ui, sh, bp(b, f));
-        }
+fn band_section(ui: &mut egui::Ui, ctl: &Ctl<'_>, b: usize) {
+    card(ui, &format!("Band {}", b + 1), |ui| {
+        let fields = [F_THRESHOLD, F_RATIO, F_KNEE, F_ATTACK, F_RELEASE, F_RANGE, F_MAKEUP];
+        ctl.knobs_lead(ui, 2, &fields.map(|f| bp(b, f)));
+        ctl.slider(ui, bp(b, F_KEY));
     });
 }
 
-fn global_section(ui: &mut egui::Ui, sh: &crate::SharedParamsInner) {
-    core_gui::section(ui, "Global", |ui| {
+fn global_section(ui: &mut egui::Ui, sh: &crate::SharedParamsInner, ctl: &Ctl<'_>) {
+    card(ui, "Global", |ui| {
         ui.horizontal(|ui| {
             ui.add_sized([120.0, 18.0], egui::Label::new(egui::RichText::new("Bands").color(core_gui::GREEN).monospace()));
             let cur = sh.params[P_BANDS].load(Ordering::Relaxed).round() as usize;
@@ -187,27 +181,10 @@ fn global_section(ui: &mut egui::Ui, sh: &crate::SharedParamsInner) {
             }
         });
         let bands = sh.params[P_BANDS].load(Ordering::Relaxed).round() as usize;
-        for (c, &i) in P_XOVER.iter().enumerate().take(bands.saturating_sub(1)) {
-            log_hz_row(ui, &sh.params[i], &sh.dirty_params[i], &sh.gesture_begin[i], &sh.gesture_end[i], c);
-        }
-        row(ui, sh, P_MIX);
-        row(ui, sh, P_OUTPUT);
-    });
-}
-
-/// Crossover slider on a log axis (a linear 20 Hz – 20 kHz slider puts
-/// everything below 1 kHz in the first 5 %).
-fn log_hz_row(ui: &mut egui::Ui, atom: &AtomicF32, dirty: &AtomicBool, begin: &AtomicBool, end: &AtomicBool, c: usize) {
-    ui.horizontal(|ui| {
-        ui.add_sized([120.0, 18.0], egui::Label::new(egui::RichText::new(format!("Xover {}", c + 1)).color(core_gui::GREEN).monospace()));
-        let mut v = atom.load(Ordering::Relaxed);
-        let r = ui.add(egui::Slider::new(&mut v, 20.0..=20_000.0).logarithmic(true).suffix(" Hz").max_decimals(0));
-        if r.drag_started() { begin.store(true, Ordering::Relaxed); }
-        if r.changed() {
-            atom.store(v, Ordering::Relaxed);
-            dirty.store(true, Ordering::Relaxed);
-        }
-        if r.drag_stopped() { end.store(true, Ordering::Relaxed); }
+        // Ctl uses the logarithmic scale for these 20 Hz–20 kHz controls.
+        let crossovers = bands.saturating_sub(1).min(P_XOVER.len());
+        ctl.knobs(ui, &P_XOVER[..crossovers]);
+        ctl.knobs(ui, &[P_MIX, P_OUTPUT]);
     });
 }
 

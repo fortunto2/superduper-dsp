@@ -4,6 +4,7 @@ use baseview::{PhySize, Size, WindowHandle, WindowOpenOptions, WindowScalePolicy
 use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::{P_CURVE, P_DRIVE, P_MIX, P_OS, P_OUTPUT, P_TONE, P_TYPE, PARAMS, SharedParams};
@@ -86,43 +87,21 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         );
         core_gui::draw_spectrum_strip(ui, &state.shared.scope, sdsp_scope_rect, 48_000.0);
 
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Drive", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DRIVE], &PARAMS[P_DRIVE], &state.shared.dirty_params[P_DRIVE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_DRIVE);
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_TYPE],
-                    &PARAMS[P_TYPE],
-                    &CURVE_NAMES,
-                    &state.shared.dirty_params[P_TYPE],
-                    core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end },
-                    P_TYPE,
-                );
+            card(ui, "Drive", |ui| {
+                ctl.chips_row(ui, P_TYPE, &CURVE_NAMES);
                 // Inflate's own knob; the other curves ignore it.
-                if state.shared.params[P_TYPE].load(std::sync::atomic::Ordering::Relaxed).round() as u32 == 3 {
-                    core_gui::dirty_param_row_g(ui, &state.shared.params[P_CURVE], &PARAMS[P_CURVE], &state.shared.dirty_params[P_CURVE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_CURVE);
+                if ctl.get(P_TYPE).round() as u32 == 3 {
+                    ctl.knobs_lead(ui, 1, &[P_DRIVE, P_CURVE, P_TONE]);
+                } else {
+                    ctl.knobs_lead(ui, 1, &[P_DRIVE, P_TONE]);
                 }
             });
-
-            core_gui::section(ui, "Tone", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_TONE], &PARAMS[P_TONE], &state.shared.dirty_params[P_TONE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_TONE);
-            });
-
-            core_gui::section(ui, "Quality", |ui| {
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_OS],
-                    &PARAMS[P_OS],
-                    &OS_NAMES,
-                    &state.shared.dirty_params[P_OS],
-                    core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end },
-                    P_OS,
-                );
-            });
-
-            core_gui::section(ui, "Output", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_OUTPUT], &PARAMS[P_OUTPUT], &state.shared.dirty_params[P_OUTPUT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_OUTPUT);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MIX], &PARAMS[P_MIX], &state.shared.dirty_params[P_MIX], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MIX);
+            card(ui, "Quality · output", |ui| {
+                ctl.chips_row(ui, P_OS, &OS_NAMES);
+                ctl.knobs(ui, &[P_OUTPUT, P_MIX]);
             });
         });
     });

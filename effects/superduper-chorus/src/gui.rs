@@ -4,6 +4,7 @@ use baseview::{PhySize, Size, WindowHandle, WindowOpenOptions, WindowScalePolicy
 use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::{
@@ -80,22 +81,11 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         );
         core_gui::draw_spectrum_strip(ui, &state.shared.scope, sdsp_scope_rect, 48_000.0);
 
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Modulation", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_RATE], &PARAMS[P_RATE], &state.shared.dirty_params[P_RATE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_RATE);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DEPTH], &PARAMS[P_DEPTH], &state.shared.dirty_params[P_DEPTH], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_DEPTH);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_TIME], &PARAMS[P_TIME], &state.shared.dirty_params[P_TIME], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_TIME);
-            });
-            core_gui::section(ui, "Stereo", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_SPREAD], &PARAMS[P_SPREAD], &state.shared.dirty_params[P_SPREAD], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_SPREAD);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_WIDTH], &PARAMS[P_WIDTH], &state.shared.dirty_params[P_WIDTH], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_WIDTH);
-            });
-            core_gui::section(ui, "Feedback", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_FEEDBACK], &PARAMS[P_FEEDBACK], &state.shared.dirty_params[P_FEEDBACK], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_FEEDBACK);
-            });
-            core_gui::section(ui, "Output", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MIX], &PARAMS[P_MIX], &state.shared.dirty_params[P_MIX], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MIX);
-            });
+            card(ui, "Modulation", |ui| ctl.knobs_lead(ui, 2, &[P_RATE, P_DEPTH, P_TIME, P_FEEDBACK]));
+            card(ui, "Stereo · output", |ui| ctl.knobs(ui, &[P_SPREAD, P_WIDTH, P_MIX]));
         });
     });
 }

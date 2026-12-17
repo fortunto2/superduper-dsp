@@ -6,6 +6,7 @@ use raw_window_handle::HasRawWindowHandle;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::bank::pitch_to_note_name;
 use crate::{
@@ -142,6 +143,12 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 
         ui.add_space(6.0);
 
+        draw_sample_controls(ui, state);
+    });
+}
+
+fn draw_sample_controls(ui: &mut egui::Ui, state: &mut GuiState) {
+    egui::ScrollArea::vertical().show(ui, |ui| {
         // Sample picker — two-level (Pack → Sample). Library lock
         // is held briefly to snapshot entries; audio thread never
         // blocks on it.
@@ -432,107 +439,72 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 
         ui.add_space(8.0);
 
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Pitch", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_ROOT], &PARAMS[P_ROOT], &state.shared.dirty_params[P_ROOT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_ROOT);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_TUNE], &PARAMS[P_TUNE], &state.shared.dirty_params[P_TUNE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_TUNE);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_FINE], &PARAMS[P_FINE], &state.shared.dirty_params[P_FINE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_FINE);
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+            .with_display(|i, v| match i {
+                P_CUTOFF => {
+                    let hz = cutoff_units_to_hz(v);
+                    Some(if hz < 1000.0 { format!("{hz:.0} Hz") } else { format!("{:.2} kHz", hz / 1000.0) })
+                }
+                _ => None,
             });
-            core_gui::section(ui, "Trim", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_TRIM_START], &PARAMS[P_TRIM_START], &state.shared.dirty_params[P_TRIM_START], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_TRIM_START);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_TRIM_END], &PARAMS[P_TRIM_END], &state.shared.dirty_params[P_TRIM_END], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_TRIM_END);
-            });
-            core_gui::section(ui, "Loop", |ui| {
-                core_gui::dirty_toggle_row_g(ui, &state.shared.params[P_LOOP], &PARAMS[P_LOOP], &state.shared.dirty_params[P_LOOP], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_LOOP);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_LOOP_START], &PARAMS[P_LOOP_START], &state.shared.dirty_params[P_LOOP_START], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_LOOP_START);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_LOOP_END], &PARAMS[P_LOOP_END], &state.shared.dirty_params[P_LOOP_END], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_LOOP_END);
-            });
-            core_gui::section(ui, "Envelope", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_ATTACK], &PARAMS[P_ATTACK], &state.shared.dirty_params[P_ATTACK], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_ATTACK);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DECAY], &PARAMS[P_DECAY], &state.shared.dirty_params[P_DECAY], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_DECAY);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_SUSTAIN], &PARAMS[P_SUSTAIN], &state.shared.dirty_params[P_SUSTAIN], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_SUSTAIN);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_RELEASE], &PARAMS[P_RELEASE], &state.shared.dirty_params[P_RELEASE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_RELEASE);
-            });
-            core_gui::section(ui, "Filter", |ui| {
-                // Filter type as a 5-state selector with named options
-                // — easier to read than a numeric slider stepping 0..4.
-                const FILTER_NAMES: [&str; 5] = ["Off", "LP", "HP", "BP", "Notch"];
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_FILTER_TYPE],
-                    &PARAMS[P_FILTER_TYPE],
-                    &FILTER_NAMES,
-                    &state.shared.dirty_params[P_FILTER_TYPE],
-                    core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end },
-                    P_FILTER_TYPE,
-                );
-                let hz = cutoff_units_to_hz(state.shared.params[P_CUTOFF].load(Ordering::Relaxed));
-                let label = if hz < 1000.0 {
-                    format!("@ {:.0} Hz", hz)
-                } else {
-                    format!("@ {:.2} kHz", hz / 1000.0)
-                };
-                ui.label(egui::RichText::new(label).color(core_gui::GREEN_DIM).monospace().small());
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_CUTOFF], &PARAMS[P_CUTOFF], &state.shared.dirty_params[P_CUTOFF], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_CUTOFF);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_RESO], &PARAMS[P_RESO], &state.shared.dirty_params[P_RESO], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_RESO);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_ENV_CUTOFF], &PARAMS[P_ENV_CUTOFF], &state.shared.dirty_params[P_ENV_CUTOFF], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_ENV_CUTOFF);
-            });
-            core_gui::section(ui, "Velocity", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_VEL_AMP], &PARAMS[P_VEL_AMP], &state.shared.dirty_params[P_VEL_AMP], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_VEL_AMP);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_VEL_CUTOFF], &PARAMS[P_VEL_CUTOFF], &state.shared.dirty_params[P_VEL_CUTOFF], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_VEL_CUTOFF);
-            });
-            core_gui::section(ui, "Playback", |ui| {
-                core_gui::dirty_toggle_row_g(
-                    ui,
-                    &state.shared.params[P_REVERSE],
-                    &PARAMS[P_REVERSE],
-                    &state.shared.dirty_params[P_REVERSE],
-                    core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end },
-                    P_REVERSE,
-                );
-            });
-            core_gui::section(ui, "Output", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_OUTPUT], &PARAMS[P_OUTPUT], &state.shared.dirty_params[P_OUTPUT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_OUTPUT);
-            });
-            core_gui::help_block(
-                ui,
-                "sampler_help",
-                &[
-                    (
-                        "Sample folders",
-                        "Drop WAV files / packs into ~/Music/SuperDuper Samples/ or \
-                         ~/Music/Favorite 808s/. Recursive scan, max depth 4. Each \
-                         sub-folder shows up as a Pack in the dropdown. Free WAV \
-                         sources: Goldbaby Free Stuff, Hyperreal Music Machines \
-                         Roland archive (TR-808/909/606/707/Juno/SH-101).",
-                    ),
-                    (
-                        "Pitch",
-                        "Root note is auto-detected by YIN on import (or pick manually). \
-                         Tune / Fine offset the pitch in semitones / cents. Playback rate \
-                         is computed from `(MIDI note - Root) + Tune + Fine/100`.",
-                    ),
-                    (
-                        "Loop region",
-                        "Click + drag the green/orange markers on the waveform to set \
-                         Loop Start / Loop End. Loop toggle wraps playback inside the \
-                         region after the initial attack. Reverse plays the entire \
-                         sample backwards (loop region still respected).",
-                    ),
-                    (
-                        "Filter",
-                        "5-mode SVF: Off / LP / HP / BP / Notch. Cutoff in display Hz, \
-                         Resonance up to self-oscillation, Env Cutoff modulates from \
-                         the amp envelope so a `Vel→Cutoff` swell is one knob away.",
-                    ),
-                    (
-                        "Velocity",
-                        "Vel→Amp scales note loudness with MIDI velocity (1 = full, \
-                         0 = ignore). Combine with Vel→Cutoff for natural drum dynamics.",
-                    ),
-                ],
-            );
+        card(ui, "Pitch", |ui| ctl.knobs_lead(ui, 1, &[P_ROOT, P_TUNE, P_FINE]));
+        card(ui, "Trim", |ui| ctl.knobs(ui, &[P_TRIM_START, P_TRIM_END]));
+        card(ui, "Loop", |ui| {
+            ctl.toggle(ui, P_LOOP);
+            ctl.knobs(ui, &[P_LOOP_START, P_LOOP_END]);
         });
+        card(ui, "Envelope", |ui| ctl.knobs(ui, &[P_ATTACK, P_DECAY, P_SUSTAIN, P_RELEASE]));
+        card(ui, "Filter", |ui| {
+            // Filter type as a 5-state selector with named options
+            // — easier to read than a numeric slider stepping 0..4.
+            const FILTER_NAMES: [&str; 5] = ["Off", "LP", "HP", "BP", "Notch"];
+            ctl.chips_row(ui, P_FILTER_TYPE, &FILTER_NAMES);
+            ctl.knobs_lead(ui, 1, &[P_CUTOFF, P_RESO, P_ENV_CUTOFF]);
+        });
+        card(ui, "Velocity", |ui| ctl.knobs(ui, &[P_VEL_AMP, P_VEL_CUTOFF]));
+        card(ui, "Playback · output", |ui| {
+            ctl.toggle(ui, P_REVERSE);
+            ctl.knob(ui, P_OUTPUT);
+        });
+        core_gui::help_block(
+            ui,
+            "sampler_help",
+            &[
+                (
+                    "Sample folders",
+                    "Drop WAV files / packs into ~/Music/SuperDuper Samples/ or \
+                     ~/Music/Favorite 808s/. Recursive scan, max depth 4. Each \
+                     sub-folder shows up as a Pack in the dropdown. Free WAV \
+                     sources: Goldbaby Free Stuff, Hyperreal Music Machines \
+                     Roland archive (TR-808/909/606/707/Juno/SH-101).",
+                ),
+                (
+                    "Pitch",
+                    "Root note is auto-detected by YIN on import (or pick manually). \
+                     Tune / Fine offset the pitch in semitones / cents. Playback rate \
+                     is computed from `(MIDI note - Root) + Tune + Fine/100`.",
+                ),
+                (
+                    "Loop region",
+                    "Click + drag the green/orange markers on the waveform to set \
+                     Loop Start / Loop End. Loop toggle wraps playback inside the \
+                     region after the initial attack. Reverse plays the entire \
+                     sample backwards (loop region still respected).",
+                ),
+                (
+                    "Filter",
+                    "5-mode SVF: Off / LP / HP / BP / Notch. Cutoff in display Hz, \
+                     Resonance up to self-oscillation, Env Cutoff modulates from \
+                     the amp envelope so a `Vel→Cutoff` swell is one knob away.",
+                ),
+                (
+                    "Velocity",
+                    "Vel→Amp scales note loudness with MIDI velocity (1 = full, \
+                     0 = ignore). Combine with Vel→Cutoff for natural drum dynamics.",
+                ),
+            ],
+        );
     });
 }
 

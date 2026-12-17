@@ -5,6 +5,7 @@ use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering::Relaxed;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 use superduper_synth_core::scale;
 
 use crate::presets::PRESETS;
@@ -85,32 +86,24 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         draw_voices(ui, &state.shared);
         ui.add_space(6.0);
 
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Doubles", |ui| {
-                choice(ui, state, P_MODE, &MODE_NAMES);
-                param(ui, state, P_VOICES);
-                param(ui, state, P_TIMING);
-                param(ui, state, P_PITCH_VAR);
-                param(ui, state, P_FORMANT);
-                param(ui, state, P_SEED);
+            card(ui, "Doubles", |ui| {
+                ctl.chips_row(ui, P_MODE, &MODE_NAMES);
+                ctl.knobs_lead(ui, 1, &[P_VOICES, P_TIMING, P_PITCH_VAR, P_FORMANT, P_SEED]);
             });
             let names = state.scale_names.clone();
-            core_gui::section(ui, "Tuning (Tuned / Tuned Lead)", |ui| {
-                choice(ui, state, P_KEY, &scale::KEY_NAMES);
-                choice(ui, state, P_SCALE, &names);
-                param(ui, state, P_RETUNE);
+            card(ui, "Tuning (Tuned / Tuned Lead)", |ui| {
+                ctl.chips_row(ui, P_KEY, &scale::KEY_NAMES);
+                ctl.chips_row(ui, P_SCALE, &names);
+                ctl.knob_l(ui, P_RETUNE);
             });
-            core_gui::section(ui, "Output", |ui| {
-                param(ui, state, P_SPREAD);
-                param(ui, state, P_LEVEL);
-                param(ui, state, P_MIX);
-                param(ui, state, P_DRY);
-                param(ui, state, P_OUTPUT);
-            });
-            core_gui::section(ui, "Key (doubles swell with another track)", |ui| {
+            card(ui, "Output", |ui| ctl.knobs(ui, &[P_SPREAD, P_LEVEL, P_MIX, P_DRY, P_OUTPUT]));
+            card(ui, "Key (doubles swell with another track)", |ui| {
                 superduper_synth_core::mix_view::key_picker(ui, &state.shared.scope);
-                param(ui, state, P_KEY_OPEN);
-                param(ui, state, P_KEY_RANGE);
+                ctl.slider(ui, P_KEY_OPEN);
+                ctl.slider(ui, P_KEY_RANGE);
             });
             help(ui);
         });
@@ -214,29 +207,6 @@ fn help(ui: &mut egui::Ui) {
                  compensates. Mix 0 is the dry signal, bit for bit, that much late.",
             ),
         ],
-    );
-}
-
-fn param(ui: &mut egui::Ui, state: &GuiState, idx: usize) {
-    core_gui::dirty_param_row_g(
-        ui,
-        &state.shared.params[idx],
-        &PARAMS[idx],
-        &state.shared.dirty_params[idx],
-        core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end },
-        idx,
-    );
-}
-
-fn choice(ui: &mut egui::Ui, state: &GuiState, idx: usize, options: &[&str]) {
-    core_gui::dirty_choice_row_g(
-        ui,
-        &state.shared.params[idx],
-        &PARAMS[idx],
-        options,
-        &state.shared.dirty_params[idx],
-        core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end },
-        idx,
     );
 }
 

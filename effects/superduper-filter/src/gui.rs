@@ -3,9 +3,9 @@
 use baseview::{PhySize, Size, WindowHandle, WindowOpenOptions, WindowScalePolicy};
 use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
-use std::sync::atomic::Ordering;
 use superduper_synth_core::dsp_blocks::sync_division_label;
 use superduper_synth_core::gui as core_gui;
+use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::PRESETS;
 use crate::{
@@ -95,86 +95,43 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         );
         core_gui::draw_spectrum_strip(ui, &state.shared.scope, scope_rect, state.shared.scope.sample_rate.load(std::sync::atomic::Ordering::Relaxed));
 
+        let sh = &state.shared;
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+            .with_display(|i, v| match i {
+                P_CUTOFF => {
+                    let hz = cutoff_units_to_hz(v);
+                    Some(if hz < 1000.0 { format!("{hz:.0} Hz") } else { format!("{:.2} kHz", hz / 1000.0) })
+                }
+                P_LFO_DIV => Some(sync_division_label(v.round() as u32).to_string()),
+                _ => None,
+            });
         egui::ScrollArea::vertical().show(ui, |ui| {
-            core_gui::section(ui, "Filter", |ui| {
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_TYPE],
-                    &PARAMS[P_TYPE],
-                    &TYPE_NAMES,
-                    &state.shared.dirty_params[P_TYPE],
-                    core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end },
-                    P_TYPE,
-                );
-                // Live cutoff readout in Hz/kHz.
-                let hz = cutoff_units_to_hz(state.shared.params[P_CUTOFF].load(Ordering::Relaxed));
-                let label = if hz < 1000.0 {
-                    format!("@ {:.0} Hz", hz)
+            card(ui, "Filter", |ui| {
+                ctl.chips_row(ui, P_TYPE, &TYPE_NAMES);
+                ctl.knobs_lead(ui, 1, &[P_CUTOFF, P_RESO]);
+            });
+
+            card(ui, "Drive", |ui| {
+                ctl.chips_row(ui, P_DRV_TYPE, &DRV_NAMES);
+                ctl.knob_l(ui, P_DRIVE);
+            });
+
+            card(ui, "LFO", |ui| {
+                ctl.chips_row(ui, P_LFO_SHP, &SHAPE_NAMES);
+                ctl.toggle(ui, P_LFO_SYNC);
+                if ctl.get(P_LFO_SYNC) >= 0.5 {
+                    ctl.slider(ui, P_LFO_DIV);
+                    ctl.knob(ui, P_LFO_DPT);
                 } else {
-                    format!("@ {:.2} kHz", hz / 1000.0)
-                };
-                ui.label(egui::RichText::new(label).color(core_gui::GREEN_DIM).monospace().small());
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_CUTOFF], &PARAMS[P_CUTOFF], &state.shared.dirty_params[P_CUTOFF], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_CUTOFF);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_RESO], &PARAMS[P_RESO], &state.shared.dirty_params[P_RESO], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_RESO);
-            });
-
-            core_gui::section(ui, "Drive", |ui| {
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_DRV_TYPE],
-                    &PARAMS[P_DRV_TYPE],
-                    &DRV_NAMES,
-                    &state.shared.dirty_params[P_DRV_TYPE],
-                    core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end },
-                    P_DRV_TYPE,
-                );
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_DRIVE], &PARAMS[P_DRIVE], &state.shared.dirty_params[P_DRIVE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_DRIVE);
-            });
-
-            core_gui::section(ui, "LFO", |ui| {
-                core_gui::dirty_choice_row_g(
-                    ui,
-                    &state.shared.params[P_LFO_SHP],
-                    &PARAMS[P_LFO_SHP],
-                    &SHAPE_NAMES,
-                    &state.shared.dirty_params[P_LFO_SHP],
-                    core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end },
-                    P_LFO_SHP,
-                );
-                core_gui::dirty_toggle_row_g(
-                    ui,
-                    &state.shared.params[P_LFO_SYNC],
-                    &PARAMS[P_LFO_SYNC],
-                    &state.shared.dirty_params[P_LFO_SYNC],
-                    core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end },
-                    P_LFO_SYNC,
-                );
-                let sync_on = state.shared.params[P_LFO_SYNC].load(Ordering::Relaxed) >= 0.5;
-                if sync_on {
-                    let div = state.shared.params[P_LFO_DIV].load(Ordering::Relaxed).round() as u32;
-                    ui.label(egui::RichText::new(format!("Div: {}", sync_division_label(div)))
-                        .color(core_gui::GREEN_BRIGHT).monospace());
+                    ctl.knobs(ui, &[P_LFO_RATE, P_LFO_DPT]);
                 }
-                if sync_on {
-                    core_gui::dirty_param_row_g(ui, &state.shared.params[P_LFO_DIV], &PARAMS[P_LFO_DIV], &state.shared.dirty_params[P_LFO_DIV], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_LFO_DIV);
-                } else {
-                    core_gui::dirty_param_row_g(ui, &state.shared.params[P_LFO_RATE], &PARAMS[P_LFO_RATE], &state.shared.dirty_params[P_LFO_RATE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_LFO_RATE);
-                }
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_LFO_DPT], &PARAMS[P_LFO_DPT], &state.shared.dirty_params[P_LFO_DPT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_LFO_DPT);
             });
 
-            core_gui::section(ui, "Env Follow", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_ENV_DPT], &PARAMS[P_ENV_DPT], &state.shared.dirty_params[P_ENV_DPT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_ENV_DPT);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_ENV_ATK], &PARAMS[P_ENV_ATK], &state.shared.dirty_params[P_ENV_ATK], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_ENV_ATK);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_ENV_REL], &PARAMS[P_ENV_REL], &state.shared.dirty_params[P_ENV_REL], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_ENV_REL);
-            });
+            card(ui, "Env Follow", |ui| ctl.knobs(ui, &[P_ENV_DPT, P_ENV_ATK, P_ENV_REL]));
 
-            key_section(ui, state);
+            key_section(ui, state, &ctl);
 
-            core_gui::section(ui, "Output", |ui| {
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_OUTPUT], &PARAMS[P_OUTPUT], &state.shared.dirty_params[P_OUTPUT], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_OUTPUT);
-                core_gui::dirty_param_row_g(ui, &state.shared.params[P_MIX], &PARAMS[P_MIX], &state.shared.dirty_params[P_MIX], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_MIX);
-            });
+            card(ui, "Output", |ui| ctl.knobs(ui, &[P_OUTPUT, P_MIX]));
             core_gui::help_block(
                 ui,
                 "filter_help",
@@ -213,12 +170,12 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 }
 
 /// The bus-key section: picker + Key Mod / Key Range.
-fn key_section(ui: &mut egui::Ui, state: &GuiState) {
+fn key_section(ui: &mut egui::Ui, state: &GuiState, ctl: &Ctl<'_>) {
     // Bus key: move the cutoff while another track plays (a pad's
     // low-pass closes under the vocal). Slow — the key is 50–100 ms late.
-    core_gui::section(ui, "Key (move the cutoff with another track)", |ui| {
+    card(ui, "Key (move the cutoff with another track)", |ui| {
         superduper_synth_core::mix_view::key_picker(ui, &state.shared.scope);
-        core_gui::dirty_param_row_g(ui, &state.shared.params[P_KEY_MOD], &PARAMS[P_KEY_MOD], &state.shared.dirty_params[P_KEY_MOD], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_KEY_MOD);
-        core_gui::dirty_param_row_g(ui, &state.shared.params[P_KEY_RANGE], &PARAMS[P_KEY_RANGE], &state.shared.dirty_params[P_KEY_RANGE], core_gui::GestureBridge { begin: &state.shared.gesture_begin, end: &state.shared.gesture_end }, P_KEY_RANGE);
+        ctl.slider(ui, P_KEY_MOD);
+        ctl.slider(ui, P_KEY_RANGE);
     });
 }

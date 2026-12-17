@@ -172,18 +172,18 @@ pub fn learn_param_row(
     response.inner.context_menu(|ui| {
         if ui.button("MIDI Learn (assign next CC)").clicked() {
             learn.arm(param_idx);
-            ui.close_menu();
+            ui.close_kind(egui::UiKind::Menu);
         }
         if bound_cc.is_some() {
             if ui.button("Clear MIDI mapping").clicked() {
                 learn.clear_for_param(param_idx);
-                ui.close_menu();
+                ui.close_kind(egui::UiKind::Menu);
             }
         }
         if learning {
             if ui.button("Cancel learn").clicked() {
                 learn.cancel();
-                ui.close_menu();
+                ui.close_kind(egui::UiKind::Menu);
             }
         }
     });
@@ -252,18 +252,18 @@ pub fn learn_param_row_g(
     response.inner.context_menu(|ui| {
         if ui.button("MIDI Learn (assign next CC)").clicked() {
             learn.arm(param_idx);
-            ui.close_menu();
+            ui.close_kind(egui::UiKind::Menu);
         }
         if bound_cc.is_some() {
             if ui.button("Clear MIDI mapping").clicked() {
                 learn.clear_for_param(param_idx);
-                ui.close_menu();
+                ui.close_kind(egui::UiKind::Menu);
             }
         }
         if learning {
             if ui.button("Cancel learn").clicked() {
                 learn.cancel();
-                ui.close_menu();
+                ui.close_kind(egui::UiKind::Menu);
             }
         }
     });

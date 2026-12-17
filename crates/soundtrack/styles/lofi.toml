@@ -84,8 +84,9 @@ high = ["accomp", "counter"]
 instrument = "drum"
 kit = "Cassette808"
 preset = 6
-gain_db = -2.0
-fx = [{ plugin = "filter", params = { Type = 0.0, Cutoff = 7000.0, Reso = 0.1 } }]
+gain_db = -8.0
+# Filter uses a logarithmic 0..127 cutoff. Roll the hats off at 7 kHz.
+fx = [{ plugin = "filter", params = { Type = 0.0, Cutoff = 107.7, Reso = 0.1 } }]
 
 [palette.bass.any]
 instrument = "wave"
@@ -94,22 +95,22 @@ params = { Sub = 0.4, Cutoff = 500.0 }
 gain_db = -4.0
 fx = [{ plugin = "saturator", params = { Drive = 2.0, Mix = 0.3 } }]
 
-# a tape-warbled electric piano: piano through chorus, saturation and a closed filter
 [palette.harmony.any]
 instrument = "pad"
 preset = 10
 gain_db = -12.0
 fx = [{ plugin = "chorus", params = { Rate = 0.4, Depth = 0.5, Mix = 0.4 } }, { plugin = "reverb", params = { Size = 0.9, Decay = 0.6, Mix = 0.3 } }]
 
+# Tape-warbled piano with a 3.8 kHz accompaniment and a 4.5 kHz lead.
 [palette.accomp.any]
 instrument = "piano"
-gain_db = -5.0
-fx = [{ plugin = "chorus", params = { Rate = 0.5, Depth = 0.6, Mix = 0.45 } }, { plugin = "saturator", params = { Drive = 4.0, Mix = 0.4 } }, { plugin = "filter", params = { Type = 0.0, Cutoff = 3800.0, Reso = 0.1 } }]
+gain_db = -2.0
+fx = [{ plugin = "chorus", params = { Rate = 0.5, Depth = 0.6, Mix = 0.45 } }, { plugin = "saturator", params = { Drive = 4.0, Mix = 0.4 } }, { plugin = "filter", params = { Type = 0.0, Cutoff = 96.5, Reso = 0.1 } }]
 
 [palette.melody.any]
 instrument = "piano"
-gain_db = 1.0
-fx = [{ plugin = "chorus", params = { Rate = 0.5, Depth = 0.6, Mix = 0.45 } }, { plugin = "saturator", params = { Drive = 4.0, Mix = 0.4 } }, { plugin = "filter", params = { Type = 0.0, Cutoff = 4500.0, Reso = 0.1 } }, { plugin = "reverb", params = { Size = 0.8, Decay = 0.55, Mix = 0.25 } }]
+gain_db = 4.0
+fx = [{ plugin = "chorus", params = { Rate = 0.5, Depth = 0.6, Mix = 0.45 } }, { plugin = "saturator", params = { Drive = 4.0, Mix = 0.4 } }, { plugin = "filter", params = { Type = 0.0, Cutoff = 99.6, Reso = 0.1 } }, { plugin = "reverb", params = { Size = 0.8, Decay = 0.55, Mix = 0.25 } }]
 
 [palette.counter.any]
 instrument = "pad"

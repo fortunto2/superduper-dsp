@@ -75,12 +75,12 @@ fx = [{ plugin = "chorus", params = { Rate = 0.35, Depth = 0.5, Mix = 0.4 } }, {
 [palette.accomp.any]
 instrument = "piano"
 gain_db = -5.0
-fx = [{ plugin = "chorus", params = { Rate = 0.6, Depth = 0.5, Mix = 0.45 } }, { plugin = "saturator", params = { Drive = 5.0, Mix = 0.45 } }, { plugin = "filter", params = { Type = 0.0, Cutoff = 3500.0 } }]
+fx = [{ plugin = "chorus", params = { Rate = 0.6, Depth = 0.5, Mix = 0.45 } }, { plugin = "saturator", params = { Drive = 5.0, Mix = 0.45 } }, { plugin = "filter", params = { Type = 0.0, Cutoff = 95.0 } }]
 
 [palette.melody.any]
 instrument = "piano"
 gain_db = 1.0
-fx = [{ plugin = "chorus", params = { Rate = 0.6, Depth = 0.5, Mix = 0.45 } }, { plugin = "saturator", params = { Drive = 5.0, Mix = 0.45 } }, { plugin = "filter", params = { Type = 0.0, Cutoff = 4200.0 } }, { plugin = "delay", params = { Time = 450.0, Feedback = 0.25, Mix = 0.15 } }]
+fx = [{ plugin = "chorus", params = { Rate = 0.6, Depth = 0.5, Mix = 0.45 } }, { plugin = "saturator", params = { Drive = 5.0, Mix = 0.45 } }, { plugin = "filter", params = { Type = 0.0, Cutoff = 98.3 } }, { plugin = "delay", params = { Time = 450.0, Feedback = 0.25, Mix = 0.15 } }]
 
 [palette.counter.any]
 instrument = "pad"

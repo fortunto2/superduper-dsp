@@ -235,6 +235,35 @@ pub fn master_lufs(printout: &str) -> Option<f64> {
 
 /// Play `arr` in `st` into `out/`.
 pub fn render(arr: &Arrangement, st: &Style, out: &Path, bin: &Path) -> anyhow::Result<Rendered> {
+    let error = match render_once(arr, st, out, bin) {
+        Ok(rendered) => return Ok(rendered),
+        Err(error) => error,
+    };
+
+    // Kit Pack (Drum parameter 41) names a local sample library. Only retry
+    // that specific lookup failure. Rebuild both passes so the sidechain
+    // and the mix use the same factory drum sound, including on re-mix.
+    let message = error.to_string();
+    let mut fallback = st.clone();
+    let mut retry = false;
+    for voice in fallback.palette.values_mut().flat_map(|v| v.values_mut()) {
+        if let ("drum", Some(kit)) = (voice.instrument.as_str(), &voice.kit) {
+            if message.contains(&format!(
+                "co.superduperai.drum: param 41 does not understand \"{kit}\""
+            )) {
+                eprintln!("Drum pack {kit} unavailable, using the built-in drum preset");
+                voice.kit = None;
+                retry = true;
+            }
+        }
+    }
+    if !retry {
+        return Err(error);
+    }
+    render_once(arr, &fallback, out, bin)
+}
+
+fn render_once(arr: &Arrangement, st: &Style, out: &Path, bin: &Path) -> anyhow::Result<Rendered> {
     std::fs::create_dir_all(out)?;
     let out = out.canonicalize()?;
     let secs = sections(arr);
@@ -313,6 +342,12 @@ pub fn render(arr: &Arrangement, st: &Style, out: &Path, bin: &Path) -> anyhow::
             });
         }
     }
+
+    anyhow::ensure!(
+        !tracks.is_empty(),
+        "style «{}» has no palette voices for the notes in this arrangement",
+        st.name
+    );
 
     // the riser into the peak section and the impact on it
     let (riser, impact);

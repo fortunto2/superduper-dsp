@@ -34,13 +34,13 @@ streaming = later). Ground truth renderer: `sfizz_render` (scratchpad).
 
 ## Track 3 — drums in key (2026-10-20, in progress)
 - [x] Measured key-from-sound on 273 KSHMR kicks/toms (truth = name): loudest-slice YIN 18% exact; FFT peak of the tail 60-460 ms after the peak 66% exact / 83% ±1 st → used for unnamed samples
-- [ ] drumlib: drum_pitch_hz + key on every tonal sample (name wins), cache v2
-- [ ] Drum `Key` param (Off / C..B / Auto): kick + perc/tom pads retune to the song key (±6 st), browser sorts by shift
-- [ ] Auto = ~/.superduper-dsp/song-key (any tool/agent writes it) else the notes Drum passes through
+- [x] drumlib: drum_pitch_hz + key on every tonal sample (name wins), cache v2 (synth-core/src/drumlib.rs: drum_pitch_hz, CACHE_VERSION 2; checked 2026-12-18)
+- [x] Drum `Key` param (Off / C..B / Auto): kick + perc/tom pads retune to the song key (±6 st), browser sorts by shift
+- [x] Auto = ~/.superduper-dsp/song-key (any tool/agent writes it) else the notes Drum passes through
 
 ## Track 4 — smarter mixing (approved 2026-10-20, do in order)
 - [x] 1a. Bus core: sdk::bus (mmap, seqlock slots), publisher thread in all 31 plugins, track names, sdsp-bus CLI, EQ e2e test
-- [ ] 1b. Control region (song key, roles, targets) + gateway: MCP (rmcp, :7891) for agents, OSC for Max/phone
-- [ ] 1. (was) Inter-plugin bus: every SuperDuper plugin publishes its spectrum/level to a shared registry (cross-dylib → shared memory file), others read it with no routing
-- [ ] 2. Band-wise sidechain: Soothe gets a key input → cuts only the bands the key (vocal / kick) occupies, only while it sounds (Trackspacer-style)
+- [~] 1b. Control region (song key, roles, targets) + gateway: MCP (rmcp, :7891) for agents, OSC for Max/phone. MCP done as `sdsp-bus serve` (:7892, bus key + song key, tools/sdsp-bus/src/serve.rs); OSC not built
+- [x] 1. (was, superseded by 1a) Inter-plugin bus: every SuperDuper plugin publishes its spectrum/level to a shared registry (cross-dylib → shared memory file), others read it with no routing
+- [x] 2. (done as the bus key, docs/plan/bus-key.md: Soothe keyed spectral ducking) Band-wise sidechain: Soothe gets a key input → cuts only the bands the key (vocal / kick) occupies, only while it sounds (Trackspacer-style)
 - [ ] 3. Auto-mix as optimisation: sdsp-chain render → mixcheck vs reference → adjust levels/EQ/duck → repeat

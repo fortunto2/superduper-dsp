@@ -3,7 +3,7 @@
 **Track ID:** swiftf0-mobile_20260827
 **Spec:** [spec.md](./spec.md)
 **Created:** 2026-08-27
-**Status:** [ ] Not Started
+**Status:** [-] Parked 2026-12-18: no task started in 113 days; SwiftF0 reached the desktop path only (audio-to-midi model table, 39ed97d); revive from this plan when live2play needs neural pitch on the phone
 
 ## Overview
 

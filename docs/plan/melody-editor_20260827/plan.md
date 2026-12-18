@@ -3,7 +3,7 @@
 **Track ID:** melody-editor_20260827
 **Spec:** [spec.md](./spec.md)
 **Created:** 2026-08-27
-**Status:** [ ] Not Started
+**Status:** [-] Parked 2026-12-18: no task started in 113 days; note editing ships as the command line instead (sdsp-tune edit, 1e17a82); revive from this plan when a GUI is wanted
 
 ## Overview
 

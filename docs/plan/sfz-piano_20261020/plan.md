@@ -1,5 +1,7 @@
 # SuperDuper Piano — SFZ engine + plugin (2026-10-20)
 
+**Status:** [-] Parked 2026-12-19: engine, plugin, drums in key, bus and auto-mix shipped; left as follow-ups for when a need appears: more drum pads, kNN classifier, OSC gateway.
+
 Goal: own SFZ player. Engine in `synth-core::sfz` (shared with Sampler later),
 plugin `effects/superduper-piano`. Packs = any folder with `.sfz` under
 `~/Music/SFZ/` (drop a folder → appears in list). No samples in git.
@@ -43,4 +45,4 @@ streaming = later). Ground truth renderer: `sfizz_render` (scratchpad).
 - [~] 1b. Control region (song key, roles, targets) + gateway: MCP (rmcp, :7891) for agents, OSC for Max/phone. MCP done as `sdsp-bus serve` (:7892, bus key + song key, tools/sdsp-bus/src/serve.rs); OSC not built
 - [x] 1. (was, superseded by 1a) Inter-plugin bus: every SuperDuper plugin publishes its spectrum/level to a shared registry (cross-dylib → shared memory file), others read it with no routing
 - [x] 2. (done as the bus key, docs/plan/bus-key.md: Soothe keyed spectral ducking) Band-wise sidechain: Soothe gets a key input → cuts only the bands the key (vocal / kick) occupies, only while it sounds (Trackspacer-style)
-- [ ] 3. Auto-mix as optimisation: sdsp-chain render → mixcheck vs reference → adjust levels/EQ/duck → repeat
+- [x] 3. (built as tools/mixopt.py, 53dad8b: bounded Nelder-Mead over whitelisted params, loss = ref/masking/loudness via sdsp-chain) Auto-mix as optimisation: sdsp-chain render → mixcheck vs reference → adjust levels/EQ/duck → repeat

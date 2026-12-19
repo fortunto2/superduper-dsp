@@ -1,5 +1,5 @@
 //! Live displays on LCD glass — the "графики поинтереснее" half of the
-//! redesign (`_work/design/plugin-ui-redesign.html`, section 5).
+//! redesign (`docs/design/plugin-ui-redesign.html`, section 5).
 //!
 //! All of it is GUI-thread painting from data plugins already publish (the
 //! `LiveScope` ring, meter atomics): no textures, no shaders, nothing new on

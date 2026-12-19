@@ -509,7 +509,7 @@ in their display name. Released for macOS arm64 + Windows x64 via CI.
   live `synth_core::displays`. EQ, Reverb (decay waterfall), Compressor (GR
   history) and Pad (scope + envelope) are fully on `ui_kit::Ctl` knobs; the
   rest keep their old rows, restyled through the shared helpers — move them to
-  `Ctl` one by one. Concept: `_work/design/plugin-ui-redesign.html`; headless
+  `Ctl` one by one. Concept: `docs/design/plugin-ui-redesign.html`; headless
   render: `tools/ui-gallery`.
 
 - **Preset selector param** (Wave/Drum/Kubyz/Pad/Wind/Sampler/Formant/

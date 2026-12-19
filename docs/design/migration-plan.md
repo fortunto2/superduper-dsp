@@ -2,7 +2,7 @@
 
 Estimate only, written 2026-12-02 from reading the code (no builds). Branch
 `fortunto2/dsp-ui-redesign`, rebased on main `8a6b5cb`. Concept:
-`_work/design/plugin-ui-redesign.html`.
+`docs/design/plugin-ui-redesign.html`.
 
 ## Total
 

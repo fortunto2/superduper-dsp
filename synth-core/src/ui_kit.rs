@@ -3,7 +3,7 @@
 //! knob, switch, chips, slider row — bundled behind [`Ctl`] so a control is
 //! `ctl.knob(ui, P_DECAY)` instead of a 230-character call.
 //!
-//! The design is `_work/design/plugin-ui-redesign.html` (v2, "green"): the old
+//! The design is `docs/design/plugin-ui-redesign.html` (v2, "green"): the old
 //! phosphor-green palette stays the character, dressed as hardware — bevelled
 //! panels, black LCD readouts in the VT323 pixel font, segmented meters.
 //! Family colour is a tint for the title LED only. Token names match the

@@ -40,6 +40,16 @@ fn ambient_generates_audio_without_midi() {
         |_| TS, |_| (), &entry, c"co.superduperai.ambient", &host_info,
     ).expect("instantiate");
 
+    use clack_extensions::note_ports::{NoteDialect, NoteDialects, NotePortInfoBuffer, PluginNotePorts};
+    let mut handle = plugin.plugin_handle();
+    let notes = handle.get_extension::<PluginNotePorts>().unwrap();
+    assert_eq!(notes.count(&mut handle, true), 1);
+    assert_eq!(notes.count(&mut handle, false), 0);
+    let mut buffer = NotePortInfoBuffer::new();
+    let input = notes.get(&mut handle, 0, true, &mut buffer).unwrap();
+    assert_eq!(input.supported_dialects, NoteDialects::CLAP | NoteDialects::MIDI);
+    assert_eq!(input.preferred_dialect, Some(NoteDialect::Clap));
+
     const SR: f32 = 48_000.0;
     const BLOCK: u32 = 256;
     const SECONDS: f32 = 4.0;

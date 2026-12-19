@@ -160,26 +160,18 @@ impl<'a> clack_plugin::plugin::PluginShared<'a> for PluginShared {}
 // ---------------------------------------------------------------------------
 // 4× FIR upsampler — stencil for inter-sample peak detection.
 //
-// The 16-tap version this replaces under-read real programme material badly:
-// a master limited to a -1.0 dBTP ceiling measured -0.45 dBTP at 4× in an
-// outside meter, and at a -2.0 ceiling it still read +0.6. Four taps per
-// phase cannot resolve an inter-sample peak. This is a Kaiser(7.0) windowed
-// sinc, 12 taps per phase (48 total, the length ITU-R BS.1770-4 uses for
-// its true-peak meter), each phase summing to 1.0 so a DC-ish block is
-// reported at its own level.
-// ---------------------------------------------------------------------------
-
-const OS_TAPS_PER_PHASE: usize = 12;
-const OS_FACTOR: usize = 4;
-
-/// Polyphase coefficients: `firwin(48, 1/4, kaiser(8.6)) * 4`, split
-/// (48 taps total = 12 per phase; regenerate with scripts/gen_os_coefs.py).
-/// `h[p::4]`. Regenerate with scripts/gen_os_coefs.py if the length changes.
-const OS_COEFS: [[f32; OS_TAPS_PER_PHASE]; OS_FACTOR] = [
-    [-0.000028,  0.000759, -0.004308,  0.015138, -0.042601,  0.127212,  0.972679, -0.093239,  0.033204, -0.011378,  0.002962, -0.000427],
-    [-0.000226,  0.003029, -0.014704,  0.047952, -0.132075,  0.449420,  0.771366, -0.170898,  0.062237, -0.020300,  0.004752, -0.000525],
-    [-0.000525,  0.004752, -0.020300,  0.062237, -0.170898,  0.771366,  0.449420, -0.132075,  0.047952, -0.014704,  0.003029, -0.000226],
-    [-0.000427,  0.002962, -0.011378,  0.033204, -0.093239,  0.972679,  0.127212, -0.042601,  0.015138, -0.004308,  0.000759, -0.000028],
+// The old half-phase grid missed raw samples and under-read bright attacks.
+// Check the raw sample plus quarter phases at both 0.92 Nyquist (meter
+// bandwidth) and full bandwidth. Either interpolation can peak higher.
+// Generated with python3 scripts/gen_os_coefs.py 24.
+const OS_TAPS_PER_PHASE: usize = 24;
+const OS_COEFS: [[f32; OS_TAPS_PER_PHASE]; 6] = [
+    [0.00014202, -0.00031773, 0.00022084, 0.00076275, -0.00358917, 0.00949811, -0.01989552, 0.03629683, -0.06064439, 0.09699505, -0.15967527, 0.34657251, 0.84074361, -0.11159415, 0.02751081, 0.00241555, -0.01374539, 0.01611151, -0.01404430, 0.01026876, -0.00644869, 0.00344044, -0.00149266, 0.00046846],
+    [0.00036234, -0.00105906, 0.00208191, -0.00307576, 0.00321569, -0.00110325, -0.00529451, 0.01879800, -0.04375765, 0.08935895, -0.18751091, 0.62798425, 0.62798425, -0.18751091, 0.08935895, -0.04375765, 0.01879800, -0.00529451, -0.00110325, 0.00321569, -0.00307576, 0.00208191, -0.00105906, 0.00036234],
+    [0.00046846, -0.00149266, 0.00344044, -0.00644869, 0.01026876, -0.01404430, 0.01611151, -0.01374539, 0.00241555, 0.02751081, -0.11159415, 0.84074361, 0.34657251, -0.15967527, 0.09699505, -0.06064439, 0.03629683, -0.01989552, 0.00949811, -0.00358917, 0.00076275, 0.00022084, -0.00031773, 0.00014202],
+    [-0.00017869, 0.00066337, -0.00165962, 0.00344839, -0.00639157, 0.01095994, -0.01780772, 0.02797097, -0.04342463, 0.06890437, -0.12002413, 0.29635467, 0.89913053, -0.17384417, 0.08919225, -0.05438800, 0.03484433, -0.02238456, 0.01404690, -0.00843744, 0.00474934, -0.00243441, 0.00108171, -0.00037184],
+    [-0.00037418, 0.00120883, -0.00285662, 0.00574152, -0.01040856, 0.01757437, -0.02826172, 0.04415972, -0.06866334, 0.11047900, -0.20171923, 0.63312020, 0.63312020, -0.20171923, 0.11047900, -0.06866334, 0.04415972, -0.02826172, 0.01757437, -0.01040856, 0.00574152, -0.00285662, 0.00120883, -0.00037418],
+    [-0.00037184, 0.00108171, -0.00243441, 0.00474934, -0.00843744, 0.01404690, -0.02238456, 0.03484433, -0.05438800, 0.08919225, -0.17384417, 0.89913053, 0.29635467, -0.12002413, 0.06890437, -0.04342463, 0.02797097, -0.01780772, 0.01095994, -0.00639157, 0.00344839, -0.00165962, 0.00066337, -0.00017869],
 ];
 
 // ---------------------------------------------------------------------------
@@ -201,14 +193,13 @@ const OS_COEFS: [[f32; OS_TAPS_PER_PHASE]; OS_FACTOR] = [
 /// the model shows 32 is already enough, longer only softens the curve.
 const LIM_WIN: usize = 64;
 const LIM_HALF: usize = LIM_WIN / 2;
-/// Detector group delay: the oversampler reports a sample (taps_per_phase-1)/2
-/// back, and the minimum spans LIM_WIN more.
-const LIM_DELAY: usize = DET_DELAY + LIM_WIN;
-/// The oversampled detector's group delay. With True Peak off the plain
-/// |x| detector reads the input this much late too, so both modes line the
-/// gain window up with the audio (review 2026-12-02: without it a +6 dB
-/// overshoot slipped ~0.2 dB past the window into the hard clamp).
+/// The three fractional phases span samples DET_DELAY and DET_DELAY + 1 back.
 const DET_DELAY: usize = (OS_TAPS_PER_PHASE - 1) / 2;
+/// A request holds the minimum for steps 0..=63. Both 32-point averages
+/// therefore fully include it at steps 62 and 63, one per bracketing sample.
+const LIM_DELAY: usize = DET_DELAY + LIM_WIN - 1;
+/// DelayLine advances its cursor on write, so read_int(1) returns the sample just written.
+const READ_AFTER_WRITE: usize = LIM_DELAY + 1;
 
 struct GainSmoother {
     req: [f32; LIM_WIN],
@@ -296,7 +287,10 @@ impl Upsampler4x {
             if mag > max { max = mag; }
         }
         self.write = (self.write + 1) % len;
-        max
+        // Independent 4x metering read up to 0.074 dB higher on drum
+        // attacks. Reserve 0.1 dB only for reconstructed peaks.
+        let raw = self.history[(w + len - DET_DELAY) % len].abs();
+        raw.max(max * 1.011_579_5)
     }
 }
 
@@ -350,14 +344,14 @@ impl PluginAudioProcessor<'_> {
             let x = if i.is_finite() { *i } else { 0.0 };
             self.upsampler_l.peak(x);
             self.look_l.write(x);
-            *o = self.look_l.read_int(LIM_DELAY);
+            *o = self.look_l.read_int(READ_AFTER_WRITE);
         }
         if let Some((r_read, r_write)) = r {
             for (i, o) in r_read.iter().zip(r_write.iter_mut()) {
                 let x = if i.is_finite() { *i } else { 0.0 };
                 self.upsampler_r.peak(x);
                 self.look_r.write(x);
-                *o = self.look_r.read_int(LIM_DELAY);
+                *o = self.look_r.read_int(READ_AFTER_WRITE);
             }
         }
         for _ in 0..l_read.len() {
@@ -489,7 +483,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                     // knob is inert: moving the signal by it would misalign
                     // gain and audio.)
                     self.look_l.write(x);
-                    let delayed = self.look_l.read_int(LIM_DELAY);
+                    let delayed = self.look_l.read_int(READ_AFTER_WRITE);
                     let mut out = (delayed * g).max(-ceiling_lin).min(ceiling_lin);
                     if dither_amp > 0.0 {
                         out += self.tpdf() * dither_amp;
@@ -533,8 +527,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 // and audio.)
                 self.look_l.write(xl);
                 self.look_r.write(xr);
-                let delayed_l = self.look_l.read_int(LIM_DELAY);
-                let delayed_r = self.look_r.read_int(LIM_DELAY);
+                let delayed_l = self.look_l.read_int(READ_AFTER_WRITE);
+                let delayed_r = self.look_r.read_int(READ_AFTER_WRITE);
                 let mut out_l = (delayed_l * g).max(-ceiling_lin).min(ceiling_lin);
                 let mut out_r = (delayed_r * g).max(-ceiling_lin).min(ceiling_lin);
                 if dither_amp > 0.0 {

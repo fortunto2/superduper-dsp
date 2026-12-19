@@ -43,6 +43,12 @@ pub fn chain_bin() -> PathBuf {
     PathBuf::from("sdsp-chain")
 }
 
+/// A path as the inside of a TOML basic string. Windows paths carry backslashes
+/// (and `\\?\` verbatim prefixes), which TOML reads as escapes unless doubled.
+fn toml_str(p: &Path) -> String {
+    p.display().to_string().replace('\\', "\\\\").replace('"', "\\\"")
+}
+
 fn fmt_params(p: &BTreeMap<String, f64>) -> String {
     let inner: Vec<String> = p.iter().map(|(k, v)| format!("\"{k}\" = {v}")).collect();
     format!("{{ {} }}", inner.join(", "))
@@ -51,7 +57,7 @@ fn fmt_params(p: &BTreeMap<String, f64>) -> String {
 fn stage_toml(s: &Stage, sidechain: Option<&Path>) -> String {
     let mut t = format!("  [[track.stage]]\n  plugin = \"{}\"\n", s.plugin);
     if let Some(sc) = sidechain {
-        let _ = writeln!(t, "  sidechain = \"{}\"", sc.display());
+        let _ = writeln!(t, "  sidechain = \"{}\"", toml_str(sc));
     } else if matches!(
         s.plugin.as_str(),
         "compressor" | "reverb" | "supermass" | "delay" | "formant"
@@ -414,7 +420,7 @@ fn render_once(arr: &Arrangement, st: &Style, out: &Path, bin: &Path) -> anyhow:
         };
         let toml = format!(
             "sample_rate = 48000\ntail_s = 0.5\nout = \"{}\"\n\n{}",
-            kick.display(),
+            toml_str(&kick),
             track_toml(&k, None, &secs, 0.0)
         );
         let p = out.join("kick.toml");
@@ -452,7 +458,7 @@ fn render_once(arr: &Arrangement, st: &Style, out: &Path, bin: &Path) -> anyhow:
             "# {}\n# soundtrack render, style {} — edit and run `sdsp-chain song.toml` to re-mix\nsample_rate = 48000\ntail_s = 3.0\nout = \"{}\"\n\n",
             arr.title,
             st.name,
-            wav.display()
+            toml_str(&wav)
         );
         for t in &tracks {
             s += &track_toml(t, pump, &secs, glide);
@@ -495,4 +501,17 @@ fn render_once(arr: &Arrangement, st: &Style, out: &Path, bin: &Path) -> anyhow:
         lufs,
         tracks: names,
     })
+}
+
+#[cfg(test)]
+mod toml_str_tests {
+    use super::*;
+
+    #[test]
+    fn windows_path_survives_toml() {
+        let p = Path::new(r"\\?\C:\Users\kid\Temp\lv\kick.wav");
+        let doc = format!("out = \"{}\"\n", toml_str(p));
+        let v: toml::Value = toml::from_str(&doc).expect("valid TOML");
+        assert_eq!(v["out"].as_str(), Some(r"\\?\C:\Users\kid\Temp\lv\kick.wav"));
+    }
 }

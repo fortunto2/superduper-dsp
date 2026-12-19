@@ -1,6 +1,6 @@
 # SuperDuper DSP: agent skills
 
-Nine skills that teach an AI agent to make music with [SuperDuper DSP](https://github.com/fortunto2/superduper-dsp),
+Eleven skills that teach an AI agent to make music with [SuperDuper DSP](https://github.com/fortunto2/superduper-dsp),
 an open-source suite of CLAP audio plugins written in Rust. They cover mixing and mastering by measurement,
 songs built in REAPER on the suite's instruments, headless plugin chains, audio to MIDI, mashups, reference
 teardowns and vocal chains, and the checklist for writing a new plugin.
@@ -23,6 +23,8 @@ scripts. Two skills also need REAPER and a REAPER MCP server. Each skill checks 
 | `mic-compare` | Compare two microphones or takes by frequency response, noise floor, SNR and plosives. |
 | `sdsp-mash` | Mashups and multi-verse cyphers with the `sdsp-mash` CLI. |
 | `superduper-plugin` | Scaffold and build a new CLAP plugin inside a checkout of the repository. |
+| `soundtrack` | Music for a film, an ad or a reel from one theme, and the cut plan from the music, with the `soundtrack` CLI. |
+| `game-audio` | Game music and sound: seamless loops for menu and levels, stings, SFX shaped from a sample pack, loudness checks, import into Roblox or Unreal. |
 
 ## Install
 

@@ -13,7 +13,7 @@ theme, factory presets, sidechain ducking, automation write, MIDI CC
 [**Download the latest release**](https://github.com/fortunto2/superduper-dsp/releases/latest)
 · [Install instructions](INSTALL.md) · [Project notes](CLAUDE.md)
 
-**Agent skills.** Nine skills for Claude Code that mix and master by measurement, build songs in REAPER on these instruments,
+**Agent skills.** Eleven skills for Claude Code that write music and game audio, mix and master by measurement, build songs in REAPER on these instruments,
 render plugin chains headlessly, turn audio into MIDI, and more. They install as a plugin:
 
 ```bash

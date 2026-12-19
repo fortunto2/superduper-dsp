@@ -17,6 +17,10 @@ pub mod presets;
 
 use atomic_float::AtomicF32;
 use clack_common::utils::ClapId;
+use clack_extensions::audio_ports_config::{
+    AudioPortConfigWriter, AudioPortsConfiguration, MainPortInfo, PluginAudioPortsConfig,
+    PluginAudioPortsConfigImpl,
+};
 use clack_extensions::audio_ports::{
     AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts, PluginAudioPortsImpl,
 };
@@ -144,6 +148,7 @@ pub fn placement(shared: &SharedParamsInner, stereo_in: bool) -> Placement {
 }
 
 pub struct PluginMainThread<'a> {
+    multichannel: bool,
     track_watch: superduper_synth_core::gui::TrackInfoWatch<'a>,
     shared: &'a PluginShared,
     gui_handle: Option<baseview::WindowHandle>,
@@ -228,7 +233,7 @@ impl<'a> PluginAudioProcessor<'a> {
             }
             let (fl, fr) = mix.iter().enumerate().take(active).fold((0.0, 0.0), |acc, (c, v)| (acc.0 + v * fold[c].0, acc.1 + v * fold[c].1));
             shared.scope.push(0.5 * (fl + fr));
-            if p.monitor {
+            if p.monitor || outs[2].is_none() {
                 mix.fill(0.0);
                 mix[0] = fl;
                 mix[1] = fr;
@@ -274,7 +279,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // Pushes its own samples: flush their key frames when this drops.
         let _block_end = shared.scope.block_end();
 
-        // The main port pairs a 2-channel input with a 12-channel output:
+        // The main port pairs a 2-channel input with a stereo or 12-channel output:
         // channels 0–1 come as input+output pairs (or one in-place buffer),
         // 2–11 as output-only. Copy the input first — an in-place buffer is
         // overwritten by the first output written.
@@ -317,16 +322,45 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
     }
 }
 
+impl PluginAudioPortsConfigImpl for PluginMainThread<'_> {
+    fn count(&mut self) -> u32 { 2 }
+
+    fn get(&mut self, index: u32, writer: &mut AudioPortConfigWriter) {
+        if index > 1 { return; }
+        let stereo = || MainPortInfo { channel_count: 2, port_type: Some(AudioPortType::STEREO) };
+        writer.write(&AudioPortsConfiguration {
+            id: ClapId::new(index),
+            name: if index == 0 { b"Stereo" } else { b"12 speakers" },
+            input_port_count: 1,
+            output_port_count: 1,
+            main_input: Some(stereo()),
+            main_output: Some(if index == 0 { stereo() } else {
+                MainPortInfo { channel_count: MAX_OUT as u32, port_type: None }
+            }),
+        });
+    }
+
+    fn select(&mut self, id: ClapId) -> Result<(), PluginError> {
+        self.multichannel = match id.get() {
+            0 => false,
+            1 => true,
+            _ => return Err(PluginError::Message("Unknown audio port configuration")),
+        };
+        Ok(())
+    }
+}
+
 impl PluginAudioPortsImpl for PluginMainThread<'_> {
     fn count(&mut self, _is_input: bool) -> u32 { 1 }
     fn get(&mut self, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
         if index != 0 { return; }
+        let stereo = is_input || !self.multichannel;
         writer.set(&AudioPortInfo {
             id: ClapId::new(0),
             name: if is_input { b"Input" } else { b"Speakers" },
-            channel_count: if is_input { 2 } else { MAX_OUT as u32 },
+            channel_count: if stereo { 2 } else { MAX_OUT as u32 },
             flags: AudioPortFlags::IS_MAIN,
-            port_type: if is_input { Some(AudioPortType::STEREO) } else { None },
+            port_type: if stereo { Some(AudioPortType::STEREO) } else { None },
             in_place_pair: None,
         });
     }
@@ -429,6 +463,7 @@ impl Plugin for SuperDuperSpace {
     fn declare_extensions(builder: &mut PluginExtensions<Self>, _: Option<&Self::Shared<'_>>) {
         builder
             .register::<PluginAudioPorts>()
+            .register::<PluginAudioPortsConfig>()
             .register::<PluginParams>()
             .register::<PluginState>()
             .register::<clack_extensions::gui::PluginGui>()
@@ -459,7 +494,7 @@ impl DefaultPluginFactory for SuperDuperSpace {
     }
     fn new_main_thread<'a>(host: HostMainThreadHandle<'a>, shared: &'a PluginShared) -> Result<PluginMainThread<'a>, PluginError> {
         let track_watch = superduper_synth_core::gui::TrackInfoWatch::new(host, &shared.scope);
-        Ok(PluginMainThread { track_watch, shared, gui_handle: None, gui_resize: gui::new_resize_bridge() })
+        Ok(PluginMainThread { multichannel: false, track_watch, shared, gui_handle: None, gui_resize: gui::new_resize_bridge() })
     }
 }
 

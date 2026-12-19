@@ -23,9 +23,9 @@ smoothed, so a move never clicks. No latency.
 
 Stereo (L −30°, R +30°) · Quad (±45°, ±135°) · 5.1 (L R C LFE Ls ±110°) ·
 7.1 (Ls ±90°, Lb ±150°) · 7.1.4 (+ Tfl Tfr ±45°, Tbl Tbr ±135° overhead).
-The output port is always 12 channels wide; a smaller layout leaves the rest
-silent. On a REAPER track set the track channel count to 12 (or 8 for 7.1)
-and route the channels to your surround bus.
+The default stereo output folds every layout onto channels 1–2 automatically.
+In hosts supporting CLAP audio-ports-config, select **12 speakers** and turn
+Monitor off to route individual speakers. Smaller layouts leave unused channels silent.
 
 ## Parameters
 

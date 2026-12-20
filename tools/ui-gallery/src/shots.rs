@@ -85,7 +85,7 @@ fn render(dir: &Path, name: &str) -> Result<(), String> {
             } else {
                 dry
             };
-            (w.push)(wet, dry);
+            (w.push)(wet, dry, None);
         }
         harness.step();
     }

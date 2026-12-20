@@ -8,7 +8,7 @@
 //! `synth_core::{ui_kit, preset_bar, displays}` on a fake parameter table,
 //! fed a synthetic signal for 90 frames so peaks, trails and history fill.
 //!
-//!     cargo run --release -- film <plugin> <recipe.toml> <rendered.wav> <out_dir> [fps]
+//!     cargo run --release -- film <plugin> <recipe.toml> <rendered.wav> <out_dir> [fps] [dry.wav] [--key key.wav]
 //!
 //! renders a plugin's own window at work, frame by frame (`film.rs`).
 //!

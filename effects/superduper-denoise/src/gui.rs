@@ -71,6 +71,27 @@ pub fn open_window<P: HasRawWindowHandle>(
     )
 }
 
+/// The window's contents without a window, for a film of the plugin at work
+/// (`tools/ui-gallery film`): the same `draw` the editor runs, on a context the caller owns.
+pub struct Headless(GuiState);
+
+impl Headless {
+    pub fn new(shared: SharedParams) -> Self {
+        let (w, h) = (DEFAULT_WIDTH, DEFAULT_HEIGHT);
+        Self(GuiState {
+            shared,
+            resize: new_resize_bridge(),
+            applied_size: (w, h),
+            selected_preset: Some(0),
+            bar: None,
+            preset_names: PRESETS.iter().map(|p| p.name).collect(),
+        })
+    }
+    pub fn size() -> (u32, u32) { (DEFAULT_WIDTH, DEFAULT_HEIGHT) }
+    pub fn style(ctx: &egui::Context) { core_gui::install_default_style(ctx) }
+    pub fn draw(&mut self, ctx: &egui::Context) { draw(ctx, &mut self.0) }
+}
+
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     egui::CentralPanel::default().show(ctx, |ui| {
         if let Some(i) = superduper_synth_core::preset_bar::header_compat(ui, Some(&state.shared.scope), "SuperDuper Denoise", env!("SDSP_BUILD_NUM"), &mut state.bar, &state.preset_names, &mut state.selected_preset, superduper_synth_core::preset_bar::PresetIo { params: &state.shared.params, defs: PARAMS, dirty: &state.shared.dirty_params, ab: &state.shared.ab_snapshot, bypass: &state.shared.bypass, ignore: &[] }) {

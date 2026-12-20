@@ -7,6 +7,12 @@
 //! switches, chips, sliders, segmented meters — every piece of
 //! `synth_core::{ui_kit, preset_bar, displays}` on a fake parameter table,
 //! fed a synthetic signal for 90 frames so peaks, trails and history fill.
+//!
+//!     cargo run --release -- film <plugin> <recipe.toml> <rendered.wav> <out_dir> [fps]
+//!
+//! renders a plugin's own window at work, frame by frame (`film.rs`).
+
+mod film;
 
 use std::sync::atomic::AtomicBool;
 
@@ -110,6 +116,16 @@ fn draw(ui: &mut egui::Ui, st: &mut State) {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("film") {
+        std::env::set_var("HOME", std::env::temp_dir().join("sdsp-ui-gallery"));
+        ui_kit::set_theme(Theme::Dark);
+        if let Err(e) = film::run(&args[1..]) {
+            eprintln!("ui-gallery film: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let out = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| ".".into()));
     std::fs::create_dir_all(&out).expect("out dir");
     // The theme switch persists to ~/.superduper-dsp/ui.json: keep the real one untouched.

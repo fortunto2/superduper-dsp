@@ -1,0 +1,192 @@
+//! `ui-gallery film <plugin> <recipe.toml> <rendered.wav> <out_dir> [fps]`: the plugin's own
+//! window, frame by frame, at work on a render — the "capture" door for a plugin's promo film.
+//!
+//! The recipe is the sdsp-chain TOML that made `rendered.wav`: the window takes its stage's
+//! `params` and follows its `automate` breakpoints (the same `[[seconds, value]]` notation,
+//! linear, clamped), so a knob turns on screen exactly as it turned in the render, and the
+//! window's analyzer is fed that render's samples at the frame's time. Writes
+//! `frame-00000.png`… and `film.json` (`{fps, frames, seconds, width, height}`).
+
+use std::path::Path;
+use std::sync::atomic::Ordering;
+
+use egui_kittest::Harness;
+use superduper_dsp_sdk::clap_helpers::ParamDef;
+use superduper_synth_core::wav::parse_wav_file;
+
+/// One plugin as the film sees it: its param table, where its values live, its scope, its window.
+struct Window {
+    defs: &'static [ParamDef],
+    set: Box<dyn Fn(usize, f32)>,
+    push: Box<dyn Fn(f32)>,
+    /// Called once per frame after the params are set (a plugin's own GUI flags, e.g. a learned profile).
+    tick: Box<dyn Fn(&[f32], &[f32])>,
+    draw: Box<dyn FnMut(&egui::Context)>,
+    style: fn(&egui::Context),
+    size: (u32, u32),
+}
+
+fn window(plugin: &str) -> Result<Window, String> {
+    match plugin {
+        "denoise" => {
+            use superduper_denoise as d;
+            let shared = d::PluginShared::new().shared_handle();
+            let (s1, s2, s3) = (shared.clone(), shared.clone(), shared.clone());
+            let mut gui = d::gui::Headless::new(shared);
+            Ok(Window {
+                defs: d::PARAMS,
+                set: Box::new(move |i, v| s1.params[i].store(v, Ordering::Relaxed)),
+                push: Box::new(move |x| s2.scope.push(x)),
+                // Learn going off freezes the profile: the window says it is in use from then on.
+                tick: Box::new(move |prev, now| {
+                    if prev[d::P_LEARN] >= 0.5 && now[d::P_LEARN] < 0.5 {
+                        s3.has_profile.store(true, Ordering::Relaxed);
+                    }
+                }),
+                draw: Box::new(move |ctx| gui.draw(ctx)),
+                style: d::gui::Headless::style,
+                size: d::gui::Headless::size(),
+            })
+        }
+        other => Err(format!("ui-gallery film: no window for `{other}` yet (have: denoise)")),
+    }
+}
+
+/// `[[seconds, value]]` breakpoints, linear, clamped outside — as sdsp-chain applies them.
+fn at(points: &[(f32, f32)], t: f32) -> f32 {
+    let (first, last) = (points[0], points[points.len() - 1]);
+    if t <= first.0 {
+        return first.1;
+    }
+    if t >= last.0 {
+        return last.1;
+    }
+    let k = points.windows(2).position(|w| t < w[1].0).unwrap_or(0);
+    let (a, b) = (points[k], points[k + 1]);
+    a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0).max(1e-6)
+}
+
+fn index(defs: &[ParamDef], name: &str) -> Result<usize, String> {
+    defs.iter()
+        .position(|d| std::str::from_utf8(d.name).is_ok_and(|n| n.eq_ignore_ascii_case(name)))
+        .ok_or_else(|| format!("no param `{name}`"))
+}
+
+/// The plugin's stage of the recipe: fixed values and automation curves, by param index.
+type Curves = Vec<(usize, Vec<(f32, f32)>)>;
+fn stage(recipe: &Path, plugin: &str, defs: &[ParamDef]) -> Result<(Vec<(usize, f32)>, Curves), String> {
+    let text = std::fs::read_to_string(recipe).map_err(|e| format!("{}: {e}", recipe.display()))?;
+    let doc: toml::Value = text.parse().map_err(|e| format!("{}: {e}", recipe.display()))?;
+    let stages = doc.get("stage").and_then(|s| s.as_array()).ok_or("recipe: no [[stage]]")?;
+    let st = stages
+        .iter()
+        .find(|s| s.get("plugin").and_then(|p| p.as_str()) == Some(plugin))
+        .ok_or_else(|| format!("recipe: no stage for `{plugin}`"))?;
+    let num = |v: &toml::Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)).map(|f| f as f32);
+    let mut fixed = vec![];
+    for (k, v) in st.get("params").and_then(|p| p.as_table()).into_iter().flatten() {
+        fixed.push((index(defs, k)?, num(v).ok_or_else(|| format!("param `{k}`: a number"))?));
+    }
+    let mut curves = vec![];
+    for (k, v) in st.get("automate").and_then(|p| p.as_table()).into_iter().flatten() {
+        let pts: Vec<(f32, f32)> = v
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| {
+                let p = p.as_array()?;
+                Some((num(p.first()?)?, num(p.get(1)?)?))
+            })
+            .collect();
+        if pts.is_empty() {
+            return Err(format!("automate `{k}`: [[seconds, value], …]"));
+        }
+        curves.push((index(defs, k)?, pts));
+    }
+    Ok((fixed, curves))
+}
+
+pub fn run(args: &[String]) -> Result<(), String> {
+    let [plugin, recipe, wav, out, rest @ ..] = args else {
+        return Err("usage: ui-gallery film <plugin> <recipe.toml> <rendered.wav> <out_dir> [fps]".into());
+    };
+    let fps: f32 = rest.first().map(|f| f.parse().map_err(|_| "fps: a number")).transpose()?.unwrap_or(30.0);
+    let out = Path::new(out);
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let audio = parse_wav_file(Path::new(wav)).map_err(|e| format!("{wav}: {e}"))?;
+    let sr = audio.sample_rate as f32;
+    let seconds = audio.frame_count() as f32 / sr;
+    let w = window(plugin)?;
+    let defs = w.defs;
+    let (fixed, curves) = stage(Path::new(recipe), plugin, defs)?;
+    let values = |t: f32| -> Vec<f32> {
+        let mut v: Vec<f32> = defs.iter().map(|d| d.default as f32).collect();
+        for &(i, x) in &fixed {
+            v[i] = x;
+        }
+        for (i, pts) in &curves {
+            v[*i] = at(pts, t);
+        }
+        v
+    };
+    let frames = (seconds * fps).floor() as usize;
+    let (ww, wh) = w.size;
+    let (set, push, tick, style) = (w.set, w.push, w.tick, w.style);
+    let mut draw = w.draw;
+    let mut styled = false;
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(ww as f32, wh as f32))
+        .with_pixels_per_point(2.0)
+        .with_step_dt(1.0 / fps)
+        .wgpu()
+        .build_state(
+            move |ctx, _: &mut ()| {
+                if !styled {
+                    style(ctx);
+                    styled = true;
+                }
+                draw(ctx)
+            },
+            (),
+        );
+    let mut prev = values(0.0);
+    let mut pushed = 0usize;
+    for k in 0..frames {
+        let t = k as f32 / fps;
+        let now = values(t);
+        for (i, x) in now.iter().enumerate() {
+            set(i, *x);
+        }
+        tick(&prev, &now);
+        prev = now;
+        let upto = ((t * sr) as usize).min(audio.frame_count());
+        while pushed < upto {
+            push(audio.read_mono_at(pushed));
+            pushed += 1;
+        }
+        h.step();
+        let img = h.render().map_err(|e| format!("render: {e}"))?;
+        img.save(out.join(format!("frame-{k:05}.png"))).map_err(|e| e.to_string())?;
+    }
+    let meta = format!(
+        "{{\"fps\": {fps}, \"frames\": {frames}, \"seconds\": {seconds:.3}, \"width\": {}, \"height\": {}}}\n",
+        ww * 2,
+        wh * 2
+    );
+    std::fs::write(out.join("film.json"), meta).map_err(|e| e.to_string())?;
+    println!("{} frames ({seconds:.2} s at {fps} fps) in {}", frames, out.display());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn breakpoints_are_linear_and_clamped_like_sdsp_chain() {
+        let p = [(1.0, 0.0), (3.0, 30.0)];
+        assert_eq!(at(&p, 0.0), 0.0);
+        assert_eq!(at(&p, 2.0), 15.0);
+        assert_eq!(at(&p, 9.0), 30.0);
+    }
+}

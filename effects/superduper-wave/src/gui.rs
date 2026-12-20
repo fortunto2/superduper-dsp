@@ -17,7 +17,7 @@ use crate::{
 use crate::osc::{mip_from_table, render_formula, WT_SIZE};
 
 pub const DEFAULT_WIDTH: u32 = 1040;
-pub const DEFAULT_HEIGHT: u32 = 1160;
+pub const DEFAULT_HEIGHT: u32 = 800; // fits a 13-14" MacBook screen; more scrolls
 pub const MIN_WIDTH: u32 = 540;
 pub const MIN_HEIGHT: u32 = 520;
 pub const MAX_WIDTH: u32 = 1400;

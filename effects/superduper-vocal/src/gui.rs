@@ -15,7 +15,7 @@ use crate::{
 };
 
 pub const DEFAULT_WIDTH: u32 = 840;
-pub const DEFAULT_HEIGHT: u32 = 900;
+pub const DEFAULT_HEIGHT: u32 = 800; // fits a 13-14" MacBook screen; more scrolls
 pub const MIN_WIDTH: u32 = 420;
 pub const MIN_HEIGHT: u32 = 400;
 pub const MAX_WIDTH: u32 = 1400;

@@ -44,7 +44,7 @@ const F1_MIN: f32 = 200.0;
 const F1_MAX: f32 = 850.0;
 
 pub const DEFAULT_WIDTH: u32 = 980;
-pub const DEFAULT_HEIGHT: u32 = 1080;
+pub const DEFAULT_HEIGHT: u32 = 800; // fits a 13-14" MacBook screen; more scrolls
 pub const MIN_WIDTH: u32 = 540;
 pub const MIN_HEIGHT: u32 = 520;
 pub const MAX_WIDTH: u32 = 1400;

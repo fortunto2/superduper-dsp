@@ -80,6 +80,8 @@ def staged_crates():
     names = set()
     shared = False
     for line in diff.splitlines():
+        if line.endswith(".md"):
+            continue  # docs never change a bundle (a Piano README alone was refused, 2026-12-20)
         m = re.match(r"effects/(superduper-[a-z0-9-]+)/", line)
         if m:
             names.add(m.group(1))

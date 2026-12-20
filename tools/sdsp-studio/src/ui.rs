@@ -16,7 +16,6 @@ pub struct Studio {
     pub deck: Arc<Deck>,
     pub name: String,
     waves: Vec<Vec<Vec<f32>>>,
-    pub error: Option<String>,
 }
 fn envelope(a: &Audio) -> Vec<f32> {
     let n = a.frames().div_ceil(1600);
@@ -76,12 +75,7 @@ impl Studio {
                     .collect()
             })
             .collect();
-        Self {
-            deck,
-            name,
-            waves,
-            error: None,
-        }
+        Self { deck, name, waves }
     }
     pub fn draw(&self, ui: &mut Ui) {
         kit::apply_style(ui.ctx(), kit::Family::Instrument);
@@ -127,9 +121,6 @@ impl Studio {
                 }
             });
         });
-        if let Some(e) = &self.error {
-            ui.colored_label(t.hot, e);
-        }
         if d.failed.load(Relaxed) {
             ui.colored_label(t.hot, "Audio device stream interrupted");
         }
@@ -398,7 +389,7 @@ fn sidebar(ui: &mut Ui, d: &Deck, bank: &Bank, seconds: f64) {
         }
         ui.monospace(if s.master.is_empty() {
             "Stereo sum".into()
-        } else if bank.clean() {
+        } else if !bank.master_bypassed() {
             s.master.join("  /  ")
         } else {
             "Pre-master audition".into()

@@ -52,7 +52,7 @@ pub fn snapshot(d: &Deck) -> Value {
         "seconds":seconds, "bar":bar, "beat":beat, "bpm":t.grid.bpm, "key":t.grid.key(),
         "render_lufs_i":b.integrated, "render_dbtp":b.tp,
         "live_lufs_m":d.momentary.load(Relaxed), "live_lufs_i":d.integrated.load(Relaxed),
-        "live_dbtp":d.tp.load(Relaxed), "master_bypassed":!t.session.master.is_empty()&&!b.clean(),
+        "live_dbtp":d.tp.load(Relaxed), "master_bypassed":b.master_bypassed(),
         "tracks":tracks, "masking":masking, "notes":t.notes
     })
 }
@@ -82,18 +82,21 @@ impl Control {
         {
             return Err("gain outside -60..12 dB".into());
         }
-        if self.seek_seconds.is_some_and(|s| s < 0. || !s.is_finite()) {
-            return Err("invalid seek".into());
-        }
-        let b = match self.take {
+        let index = match self.take {
             Some(ch) => d
                 .banks
                 .iter()
-                .find(|b| b.take.letter == ch)
+                .position(|b| b.take.letter == ch)
                 .ok_or("unknown take")?,
-            None => d.bank(),
+            None => d.selected.load(Relaxed),
         };
-        if self.solo.is_some() || self.mute.is_some() || self.trim_db.is_some() {
+        let b = &d.banks[index];
+        let seek = self.seek_seconds.map(|s| b.frame(s)).transpose()?;
+        let strip = if self.track.is_some()
+            || self.solo.is_some()
+            || self.mute.is_some()
+            || self.trim_db.is_some()
+        {
             let name = self.track.ok_or("missing track")?;
             let mut hits = b
                 .take
@@ -106,6 +109,11 @@ impl Control {
             if hits.next().is_some() {
                 return Err("ambiguous track name".into());
             }
+            Some(c)
+        } else {
+            None
+        };
+        if let Some(c) = strip {
             if let Some(v) = self.solo {
                 c.solo.store(v, Relaxed)
             }
@@ -116,8 +124,8 @@ impl Control {
                 c.db.store(v, Relaxed)
             }
         }
-        if let Some(ch) = self.take {
-            d.select(ch)?
+        if self.take.is_some() {
+            d.selected.store(index, Relaxed)
         }
         if let Some(v) = self.volume_db {
             d.volume.store(v, Relaxed)
@@ -128,8 +136,8 @@ impl Control {
         if let Some(v) = self.looping {
             d.looping.store(v, Relaxed)
         }
-        if let Some(v) = self.seek_seconds {
-            d.jump(v)
+        if let Some(v) = seek {
+            d.seek.store(v, Relaxed)
         }
         if let Some(v) = self.playing {
             d.playing.store(v, Relaxed)
@@ -228,4 +236,23 @@ async fn agent_switches_and_reads_window_over_mcp() {
     assert_eq!(state["matched"], true);
     client.cancel().await.unwrap();
     task.await.unwrap();
+}
+
+#[test]
+fn invalid_control_is_atomic() {
+    let d = crate::tests::short_deck();
+    for request in [
+        json!({"take":"B","track":"missing","playing":true,"volume_db":-6}),
+        json!({"take":"B","track":"missing","solo":true}),
+        json!({"take":"B","track":"lead","mute":true,"seek_seconds":1.1}),
+        json!({"take":"B","track":"lead","trim_db":13}),
+    ] {
+        let control: Control = serde_json::from_value(request).unwrap();
+        assert!(control.apply(&d).is_err());
+        assert_eq!(d.bank().take.letter, 'A');
+        assert_eq!(d.volume.load(Relaxed), 0.);
+        assert!(!d.playing.load(Relaxed));
+        assert!(!d.banks[1].strips[0].mute.load(Relaxed));
+        assert_eq!(d.seek.load(Relaxed), usize::MAX);
+    }
 }

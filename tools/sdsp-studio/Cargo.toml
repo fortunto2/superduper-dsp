@@ -5,6 +5,8 @@ edition = "2021"
 publish = false
 
 [dependencies]
+thiserror.workspace = true
+serde_path_to_error = "0.1"
 eframe = {version="0.33",default-features=false,features=["wgpu","default_fonts","accesskit","wayland"]}
 egui_kittest = { version = "0.33", features = ["wgpu","snapshot"] }
 cpal = "0.15"

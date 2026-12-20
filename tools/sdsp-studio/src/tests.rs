@@ -139,3 +139,226 @@ fn mute_solo_gain_against_chain() {
     Engine::new(d).fill(&mut out);
     null(&out, &reference);
 }
+
+pub(super) fn short_deck() -> std::sync::Arc<Deck> {
+    Deck::new(
+        [('A', 96000), ('B', 48000)]
+            .into_iter()
+            .map(|(letter, n)| {
+                let audio = sdsp_chain::Audio {
+                    sr: 48000.,
+                    l: vec![0.25; n],
+                    r: vec![-0.25; n],
+                };
+                super::session::Take {
+                    letter,
+                    notes: String::new(),
+                    grid: Default::default(),
+                    session: sdsp_chain::Session {
+                        stems: vec![sdsp_chain::Stem {
+                            name: "lead".into(),
+                            audio,
+                            muted: false,
+                            notes: vec![],
+                            chain: vec![],
+                        }],
+                        master: vec!["limiter".into()],
+                        mix: sdsp_chain::Audio {
+                            sr: 48000.,
+                            l: vec![0.125; n],
+                            r: vec![-0.125; n],
+                        },
+                    },
+                }
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn shot_lands_on_at_with_live_meters() {
+    let app = super::Studio::new(short_deck(), String::new());
+    let shot = |s: &str| {
+        super::preview(
+            &app,
+            &["--at".into(), s.into(), "--take".into(), "B".into()],
+            true,
+        )
+    };
+    for s in ["-1", "NaN", "inf", "1.01"] {
+        assert!(shot(s).unwrap_err().contains("--at"));
+    }
+    shot("0.75").unwrap();
+    assert_eq!(app.deck.pos.load(Relaxed), 36000);
+    assert!(!app.deck.playing.load(Relaxed));
+    assert!(app.deck.bank().strips[0].peak.load(Relaxed) > 0.);
+    shot("1").unwrap();
+    assert_eq!(app.deck.pos.load(Relaxed), 48000);
+}
+
+#[test]
+fn shorter_take_stops_even_when_looping() {
+    let d = short_deck();
+    let mut engine = Engine::new(d.clone());
+    d.jump(1.5);
+    d.playing.store(true, Relaxed);
+    d.looping.store(true, Relaxed);
+    let mut out = [1.; 8];
+    engine.fill(&mut out);
+    d.select('B').unwrap();
+    engine.fill(&mut out);
+    assert_eq!(out, [0.; 8]);
+    assert_eq!(d.pos.load(Relaxed), 48000);
+    assert!(!d.playing.load(Relaxed));
+}
+
+#[test]
+fn snapshot_mirrors_engine_master_bypass() {
+    let d = short_deck();
+    let mut engine = Engine::new(d.clone());
+    let strip = &d.bank().strips[0];
+    d.playing.store(true, Relaxed);
+    // (mute, trim, solo, expected sample, master bypassed): the written balance plays the
+    // mastered render (0.125); any edit plays the stems without the master (stem = 0.25).
+    for (mute, db, solo, expected, bypassed) in [
+        (false, 0., false, 0.125, false),
+        (true, 0., false, 0., true),
+        (false, 6., false, 0.25 * 10f32.powf(0.3), true),
+        (false, 0., true, 0.25, true),
+        (false, 0., false, 0.125, false),
+    ] {
+        strip.mute.store(mute, Relaxed);
+        strip.db.store(db, Relaxed);
+        strip.solo.store(solo, Relaxed);
+        let mut out = [0.; 2];
+        engine.fill(&mut out);
+        assert_eq!(super::agent::snapshot(&d)["master_bypassed"], bypassed);
+        assert!((out[0] - expected).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn session_ranges_and_muted_stem() {
+    let file = std::env::temp_dir().join(format!("studio-ranges-{}.toml", std::process::id()));
+    let render = |fields: &str| {
+        fs::write(
+            &file,
+            format!(
+                "[[track]]\ninput='{}'\n{fields}",
+                demo().join("stems/Pulse.wav").display()
+            ),
+        )
+        .unwrap();
+        sdsp_chain::session(&file)
+    };
+    for (input, field) in [
+        ("pan=nan", "pan"),
+        ("pan=-1.1", "pan"),
+        ("gain_db=inf", "gain_db"),
+        ("gain_db=13", "gain_db"),
+        ("gain_automate=[[nan,0]]", "time"),
+        ("gain_automate=[[0,-61]]", "value"),
+        ("gain_automate=[[0,nan]]", "value"),
+        (
+            "[[track.stage]]\nplugin='limiter'\nautomate={Ceiling=[[-1,0]]}",
+            "time",
+        ),
+        (
+            "[[master]]\nplugin='limiter'\nautomate={Ceiling=[[0,inf]]}",
+            "value",
+        ),
+    ] {
+        let err = render(input).err().unwrap();
+        assert!(
+            matches!(&err,sdsp_chain::SessionError::Range{field:f,..} if f.contains(field)),
+            "{input}: {err}"
+        );
+    }
+    // A hold point past the end of the mix is legal.
+    assert!(render("gain_automate=[[0,0],[99,-6]]").is_ok());
+    let session = render("mute=true").unwrap();
+    assert!(session.stems[0].muted);
+    assert!(session.stems[0].audio.l.iter().any(|&s| s != 0.));
+    assert!(session.mix.l.iter().all(|&s| s == 0.));
+    fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn grid_rejects_invalid_times() {
+    use super::session::{Grid, Section};
+    let mut grid: Grid = serde_json::from_str("{}").unwrap();
+    grid.beat0 = f64::NAN;
+    assert!(grid.prepare(8.).unwrap_err().to_string().contains("beat0"));
+    grid.beat0 = 0.;
+    for times in [vec![f64::INFINITY], vec![1., 1.], vec![1., 0.]] {
+        grid.downbeats = times;
+        assert!(grid
+            .prepare(8.)
+            .unwrap_err()
+            .to_string()
+            .contains("downbeats"));
+    }
+    grid.downbeats.clear();
+    for t0 in [-1., 9., f64::NAN] {
+        grid.sections = vec![Section {
+            id: String::new(),
+            t0,
+        }];
+        assert!(grid.prepare(8.).unwrap_err().to_string().contains("t0"));
+    }
+}
+
+#[test]
+fn grid_uses_actual_intervals_and_meter() {
+    let mut grid: super::session::Grid =
+        serde_json::from_str(r#"{"downbeats":[0,6,9],"beats_per_bar":3}"#).unwrap();
+    grid.prepare(12.).unwrap();
+    assert_eq!(grid.position(1.5), (1, 1));
+    assert_eq!(grid.position(4.), (1, 3));
+    assert_eq!(grid.position(7.), (2, 2));
+    assert_eq!(grid.position(11.), (3, 3));
+    grid.downbeats.clear();
+    grid.prepare(12.).unwrap();
+    assert_eq!(grid.position(1.5), (2, 1));
+}
+
+#[test]
+fn device_selects_rate_format_and_channels() {
+    use cpal::{SampleFormat::*, SampleRate, SupportedBufferSize, SupportedStreamConfigRange};
+    let range = |n, lo, hi, fmt| {
+        SupportedStreamConfigRange::new(
+            n,
+            SampleRate(lo),
+            SampleRate(hi),
+            SupportedBufferSize::Unknown,
+            fmt,
+        )
+    };
+    let select = super::audio::select_config;
+    for format in [F32, I16, U16] {
+        let ranges = [
+            range(1, 48000, 48000, F32),
+            range(2, 44100, 44100, F32),
+            range(2, 48000, 48000, I32),
+            range(6, 44100, 96000, format),
+        ];
+        let config = select(&ranges, 48000).unwrap();
+        assert_eq!(config.channels(), 6);
+        assert_eq!(config.sample_format(), format);
+        assert_eq!(config.sample_rate().0, 48000);
+        let error = select(&ranges, 192000).unwrap_err();
+        assert!(error.contains("192000") && error.contains("44100") && error.contains("96000"));
+    }
+    let d = short_deck();
+    d.playing.store(true, Relaxed);
+    let mut out = [0u16; 4];
+    let mut engine = Engine::new(d.clone());
+    engine.write(&mut out, 4);
+    assert_eq!(out, [36864, 28672, 32768, 32768]);
+    d.bank().strips[0].solo.store(true, Relaxed);
+    d.bank().strips[0].db.store(12., Relaxed);
+    d.volume.store(12., Relaxed);
+    let mut signed = [0i16; 3];
+    engine.write(&mut signed, 3);
+    assert_eq!(signed, [i16::MAX, i16::MIN, 0]);
+}

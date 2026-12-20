@@ -1150,6 +1150,15 @@ struct ResolvedStage {
     sidechain: Option<String>,
 }
 
+fn automation_point(label: &str, key: &str, item: &toml::Value) -> Result<(f64, f64), String> {
+    let Some([time, value]) = item.as_array().map(Vec::as_slice) else {
+        return Err(format!("{label}.automate.{key}: each entry must be [seconds, value]"));
+    };
+    let number = |x: &toml::Value| x.as_float().or_else(|| x.as_integer().map(|i| i as f64));
+    number(time).zip(number(value))
+        .ok_or_else(|| format!("{label}.automate.{key}: seconds and value must be numbers"))
+}
+
 fn automation(label: &str, table: &toml::Table,
     defs: &[ParamDef], resolve: impl Fn(&str) -> Result<u32, String>,
 ) -> Result<AutoSet, String> {
@@ -1161,31 +1170,9 @@ fn automation(label: &str, table: &toml::Table,
             .ok_or_else(|| format!("{}.automate.{key}: expected [[seconds, value], …]", label))?;
         let mut points = Vec::new();
         for item in list {
-            let pair = item.as_array().ok_or_else(|| {
-                format!("{}.automate.{key}: each entry must be [seconds, value]", label)
-            })?;
-            if pair.len() != 2 {
-                return Err(format!(
-                    "{}.automate.{key}: each entry must be [seconds, value]",
-                    label
-                ));
-            }
-            let num = |x: &toml::Value| {
-                x.as_float().or_else(|| x.as_integer().map(|i| i as f64))
-            };
-            let (t, v) = (num(&pair[0]), num(&pair[1]));
-            match (t, v) {
-                (Some(t), Some(v)) => {
-                    check_range(label, defs, id, v);
-                    points.push((t as f32, v));
-                }
-                _ => {
-                    return Err(format!(
-                        "{}.automate.{key}: seconds and value must be numbers",
-                        label
-                    ))
-                }
-            }
+            let (t, v) = automation_point(label, key, item)?;
+            check_range(label, defs, id, v);
+            points.push((t as f32, v));
         }
         points.sort_by(|a, b| a.0.total_cmp(&b.0));
         if !points.is_empty() {
@@ -1487,7 +1474,9 @@ fn real_main() -> Result<(), String> {
 
 pub struct Stem {
     pub name: String,
+    /// Post-chain, post-gain/pan audio this stem contributes when audible.
     pub audio: Audio,
+    /// Muted in the written session. Audio remains available for audition.
     pub muted: bool,
     pub notes: Vec<(f64, f64, u16, f64)>,
     pub chain: Vec<String>,
@@ -1499,8 +1488,27 @@ pub struct Session {
     pub master: Vec<String>,
 }
 
-/// File-relative session inputs. Capture the exact contributions at the summing bus.
-pub fn session(path: &Path) -> Result<Session, String> {
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error("{field}: expected a finite value in {min}..={max}, got {value}")]
+    Range { field: String, value: f64, min: f64, max: f64 },
+    #[error("{0}")]
+    Render(String),
+}
+
+impl From<String> for SessionError {
+    fn from(message: String) -> Self { Self::Render(message) }
+}
+
+fn check_field(field: String, value: f64, min: f64, max: f64) -> Result<(), SessionError> {
+    if !(min..=max).contains(&value) {
+        return Err(SessionError::Range { field, value, min, max });
+    }
+    Ok(())
+}
+
+/// File-relative session inputs, including auditionable stems for muted tracks.
+pub fn session(path: &Path) -> Result<Session, SessionError> {
     let raw = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let value: toml::Value = toml::from_str(&raw).map_err(|e| format!("{e}"))?;
     let cfg: Config = opt_spec::absolutise(&value, path.parent().unwrap_or(Path::new(".")))
@@ -1508,11 +1516,45 @@ pub fn session(path: &Path) -> Result<Session, String> {
     if cfg.sample_rate.is_some_and(|sr| !sr.is_finite() || sr < 8000.0 || sr.fract() != 0.0)
         || !cfg.tail_s.is_finite()
         || cfg.track.iter().any(|t| t.duration_s.is_some_and(|d| !d.is_finite())) {
-        return Err("invalid session rate or duration".into());
+        return Err(SessionError::Render("invalid session rate or duration".into()));
+    }
+    // Points past the end are allowed (a hold point after the tail); times must be finite.
+    let point = |field: String, time: f64, value: f64, min: f64, max: f64| {
+        check_field(format!("{field}.time"), time, 0., f32::MAX as f64)?;
+        check_field(format!("{field}.value"), value, min, max)?;
+        Ok::<_, SessionError>(())
+    };
+    for (i, t) in cfg.track.iter().enumerate() {
+        check_field(format!("track[{i}].gain_db"), t.gain_db.unwrap_or_default(), -60., 12.)?;
+        check_field(format!("track[{i}].pan"), t.pan.unwrap_or_default(), -1., 1.)?;
+        for (j, &[time, db]) in t.gain_automate.iter().enumerate() {
+            point(format!("track[{i}].gain_automate[{j}]"), time, db, -60., 12.)?;
+        }
+    }
+    let mut curves = |path: String, table: &toml::Table, defs: &[ParamDef], resolve: &dyn Fn(&str) -> Result<u32, String>| {
+        for (key, list) in table {
+            let id = resolve(key)?;
+            let def = defs.iter().find(|d| d.id == id).ok_or_else(|| format!("{path}.automate.{key}: unknown parameter"))?;
+            for (j, pair) in list.as_array().into_iter().flatten().enumerate() {
+                let (time, value) = automation_point(&path, key, pair)?;
+                point(format!("{path}.automate.{key}[{j}]"), time, value, def.min, def.max)?;
+            }
+        }
+        Ok::<_, SessionError>(())
+    };
+    for (i, t) in cfg.track.iter().enumerate().filter(|(_, t)| !t.automate.is_empty()) {
+        let spec = instruments().into_iter().find(|s| Some(s.key) == t.instrument.as_deref())
+            .ok_or_else(|| format!("track[{i}].automate requires an instrument"))?;
+        curves(format!("track[{i}]"), &t.automate, spec.params, &|k| spec.param(k))?;
+    }
+    for stage in cfg.track.iter().flat_map(|t| &t.stage).chain(&cfg.master).chain(&cfg.stage)
+        .filter(|s| !s.automate.is_empty()) {
+        let spec = spec_for(&stage.plugin)?;
+        curves(stage.plugin.clone(), &stage.automate, spec.params, &|k| resolve_param(spec, k))?;
     }
     let mut stems = Vec::new();
     let mix = render(&cfg, None, Some(&mut stems))?;
-    if mix.frames() == 0 { return Err("empty session".into()); }
+    if mix.frames() == 0 { return Err(SessionError::Render("empty session".into())); }
     Ok(Session { stems, mix, master: cfg.master.iter().map(|s| s.plugin.clone()).collect() })
 }
 

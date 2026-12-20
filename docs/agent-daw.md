@@ -1,6 +1,6 @@
 # SuperDuper Studio
 
-Studio opens an agent's arrangement as a local player. Listen, switch takes at the current sample, and check which tracks compete. Edits to the balance last for the life of the window. Recording and region editing stay in REAPER.
+Studio opens an agent's arrangement as a local player. Listen, switch takes at the current time, and check which tracks compete. Edits to the balance last for the life of the window. Recording and region editing stay in REAPER.
 
 ![Studio during the answer in demo take B](agent-daw.png)
 
@@ -15,19 +15,21 @@ target/release/sdsp-studio inspect examples/agent-daw --at 4.12 --take B
 target/release/sdsp-studio shot examples/agent-daw studio.png --at 4.12 --take B
 ```
 
-Space toggles playback. Click or drag in the overview or lanes to seek. Loop repeats the take. Double-click a fader to reset its trim. Mute overrides solo. Switch takes with A–F and enable LUFS Match to compare against the first loaded render, with correction limited to ±18 dB. Trims and solos belong to each take. Lower OUT before comparing loud material. The theme button uses the shared plugin theme preference.
+Space toggles playback. Click or drag in the overview or lanes to seek. Loop repeats the take. Double-click a fader to reset its trim. Mute overrides solo. Switch takes with A–F and enable LUFS Match to compare against the first loaded render, with correction limited to ±18 dB. Switching beyond the end of a shorter take stops at its end, even in loop mode. Trims and solos belong to each take. Lower OUT before comparing loud material. The theme button uses the shared plugin theme preference.
 
 The header shows whole-render integrated loudness and true peak. The master panel measures playback after OUT, restarting on seek or take change. The playhead follows frames sent to the device. The overview shows the original render. The MIDI monitor shows the written keys at the playhead.
 
 ## Write a session
 
-Pass a restem directory with `mix.toml`, or a single sdsp-chain TOML with `[[track]]` entries. A direct file opens as A. For variants use `takeA/mix.toml` through `takeF/mix.toml` or `takeA.toml` through `takeF.toml`. A root `mix.toml` takes priority for A. Use a common sample rate and aligned starts. A stereo f32 device supporting that rate is required for playback.
+Pass a restem directory with `mix.toml`, or a single sdsp-chain TOML with `[[track]]` entries. A direct file opens as A. For variants use `takeA/mix.toml` through `takeF/mix.toml` or `takeA.toml` through `takeF.toml`. A root `mix.toml` takes priority for A. Use a common sample rate and aligned starts. The default output device must support that exact rate with at least two channels and f32, i16 or u16 samples. Studio sends stereo to the first two channels and silence to the rest. It exits before opening the window if playback cannot start. There is no resampler.
 
 Studio renders instruments and processes WAV inputs in memory through sdsp-chain. Input and sidechain files resolve relative to each TOML. It ignores `out` and leaves the session files untouched. All takes load before playback. Allow about eight bytes per stereo frame per stem plus the mixes and temporary rendering buffers.
 
-Track effects, ducking, gain automation and pan are printed into the stems. A session with master stages plays the exact mastered mix at the written balance. Changing a track trim, mute or solo switches to **Pre-master audition**. Restoring the original settings restores the master. To judge changed limiter or sidechain behavior, write a new take and reopen.
+Track effects, ducking, gain automation and pan are printed into the stems. A session with master stages plays the exact mastered mix at the written balance. Any solo, mute or trim edit switches to **Pre-master audition**: the stems summed without the master chain, so a muted track is really gone. Restoring the written balance returns to the exact master. Stems retain their processed audio even when muted in the file. To judge changed limiter or sidechain behavior, write a new take and reopen.
 
-Optional `grid.json` and `notes.md` or `notes.txt` live beside the TOML or in the parent session folder. The grid accepts restem downbeats in seconds, section IDs and start times, and a key string or tonic/mode pair. Without downbeats Studio infers 4/4 from beat0 and BPM, defaulting to 120 BPM.
+Optional `grid.json` and `notes.md` or `notes.txt` live beside the TOML or in the parent session folder. The grid accepts restem downbeats in seconds, section IDs and start times, and a key string or tonic/mode pair. Section times must fall within the arrangement. Studio divides each interval between consecutive downbeats into equal beats using one optional `beats_per_bar` for the whole take (default 4). It cannot model tempo changes within a bar or meter changes. The last listed bar uses the preceding interval, or BPM for a single downbeat. Include the closing downbeat for an accurate final interval. Without downbeats Studio generates a constant grid from beat0 and BPM, defaulting to 120 BPM.
+
+Track `gain_db` and gain automation accept −60 to +12 dB. Pan accepts −1 to +1. Automation times must fall within the render and plugin values must stay within the parameter’s range.
 
 ```json
 {"bpm":120,"beat0":0,"key":"D minor","sections":[{"id":"Call","t0":0},{"id":"Answer","t0":4}]}
@@ -58,4 +60,4 @@ Call `studio_read` with `{}` for take letters, position, notes, track names, pea
 
 Track names must be exact and unique in the selected take. Gains range from −60 to +12 dB. Read again after playback advances. Masking is an instantaneous mixmap estimate from the latest 4096 samples in the 32 logarithmic bus bands spanning 20 Hz to 20 kHz. Pause holds the last meter readings.
 
-For automation without a display or device, `inspect` advances the same mixer from zero to the requested time and prints one JSON snapshot. `shot` does the same and paints the window via egui_kittest at 1440 × 900. It needs a wgpu adapter.
+For automation without a display or device, `inspect` advances the same mixer from zero to the requested time and prints one JSON snapshot. `shot` seeks directly to `--at` on the selected take and paints the paused window via egui_kittest at 1440 × 900 without accumulating playback meters. The time must be finite and between zero and the end of the take, inclusive. It needs a wgpu adapter.

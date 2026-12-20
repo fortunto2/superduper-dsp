@@ -4846,6 +4846,7 @@ dependencies = [
  "superduper-vocoder",
  "superduper-wave",
  "superduper-wind",
+ "thiserror 1.0.69",
  "toml",
 ]
 
@@ -4905,7 +4906,9 @@ dependencies = [
  "sdsp-test-kit",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "superduper-synth-core",
+ "thiserror 1.0.69",
  "tokio",
 ]
 

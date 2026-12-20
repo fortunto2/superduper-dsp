@@ -14,6 +14,7 @@ path = "src/cli.rs"
 path = "src/main.rs"
 
 [dependencies]
+thiserror.workspace = true
 # Static-linked plugins. Each rlib is small in source but pulls in
 # its own DSP closure — total binary is hefty but the chain runs
 # in one process with zero dynamic loading risk.

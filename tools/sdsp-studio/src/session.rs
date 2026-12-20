@@ -2,10 +2,11 @@ use sdsp_chain::Session;
 use serde::Deserialize;
 use std::{fs, path::Path};
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize)]
 #[serde(default)]
 pub struct Grid {
     pub bpm: f64,
+    pub beats_per_bar: usize,
     pub beat0: f64,
     pub downbeats: Vec<f64>,
     pub sections: Vec<Section>,
@@ -22,7 +23,62 @@ pub struct Section {
     pub id: String,
     pub t0: f64,
 }
+impl Default for Grid {
+    fn default() -> Self {
+        Self {
+            bpm: 120.,
+            beats_per_bar: 4,
+            beat0: 0.,
+            downbeats: vec![],
+            sections: vec![],
+            key: None,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("grid.json: invalid {0}")]
+pub struct GridError(&'static str);
+
 impl Grid {
+    pub fn prepare(&mut self, end: f64) -> Result<(), GridError> {
+        if self.bpm == 0. {
+            self.bpm = 120.;
+        }
+        if !(1.0..=999.).contains(&self.bpm) {
+            return Err(GridError("bpm"));
+        }
+        if self.beats_per_bar == 0 {
+            return Err(GridError("beats_per_bar"));
+        }
+        if !self.beat0.is_finite() {
+            return Err(GridError("beat0"));
+        }
+        if self.sections.iter().any(|s| !(0.0..=end).contains(&s.t0)) {
+            return Err(GridError("sections[].t0"));
+        }
+        if self.downbeats.iter().any(|s| !s.is_finite())
+            || self.downbeats.windows(2).any(|w| w[0] >= w[1])
+        {
+            return Err(GridError("downbeats"));
+        }
+        if self.downbeats.is_empty() {
+            let step = self.beats_per_bar as f64 * 60. / self.bpm;
+            let first = self.beat0.rem_euclid(step);
+            for i in 0.. {
+                let time = first + i as f64 * step;
+                if time >= end {
+                    break;
+                }
+                if i >= 100000 {
+                    return Err(GridError("downbeats extent"));
+                }
+                self.downbeats.push(time);
+            }
+        }
+        Ok(())
+    }
+
     pub fn key(&self) -> String {
         match &self.key {
             Some(Key::Text(s)) => s.clone(),
@@ -36,10 +92,13 @@ impl Grid {
             .partition_point(|&t| t <= s)
             .saturating_sub(1);
         let start = self.downbeats.get(i).copied().unwrap_or(self.beat0);
-        (
-            i + 1,
-            1 + (((s - start) * self.bpm / 60.).max(0.) as usize).min(3),
-        )
+        let duration = match self.downbeats.get(i + 1) {
+            Some(next) => next - start,
+            None if i > 0 => start - self.downbeats[i - 1],
+            None => self.beats_per_bar as f64 * 60. / self.bpm,
+        };
+        let beat = ((s - start) / duration * self.beats_per_bar as f64) as usize;
+        (i + 1, 1 + beat.min(self.beats_per_bar - 1))
     }
 }
 pub struct Take {
@@ -75,7 +134,7 @@ pub fn load(path: &Path) -> Result<Vec<Take>, String> {
             };
             p
         };
-        let session = sdsp_chain::session(&file)?;
+        let session = sdsp_chain::session(&file).map_err(|e| e.to_string())?;
         let local = file.parent().ok_or("missing take directory")?;
         let read = |name: &str| -> Result<Option<String>, String> {
             for p in [local.join(name), dir.join(name)] {
@@ -86,30 +145,17 @@ pub fn load(path: &Path) -> Result<Vec<Take>, String> {
             Ok(None)
         };
         let mut grid: Grid = read("grid.json")?
-            .map(|s| serde_json::from_str(&s))
-            .transpose()
-            .map_err(|e| format!("grid.json: {e}"))?
+            .map(|s| {
+                let mut de = serde_json::Deserializer::from_str(&s);
+                let grid = serde_path_to_error::deserialize(&mut de)
+                    .map_err(|e| format!("grid.json: {e}"))?;
+                de.end().map_err(|e| format!("grid.json: {e}"))?;
+                Ok::<Grid, String>(grid)
+            })
+            .transpose()?
             .unwrap_or_default();
-        if grid.bpm == 0. {
-            grid.bpm = 120.
-        }
-        if !(1.0..=999.).contains(&grid.bpm) || grid.downbeats.windows(2).any(|w| w[0] >= w[1]) {
-            return Err("invalid grid".into());
-        }
-        let end = session.mix.frames() as f64 / session.mix.sr;
-        let step = 240. / grid.bpm;
-        if grid.downbeats.is_empty() {
-            grid.downbeats.push(grid.beat0.rem_euclid(step))
-        }
-        while let Some(&last) = grid.downbeats.last() {
-            if last + step >= end {
-                break;
-            }
-            if last + step <= last || grid.downbeats.len() > 100000 {
-                return Err("invalid grid extent".into());
-            }
-            grid.downbeats.push(last + step)
-        }
+        grid.prepare(session.mix.frames() as f64 / session.mix.sr)
+            .map_err(|e| e.to_string())?;
         let notes = read("notes.md")?.or(read("notes.txt")?).unwrap_or_default();
         takes.push(Take {
             letter,

@@ -1,6 +1,7 @@
 use crate::session::Take;
 use atomic_float::AtomicF32;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{SampleFormat, SampleRate, SupportedStreamConfigRange};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
     Arc,
@@ -29,6 +30,10 @@ pub struct Bank {
     pub tp: f32,
 }
 impl Bank {
+    pub fn soloed(&self) -> bool {
+        self.strips.iter().any(|s| s.solo.load(Relaxed))
+    }
+    /// True when the strips still hold the written balance: no solo, mute as written, no trim.
     pub fn clean(&self) -> bool {
         self.strips
             .iter()
@@ -36,6 +41,22 @@ impl Bank {
             .all(|(c, s)| {
                 !c.solo.load(Relaxed) && c.mute.load(Relaxed) == s.muted && c.db.load(Relaxed) == 0.
             })
+    }
+    /// The one rule for what plays: the exact mastered render at the written balance; any
+    /// solo, mute or trim edit switches to pre-master stem audition. Engine, snapshot and UI read it.
+    pub fn master_bypassed(&self) -> bool {
+        !self.take.session.master.is_empty() && !self.clean()
+    }
+    pub fn frame(&self, seconds: f64) -> Result<usize, String> {
+        let m = &self.take.session.mix;
+        let end = m.frames() as f64 / m.sr;
+        if !(0.0..=end).contains(&seconds) {
+            return Err(format!(
+                "expected finite seconds in 0..={end} for take {}",
+                self.take.letter
+            ));
+        }
+        Ok((seconds * m.sr).round() as usize)
     }
 }
 pub struct Deck {
@@ -118,24 +139,74 @@ impl Deck {
             .default_output_device()
             .ok_or("no output device")?;
         let rate = self.bank().take.session.mix.sr as u32;
-        let config = cpal::StreamConfig {
-            channels: 2,
-            sample_rate: cpal::SampleRate(rate),
-            buffer_size: cpal::BufferSize::Default,
-        };
-        let mut engine = Engine::new(self.clone());
-        let status = self.clone();
-        let stream = device
-            .build_output_stream(
-                &config,
-                move |out: &mut [f32], _| engine.fill(out),
-                move |_| status.failed.store(true, Relaxed),
-                None,
-            )
-            .map_err(|e| format!("stereo {rate} Hz: {e}"))?;
+        let ranges = device
+            .supported_output_configs()
+            .map_err(|e| e.to_string())?
+            .collect::<Vec<_>>();
+        let supported = select_config(&ranges, rate)?;
+        let config = supported.config();
+        let stream = match supported.sample_format() {
+            SampleFormat::F32 => self.stream::<f32>(&device, config),
+            SampleFormat::I16 => self.stream::<i16>(&device, config),
+            SampleFormat::U16 => self.stream::<u16>(&device, config),
+            _ => unreachable!(),
+        }
+        .map_err(|e| format!("audio output at {rate} Hz: {e}"))?;
         stream.play().map_err(|e| e.to_string())?;
         Ok(stream)
     }
+    fn stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
+        self: &Arc<Self>,
+        device: &cpal::Device,
+        config: cpal::StreamConfig,
+    ) -> Result<cpal::Stream, cpal::BuildStreamError> {
+        let channels = config.channels as usize;
+        let mut engine = Engine::new(self.clone());
+        let status = self.clone();
+        device.build_output_stream(
+            &config,
+            move |out: &mut [T], _| engine.write(out, channels),
+            move |_| status.failed.store(true, Relaxed),
+            None,
+        )
+    }
+}
+
+pub fn select_config(
+    ranges: &[SupportedStreamConfigRange],
+    rate: u32,
+) -> Result<cpal::SupportedStreamConfig, String> {
+    for range in ranges {
+        if range.channels() >= 2
+            && matches!(
+                range.sample_format(),
+                SampleFormat::F32 | SampleFormat::I16 | SampleFormat::U16
+            )
+        {
+            if let Some(config) = range.try_with_sample_rate(SampleRate(rate)) {
+                return Ok(config);
+            }
+        }
+    }
+    let mut rates = ranges
+        .iter()
+        .map(|r| {
+            let (lo, hi) = (r.min_sample_rate().0, r.max_sample_rate().0);
+            if lo == hi {
+                lo.to_string()
+            } else {
+                format!("{lo}–{hi}")
+            }
+        })
+        .collect::<Vec<_>>();
+    rates.sort_unstable();
+    rates.dedup();
+    let rates = if rates.is_empty() {
+        "none".into()
+    } else {
+        rates.join(", ")
+    };
+    Err(format!("no compatible output at {rate} Hz (need >=2 channels, f32/i16/u16). Device supported rates (Hz): {rates}"))
 }
 
 pub struct Engine {
@@ -165,19 +236,32 @@ impl Engine {
         }
     }
     pub fn fill(&mut self, out: &mut [f32]) {
+        self.write(out, 2)
+    }
+    pub fn write<T: cpal::Sample + cpal::FromSample<f32>>(
+        &mut self,
+        out: &mut [T],
+        channels: usize,
+    ) {
+        out.fill(T::EQUILIBRIUM);
         let d = &self.deck;
         let id = d.selected.load(Relaxed);
         let Some(bank) = d.banks.get(id) else {
-            out.fill(0.);
             return;
         };
         let mix = &bank.take.session.mix;
         let seek = d.seek.swap(usize::MAX, Relaxed);
-        let mut pos = d.pos.load(Relaxed).min(mix.frames());
-        let playing = d.playing.load(Relaxed);
-        if seek != usize::MAX {
-            pos = seek.min(mix.frames() - 1)
+        // All banks share a sample rate, so the frame index preserves seconds.
+        let cursor = if seek == usize::MAX {
+            d.pos.load(Relaxed)
+        } else {
+            seek
+        };
+        let mut pos = cursor.min(mix.frames());
+        if pos == mix.frames() && (seek != usize::MAX || id != self.last) {
+            d.playing.store(false, Relaxed);
         }
+        let playing = d.playing.load(Relaxed);
         if id != self.last || seek != usize::MAX || (playing && pos == mix.frames()) {
             self.last = id;
             self.meter.reset();
@@ -191,20 +275,13 @@ impl Engine {
             d.integrated.store(-100., Relaxed);
         }
         if !playing {
-            out.fill(0.);
             return;
         }
-        let any = bank.strips.iter().any(|s| s.solo.load(Relaxed));
-        let mut mastered = !bank.take.session.master.is_empty() && !any;
-        for ((c, s), g) in bank
-            .strips
-            .iter()
-            .zip(&bank.take.session.stems)
-            .zip(&mut self.gains)
-        {
+        let any = bank.soloed();
+        let mastered = !bank.take.session.master.is_empty() && !bank.master_bypassed();
+        for (c, g) in bank.strips.iter().zip(&mut self.gains) {
             let mute = c.mute.load(Relaxed);
             let db = c.db.load(Relaxed);
-            mastered &= mute == s.muted && db == 0.;
             *g = if mute || (any && !c.solo.load(Relaxed)) {
                 0.
             } else {
@@ -220,8 +297,7 @@ impl Engine {
         };
         let gain = 10f32.powf((offset + d.volume.load(Relaxed)) / 20.);
         self.peaks.fill(0.);
-        out.fill(0.);
-        for frame in out.as_chunks_mut::<2>().0 {
+        for frame in out.chunks_exact_mut(channels) {
             if pos >= mix.frames() {
                 if d.looping.load(Relaxed) {
                     pos = 0
@@ -255,7 +331,8 @@ impl Engine {
             }
             l *= gain;
             r *= gain;
-            *frame = [l, r];
+            frame[0] = T::from_sample(l);
+            frame[1] = T::from_sample(r);
             self.tp.process_stereo(l, r);
             if self.meter.process_stereo(l, r) {
                 d.momentary.store(self.meter.momentary_lufs(), Relaxed);

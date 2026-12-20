@@ -1,5 +1,7 @@
 # SuperDuper Granular
 
+![SuperDuper Granular](../../docs/screenshots/granular.png)
+
 A live granular cloud. The input is chopped into hundreds of short windowed
 fragments and reassembled into a texture — and with one button that texture stops
 needing the input at all.

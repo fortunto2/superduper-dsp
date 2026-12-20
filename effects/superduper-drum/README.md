@@ -1,5 +1,7 @@
 # SuperDuper Drum
 
+![SuperDuper Drum](../../docs/screenshots/drum.png)
+
 6 analog-synthesis drum voices on consecutive white keys C-D-E-F-G-A.
 Kick / Snare / HH closed / HH open / Clap / Cowbell. On-screen
 mini-keyboard, mouse-click pads, MIDI passthrough.

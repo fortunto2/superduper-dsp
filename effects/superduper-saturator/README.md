@@ -1,5 +1,7 @@
 # SuperDuper Saturator
 
+![SuperDuper Saturator](../../docs/screenshots/saturator.png)
+
 Analog-style warmth — Tape / Tube / Soft-tanh saturation with Tone
 tilt and 2×/4× polyphase oversampling.
 

@@ -120,6 +120,35 @@ fn short_name(name: &str) -> String {
 
 const KEYS: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
+/// The plugin window without a host, for ui-gallery.
+pub struct Headless(GuiState);
+impl Headless {
+    pub fn new(shared: SharedParams) -> Self {
+        let preset = shared
+            .active_preset
+            .load(std::sync::atomic::Ordering::Relaxed) as usize;
+        Self(GuiState {
+            shared,
+            resize: new_resize_bridge(),
+            applied_size: Self::size(),
+            selected_preset: Some(preset),
+            preset_names: PRESETS.iter().map(|p| p.name).collect(),
+            last_pad_decay: 0.0,
+            kit_name: "My Kit".into(),
+            kit_status: String::new(),
+            selected: 0,
+            pack_filter: None,
+            search: String::new(),
+            dice: 1,
+            peaks: HashMap::new(),
+            key_filter: None,
+        })
+    }
+    pub fn size() -> (u32, u32) { (DEFAULT_WIDTH, DEFAULT_HEIGHT) }
+    pub fn style(ctx: &egui::Context) { core_gui::install_default_style(ctx) }
+    pub fn draw(&mut self, ctx: &egui::Context) { draw(ctx, &mut self.0) }
+}
+
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     let s = state.shared.clone();
     egui::CentralPanel::default().show(ctx, |ui| {

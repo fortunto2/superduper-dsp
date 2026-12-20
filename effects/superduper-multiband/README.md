@@ -1,5 +1,7 @@
 # SuperDuper Multiband
 
+![SuperDuper Multiband](../../docs/screenshots/multiband.png)
+
 2–4-band compressor that does nothing to the sound until a band actually
 compresses, and lets each band react to another track from the SuperDuper
 bus — no side-chain routing in the DAW.

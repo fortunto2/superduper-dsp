@@ -1,5 +1,7 @@
 # SuperDuper Supermass
 
+![SuperDuper Supermass](../../docs/screenshots/supermass.png)
+
 Valhalla Supermassive-style cascade — reverb (35 m / 15 s) → stereo
 chorus → reverb (50 m / 28 s). Massive, modulated, dreamy tails.
 

@@ -179,6 +179,42 @@ fn clamp_fft(raw: usize) -> usize {
         .unwrap()
 }
 
+/// The plugin window without a host, for ui-gallery.
+pub struct Headless(GuiState);
+impl Headless {
+    pub fn new(shared: SharedParams) -> Self {
+        let fft_size = clamp_fft(shared.params[P_FFT_SIZE].load(Ordering::Relaxed) as usize);
+        let waterfall_capacity =
+            (shared.params[P_WINDOW].load(Ordering::Relaxed) * REFRESH_HZ) as usize;
+        let waterfall_capacity = waterfall_capacity.clamp(32, 1200);
+
+        Self(GuiState {
+            shared,
+            resize: new_resize_bridge(),
+            applied_size: Self::size(),
+            consumer: Default::default(),
+            history: SlidingHistory::new(fft_size),
+            linear_scratch: Vec::with_capacity(fft_size),
+            smoothed: vec![MIN_DB; fft_size / 2 + 1],
+            current_fft_size: fft_size,
+            waterfall: VecDeque::with_capacity(waterfall_capacity),
+            waterfall_capacity,
+            waterfall_tex: None,
+            mix: false,
+            mix_view: MixView::new(),
+            frozen: false,
+        })
+    }
+    pub fn connect(&self) -> rtrb::Producer<f32> {
+        let (producer, consumer) = rtrb::RingBuffer::new(16384);
+        *self.0.consumer.lock() = Some(consumer);
+        producer
+    }
+    pub fn size() -> (u32, u32) { (DEFAULT_WIDTH, DEFAULT_HEIGHT) }
+    pub fn style(ctx: &egui::Context) { core_gui::install_default_style(ctx) }
+    pub fn draw(&mut self, ctx: &egui::Context) { draw(ctx, &mut self.0) }
+}
+
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     egui::CentralPanel::default().show(ctx, |ui| {
         // ── Top bar ──

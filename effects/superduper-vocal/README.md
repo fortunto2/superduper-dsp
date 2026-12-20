@@ -1,5 +1,7 @@
 # SuperDuper Vocal
 
+![SuperDuper Vocal](../../docs/screenshots/vocal.png)
+
 Vocal cleanup chain — de-esser + plosive killer + hum remover +
 de-clicker + body cut, with frequency-tracking sibilance detection
 and a 2-band Sub Mode.

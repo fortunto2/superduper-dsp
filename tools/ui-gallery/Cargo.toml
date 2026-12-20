@@ -15,6 +15,44 @@ atomic_float = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 superduper-dsp-sdk = { path = "../../sdk" }
 superduper-synth-core = { path = "../../synth-core", features = ["gui"] }
-superduper-denoise = { path = "../../effects/superduper-denoise" }
+superduper-ambient = { path = "../../effects/superduper-ambient" }
+superduper-audio2midi = { path = "../../effects/superduper-audio2midi" }
+superduper-chorus = { path = "../../effects/superduper-chorus" }
 superduper-compressor = { path = "../../effects/superduper-compressor" }
+superduper-delay = { path = "../../effects/superduper-delay" }
+superduper-denoise = { path = "../../effects/superduper-denoise" }
+superduper-double = { path = "../../effects/superduper-double" }
+superduper-drum = { path = "../../effects/superduper-drum" }
+superduper-eq = { path = "../../effects/superduper-eq" }
+superduper-filter = { path = "../../effects/superduper-filter" }
+superduper-formant = { path = "../../effects/superduper-formant" }
+superduper-granular = { path = "../../effects/superduper-granular" }
+superduper-harmonic = { path = "../../effects/superduper-harmonic" }
+superduper-kubyz = { path = "../../effects/superduper-kubyz" }
+superduper-limiter = { path = "../../effects/superduper-limiter" }
+superduper-lineq = { path = "../../effects/superduper-lineq" }
+superduper-looper = { path = "../../effects/superduper-looper" }
+superduper-midside = { path = "../../effects/superduper-midside" }
+superduper-morph = { path = "../../effects/superduper-morph" }
+superduper-multiband = { path = "../../effects/superduper-multiband" }
+superduper-nam = { path = "../../effects/superduper-nam" }
+superduper-pad = { path = "../../effects/superduper-pad" }
+superduper-pitch = { path = "../../effects/superduper-pitch" }
+superduper-reverb = { path = "../../effects/superduper-reverb" }
+superduper-sampler = { path = "../../effects/superduper-sampler" }
+superduper-saturator = { path = "../../effects/superduper-saturator" }
+superduper-soothe = { path = "../../effects/superduper-soothe" }
+superduper-space = { path = "../../effects/superduper-space" }
+superduper-spectrum = { path = "../../effects/superduper-spectrum" }
+superduper-stretch = { path = "../../effects/superduper-stretch" }
+superduper-supermass = { path = "../../effects/superduper-supermass" }
+superduper-tune = { path = "../../effects/superduper-tune" }
+superduper-vocal = { path = "../../effects/superduper-vocal" }
+superduper-vocoder = { path = "../../effects/superduper-vocoder" }
+superduper-wave = { path = "../../effects/superduper-wave" }
+superduper-wind = { path = "../../effects/superduper-wind" }
 toml = "0.8"
+
+# Allow a software Vulkan adapter for headless captures without Metal.
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { version = "27", default-features = false, features = ["vulkan-portability"] }

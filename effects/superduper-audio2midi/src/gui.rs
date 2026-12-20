@@ -84,6 +84,24 @@ fn state_line(s: &SharedParams) -> (String, Color32) {
     }
 }
 
+/// The plugin window without a host, for ui-gallery.
+pub struct Headless(GuiState);
+impl Headless {
+    pub fn new(shared: SharedParams) -> Self {
+        Self(GuiState {
+            shared,
+            resize: new_resize_bridge(),
+            applied_size: Self::size(),
+            selected_preset: None,
+            bar: None,
+            view: None,
+        })
+    }
+    pub fn size() -> (u32, u32) { (DEFAULT_WIDTH, DEFAULT_HEIGHT) }
+    pub fn style(ctx: &egui::Context) { core_gui::install_default_style(ctx) }
+    pub fn draw(&mut self, ctx: &egui::Context) { draw(ctx, &mut self.0) }
+}
+
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     let s = state.shared.clone();
     egui::CentralPanel::default().show(ctx, |ui| {

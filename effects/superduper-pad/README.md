@@ -1,5 +1,7 @@
 # SuperDuper Pad
 
+![SuperDuper Pad](../../docs/screenshots/pad.png)
+
 Polyphonic MIDI pad synth. 8 voices, TPT/ZDF SVF + tanh, click-free
 voice steal, soft-fade choke, MIDI CC + pitch-bend.
 

@@ -1,5 +1,7 @@
 # SuperDuper Looper
 
+![SuperDuper Looper](../../docs/screenshots/looper.png)
+
 Mobius-style 4-track live looper. 60 s/track, host-BPM sync with
 bar-aligned quantize, per-track Feedback for tape-style overdub
 decay, MIDI CC control for hands-free hardware triggering.

@@ -1,5 +1,7 @@
 # SuperDuper Delay
 
+![SuperDuper Delay](../../docs/screenshots/delay.png)
+
 3rd-order Lagrange-interpolated delay with tape-style feedback
 saturation, Stereo / Ping-Pong / Slap modes, and sidechain ducking.
 

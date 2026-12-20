@@ -1,5 +1,7 @@
 # SuperDuper Morph
 
+![SuperDuper Morph](../../docs/screenshots/morph.png)
+
 Real-time timbre morph. The main input (a voice, any monophonic line) keeps its
 performance: pitch, timing, dynamics, consonants. Its timbre moves toward a
 target as **Morph** goes 0 → 1. Spectral modelling, no neural net.

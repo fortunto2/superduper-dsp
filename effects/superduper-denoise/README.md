@@ -1,5 +1,7 @@
 # SuperDuper Denoise
 
+![SuperDuper Denoise](../../docs/screenshots/denoise.png)
+
 Removes broadband noise or room reverb. A thin CLAP wrapper over
 [`superduper-restore`](../../restore), which holds the DSP without the
 plugin stack (pure Rust, builds for wasm), so video tools run the same algorithms offline

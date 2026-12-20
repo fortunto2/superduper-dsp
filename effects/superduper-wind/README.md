@@ -1,5 +1,7 @@
 # SuperDuper Wind
 
+![SuperDuper Wind](../../docs/screenshots/wind.png)
+
 Breath/wind instrument — kurai / nay / low Bashkir flute, **or actual
 howling wind**. Built on Spectral Modeling Synthesis (SMS): a deterministic
 additive tone plus a stochastic noise "wind bed" that cross-fades between a

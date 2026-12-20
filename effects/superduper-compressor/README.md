@@ -1,5 +1,7 @@
 # SuperDuper Compressor
 
+![SuperDuper Compressor](../../docs/screenshots/compressor.png)
+
 Soft-knee feed-forward compressor with three character curves
 (Clean / Pump / Smooth), lookahead, sidechain HPF, external sidechain
 input, M/S mode, and an oversampled ceiling clipper.

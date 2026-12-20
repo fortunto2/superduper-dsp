@@ -37,10 +37,9 @@ Other agents: `npx skills add fortunto2/superduper-dsp --all` (not re-tested sin
 
 ## Screenshots
 
-| Wave (wavetable synth) | Kubyz (jaw harp / khomus) |
-|---|---|
-| ![Wave](docs/screenshots/wave.png) | ![Kubyz](docs/screenshots/kubyz.png) |
-| Mouse-editable curve, multi-frame storage (4 frames shown), 11 transforms, smart WAV import, Serum-compatible export | 16-harmonic bar editor, IPA vowel pad with animated Figure-8 mouth trajectory, 3-band formant filter |
+| [![Soothe](docs/screenshots/soothe.png)](effects/superduper-soothe/README.md) | [![Denoise](docs/screenshots/denoise.png)](effects/superduper-denoise/README.md) | [![Compressor](docs/screenshots/compressor.png)](effects/superduper-compressor/README.md) | [![EQ](docs/screenshots/eq.png)](effects/superduper-eq/README.md) |
+|---|---|---|---|
+| [![Wave](docs/screenshots/wave.png)](effects/superduper-wave/README.md) | [![Kubyz](docs/screenshots/kubyz.png)](effects/superduper-kubyz/README.md) | [![Vocoder](docs/screenshots/vocoder.png)](effects/superduper-vocoder/README.md) | [![Reverb](docs/screenshots/reverb.png)](effects/superduper-reverb/README.md) |
 
 ## The plugins
 

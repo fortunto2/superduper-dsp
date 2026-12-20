@@ -1,5 +1,7 @@
 # SuperDuper NAM
 
+![SuperDuper NAM](../../docs/screenshots/nam.png)
+
 Neural Amp Modeler — neural-network emulation of guitar amps, tube preamps,
 and stompboxes. Loads community `.nam` files (WaveNet / LSTM / Linear)
 through a pure-Rust inference port of [Steven Atkinson's NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore).

@@ -1,5 +1,7 @@
 # SuperDuper Double
 
+![SuperDuper Double](../../docs/screenshots/double.png)
+
 A vocal doubler that behaves like a second take, not like a chorus: each
 double drifts slowly and independently in time and in pitch, with the
 formants kept, so it never turns into a static micro-shift or a flanger.

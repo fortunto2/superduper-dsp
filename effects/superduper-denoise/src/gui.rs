@@ -78,11 +78,12 @@ pub struct Headless(GuiState);
 impl Headless {
     pub fn new(shared: SharedParams) -> Self {
         let (w, h) = (DEFAULT_WIDTH, DEFAULT_HEIGHT);
+        let preset = shared.active_preset.load(std::sync::atomic::Ordering::Relaxed) as usize;
         Self(GuiState {
             shared,
             resize: new_resize_bridge(),
             applied_size: (w, h),
-            selected_preset: Some(0),
+            selected_preset: Some(preset),
             bar: None,
             preset_names: PRESETS.iter().map(|p| p.name).collect(),
         })

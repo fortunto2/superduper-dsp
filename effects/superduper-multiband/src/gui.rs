@@ -99,6 +99,29 @@ fn pulse_gesture(sh: &crate::SharedParamsInner, i: usize) {
     sh.gesture_end[i].store(true, Ordering::Relaxed);
 }
 
+/// The plugin window without a host, for ui-gallery.
+pub struct Headless(GuiState);
+impl Headless {
+    pub fn new(shared: SharedParams) -> Self {
+        let preset = shared
+            .active_preset
+            .load(std::sync::atomic::Ordering::Relaxed) as usize;
+        Self(GuiState {
+            shared,
+            resize: new_resize_bridge(),
+            applied_size: Self::size(),
+            selected_preset: Some(preset),
+            bar: None,
+            preset_names: PRESETS.iter().map(|p| p.name).collect(),
+            selected_band: 0,
+            drag: None,
+        })
+    }
+    pub fn size() -> (u32, u32) { (DEFAULT_WIDTH, DEFAULT_HEIGHT) }
+    pub fn style(ctx: &egui::Context) { core_gui::install_default_style(ctx) }
+    pub fn draw(&mut self, ctx: &egui::Context) { draw(ctx, &mut self.0) }
+}
+
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     egui::CentralPanel::default().show(ctx, |ui| {
         if let Some(i) = superduper_synth_core::preset_bar::header_compat(ui, Some(&state.shared.scope), "SuperDuper Multiband", env!("SDSP_BUILD_NUM"), &mut state.bar, &state.preset_names, &mut state.selected_preset, superduper_synth_core::preset_bar::PresetIo { params: &state.shared.params, defs: PARAMS, dirty: &state.shared.dirty_params, ab: &state.shared.ab_snapshot, bypass: &state.shared.bypass, ignore: &[] }) {

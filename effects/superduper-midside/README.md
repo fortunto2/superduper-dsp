@@ -1,5 +1,7 @@
 # SuperDuper MidSide
 
+![SuperDuper MidSide](../../docs/screenshots/midside.png)
+
 Stereo width + Mid/Side per-channel gain via L-R sum/difference
 matrix. Three modes: in-place Width, Encode →, ← Decode.
 

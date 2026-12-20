@@ -1,5 +1,7 @@
 # SuperDuper Soothe
 
+![SuperDuper Soothe](../../docs/screenshots/soothe.png)
+
 Dynamic resonance suppressor — automatically tames spectral peaks
 that pop out of vocals, instruments, or full mixes (sibilance, mud,
 harsh rolled-r resonances, plosive ring). Filter-bank approximation

@@ -1,5 +1,7 @@
 # SuperDuper Pitch
 
+![SuperDuper Pitch](../../docs/screenshots/pitch.png)
+
 A pitch + **independent formant** shifter with **two engines** (`Mode`):
 
 - **Voice** — TD-PSOLA, best on a solo monophonic voice, with fully independent

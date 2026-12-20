@@ -1073,6 +1073,52 @@ fn draw_wave_canvas(
     changed
 }
 
+/// The plugin window without a host, for ui-gallery.
+pub struct Headless(GuiState);
+impl Headless {
+    pub fn new(shared: SharedParams) -> Self {
+        let preset = shared
+            .active_preset
+            .load(std::sync::atomic::Ordering::Relaxed) as usize;
+        let preview_a = render_formula(PRESETS[preset.min(PRESETS.len() - 1)].frame_a).to_vec();
+        let seen_gen = shared
+            .wavetable_gen
+            .load(std::sync::atomic::Ordering::Relaxed);
+        Self(GuiState {
+            shared,
+            resize: new_resize_bridge(),
+            applied_size: Self::size(),
+            selected_preset: Some(preset),
+            preset_names: PRESETS.iter().map(|p| p.name).collect(),
+            preview_a,
+            seen_gen,
+            preview_b: vec![0.0; WT_SIZE],
+            // Force refresh_preview to run once so preview_b gets populated
+            // from the current preset — preview_a is already set above and
+            // user_edited gates whether it gets overwritten.
+            preview_for_preset: None,
+            edit_mode: false,
+            history: Vec::with_capacity(HISTORY_CAP),
+            redo: Vec::new(),
+            nodes: CurveNodes::default(),
+            dragging_node: None,
+            selected_node: None,
+            user_edited: false,
+            user_presets: Vec::new(),
+            selected_user_preset: None,
+            neural: NeuralPopupState::default(),
+            save_name_buf: String::new(),
+            last_io_msg: None,
+            pending_open: None,
+            pending_export: None,
+            import_n_frames: 4,
+        })
+    }
+    pub fn size() -> (u32, u32) { (DEFAULT_WIDTH, DEFAULT_HEIGHT) }
+    pub fn style(ctx: &egui::Context) { core_gui::install_default_style(ctx) }
+    pub fn draw(&mut self, ctx: &egui::Context) { draw(ctx, &mut self.0) }
+}
+
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     let gen = state.shared.wavetable_gen.load(std::sync::atomic::Ordering::Relaxed);
     if gen != state.seen_gen {

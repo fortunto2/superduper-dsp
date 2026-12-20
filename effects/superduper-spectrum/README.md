@@ -1,5 +1,7 @@
 # SuperDuper Spectrum
 
+![SuperDuper Spectrum](../../docs/screenshots/spectrum.png)
+
 Pass-through analyzer + BS.1770 LUFS meter + dBTP true-peak monitor.
 The mastering tool: see what's actually happening on the bus.
 

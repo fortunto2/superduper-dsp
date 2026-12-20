@@ -11,8 +11,13 @@
 //!     cargo run --release -- film <plugin> <recipe.toml> <rendered.wav> <out_dir> [fps]
 //!
 //! renders a plugin's own window at work, frame by frame (`film.rs`).
+//!
+//!     cargo run --release -- shots <out_dir> [plugin...]
+//!
+//! writes a dark README screenshot for each requested slug (default: all).
 
 mod film;
+mod shots;
 
 use std::sync::atomic::AtomicBool;
 
@@ -59,13 +64,17 @@ fn feed(st: &mut State) {
     for _ in 0..800 {
         st.phase += 1.0 / sr;
         let t = st.phase;
-        let beat = (t * 2.0).fract();
-        let kick = (-beat * 9.0).exp() * (std::f32::consts::TAU * (55.0 + 90.0 * (-beat * 30.0).exp()) * t).sin();
-        let chord: f32 = [220.0_f32, 277.2, 329.6].iter().map(|f| (std::f32::consts::TAU * f * t).sin()).sum::<f32>() * 0.12;
-        let hat = ((t * 9137.0).sin() * 43758.5).fract() * 2.0 - 1.0;
-        let hat = hat * (-((t * 4.0).fract()) * 20.0).exp() * 0.15;
-        st.scope.push(0.6 * kick + chord + hat);
+        st.scope.push(demo_sample(t));
     }
+}
+
+fn demo_sample(t: f32) -> f32 {
+    let beat = (t * 2.0).fract();
+    let kick = (-beat * 9.0).exp() * (std::f32::consts::TAU * (55.0 + 90.0 * (-beat * 30.0).exp()) * t).sin();
+    let chord: f32 = [220.0_f32, 277.2, 329.6].iter().map(|f| (std::f32::consts::TAU * f * t).sin()).sum::<f32>() * 0.12;
+    let hat = ((t * 9137.0).sin() * 43758.5).fract() * 2.0 - 1.0;
+    let hat = hat * (-((t * 4.0).fract()) * 20.0).exp() * 0.15;
+    0.6 * kick + chord + hat
 }
 
 fn draw(ui: &mut egui::Ui, st: &mut State) {
@@ -117,11 +126,12 @@ fn draw(ui: &mut egui::Ui, st: &mut State) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("film") {
+    if let Some(mode @ ("film" | "shots")) = args.first().map(String::as_str) {
         std::env::set_var("HOME", std::env::temp_dir().join("sdsp-ui-gallery"));
         ui_kit::set_theme(Theme::Dark);
-        if let Err(e) = film::run(&args[1..]) {
-            eprintln!("ui-gallery film: {e}");
+        let run = if mode == "shots" { shots::run } else { film::run };
+        if let Err(e) = run(&args[1..]) {
+            eprintln!("ui-gallery {mode}: {e}");
             std::process::exit(1);
         }
         return;

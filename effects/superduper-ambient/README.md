@@ -1,5 +1,7 @@
 # SuperDuper Ambient
 
+![SuperDuper Ambient](../../docs/screenshots/ambient.png)
+
 Autonomous chord-drone generator — no MIDI input required. Drop on a
 track and it plays a slow evolving pad on its own. Great for ambient
 beds, soundtrack underlays, idle-state DAW background.

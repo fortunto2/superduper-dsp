@@ -1,5 +1,7 @@
 # SuperDuper Filter
 
+![SuperDuper Filter](../../docs/screenshots/filter.png)
+
 Multi-mode resonant filter with Drive (Tanh/Tape/Tube), LFO (free +
 tempo sync) and Envelope Follower. Designed for Daft-Punk-style
 filter sweeps on the master bus.

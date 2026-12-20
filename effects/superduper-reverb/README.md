@@ -1,5 +1,7 @@
 # SuperDuper Reverb
 
+![SuperDuper Reverb](../../docs/screenshots/reverb.png)
+
 Dattorro figure-of-eight plate reverb with modulated allpasses,
 sidechain ducking, and Lagrange-3 fractional taps for click-free
 SIZE sweeps.

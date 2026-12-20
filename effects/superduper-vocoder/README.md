@@ -1,5 +1,7 @@
 # SuperDuper Vocoder
 
+![SuperDuper Vocoder](../../docs/screenshots/vocoder.png)
+
 A classic **multi-band channel vocoder** tuned for a robot-voice character —
 Daft Punk / Kraftwerk / talkbox, plus a full family of jaw-harp (kubyz)
 patches. Sing or talk into it and your voice drives a synthesized carrier

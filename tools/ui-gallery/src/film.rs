@@ -16,42 +16,141 @@ use superduper_dsp_sdk::clap_helpers::ParamDef;
 use superduper_synth_core::wav::parse_wav_file;
 
 /// One plugin as the film sees it: its param table, where its values live, its scope, its window.
-struct Window {
+pub(super) struct Window {
     defs: &'static [ParamDef],
     set: Box<dyn Fn(usize, f32)>,
     /// One sample of the render (wet) and of the stage's input (dry; the wet one when none is given).
-    push: Box<dyn Fn(f32, f32)>,
+    pub(super) push: Box<dyn Fn(f32, f32)>,
     /// Called once per frame after the params are set (a plugin's own GUI flags, e.g. a learned profile).
     tick: Box<dyn Fn(&[f32], &[f32])>,
-    draw: Box<dyn FnMut(&egui::Context)>,
-    style: fn(&egui::Context),
-    size: (u32, u32),
+    pub(super) draw: Box<dyn FnMut(&egui::Context)>,
+    pub(super) style: fn(&egui::Context),
+    pub(super) size: (u32, u32),
 }
 
-fn window(plugin: &str) -> Result<Window, String> {
-    match plugin {
-        "denoise" => {
-            use superduper_denoise as d;
-            let shared = d::PluginShared::new().shared_handle();
-            let (s1, s2, s3) = (shared.clone(), shared.clone(), shared.clone());
-            let mut gui = d::gui::Headless::new(shared);
-            Ok(Window {
+// Film and stills share the same constructors. Only stills select a demo preset.
+type Factory = fn(bool) -> Window;
+
+macro_rules! plugin {
+    ($slug:literal, $module:ident, $setup:expr) => {
+        ($slug, |demo| {
+            use $module as d;
+            let shared = d::PluginShared::default().shared_handle();
+            if demo { ($setup)(&shared); }
+            let params = shared.clone();
+            let mut gui = d::gui::Headless::new(shared.clone());
+            Window {
                 defs: d::PARAMS,
-                set: Box::new(move |i, v| s1.params[i].store(v, Ordering::Relaxed)),
-                push: Box::new(move |x, _| s2.scope.push(x)),
-                // Learn going off freezes the profile: the window says it is in use from then on.
-                tick: Box::new(move |prev, now| {
-                    if prev[d::P_LEARN] >= 0.5 && now[d::P_LEARN] < 0.5 {
-                        s3.has_profile.store(true, Ordering::Relaxed);
-                    }
-                }),
+                set: Box::new(move |i, v| params.params[i].store(v, Ordering::Relaxed)),
+                push: Box::new(move |x, _| shared.scope.push(x)),
+                tick: Box::new(|_, _| {}),
                 draw: Box::new(move |ctx| gui.draw(ctx)),
                 style: d::gui::Headless::style,
                 size: d::gui::Headless::size(),
-            })
-        }
-        "compressor" => compressor(),
-        other => Err(format!("ui-gallery film: no window for `{other}` yet (have: denoise, compressor)")),
+            }
+        })
+    };
+    ($slug:literal, $module:ident $(; $extra:expr)?) => {
+        plugin!($slug, $module, |s: &d::SharedParams| {
+            d::presets::apply(s, &d::presets::PRESETS[1]);
+            s.active_preset.store(1, Ordering::Relaxed);
+            $(($extra)(s);)?
+        })
+    };
+}
+
+pub(super) const WINDOWS: &[(&str, Factory)] = &[
+    plugin!("ambient", superduper_ambient),
+    plugin!("audio2midi", superduper_audio2midi, crate::shots::midi),
+    plugin!("chorus", superduper_chorus, |s: &d::SharedParams| {
+        d::presets::apply(s, &d::presets::PRESETS[6]);
+        s.active_preset.store(6, Ordering::Relaxed);
+    }),
+    ("compressor", compressor),
+    plugin!("delay", superduper_delay),
+    ("denoise", denoise),
+    plugin!("double", superduper_double; crate::shots::double),
+    plugin!("drum", superduper_drum),
+    plugin!("eq", superduper_eq),
+    plugin!("filter", superduper_filter),
+    plugin!("formant", superduper_formant, |s| d::apply_preset_idx(s, 1)),
+    plugin!("granular", superduper_granular, crate::shots::granular),
+    plugin!("harmonic", superduper_harmonic; crate::shots::harmonic),
+    plugin!("kubyz", superduper_kubyz, |s| d::apply_preset_idx(s, 1)),
+    plugin!("limiter", superduper_limiter; crate::shots::limiter),
+    plugin!("lineq", superduper_lineq),
+    plugin!("looper", superduper_looper, crate::shots::looper),
+    plugin!("midside", superduper_midside),
+    plugin!("morph", superduper_morph; crate::shots::morph),
+    plugin!("multiband", superduper_multiband),
+    plugin!("nam", superduper_nam),
+    plugin!("pad", superduper_pad),
+    plugin!("pitch", superduper_pitch),
+    plugin!("reverb", superduper_reverb),
+    plugin!("sampler", superduper_sampler, crate::shots::sampler),
+    plugin!("saturator", superduper_saturator),
+    plugin!("soothe", superduper_soothe; crate::shots::soothe),
+    plugin!("space", superduper_space),
+    ("spectrum", spectrum),
+    plugin!("stretch", superduper_stretch, crate::shots::stretch),
+    plugin!("supermass", superduper_supermass),
+    plugin!("tune", superduper_tune; crate::shots::tune),
+    plugin!("vocal", superduper_vocal),
+    plugin!("vocoder", superduper_vocoder; crate::shots::vocoder),
+    plugin!("wave", superduper_wave, |s| d::apply_preset(s, 10)),
+    plugin!("wind", superduper_wind, |s| d::apply_preset_idx(s, 1)),
+];
+
+pub(super) fn window(plugin: &str, demo: bool) -> Result<Window, String> {
+    WINDOWS.iter().find(|(name, _)| *name == plugin)
+        .map(|(_, make)| make(demo))
+        .ok_or_else(|| format!("no window for `{plugin}`"))
+}
+
+fn spectrum(demo: bool) -> Window {
+    use std::cell::RefCell;
+    use superduper_spectrum as d;
+    let shared = d::PluginShared::default().shared_handle();
+    if demo { crate::shots::spectrum(&shared); }
+    let params = shared.clone();
+    let mut gui = d::gui::Headless::new(shared.clone());
+    let producer = RefCell::new(gui.connect());
+    Window {
+        defs: d::PARAMS,
+        set: Box::new(move |i, v| params.params[i].store(v, Ordering::Relaxed)),
+        push: Box::new(move |x, _| {
+            shared.scope.push(x);
+            let _ = producer.borrow_mut().push(x);
+        }),
+        tick: Box::new(|_, _| {}),
+        draw: Box::new(move |ctx| gui.draw(ctx)),
+        style: d::gui::Headless::style,
+        size: d::gui::Headless::size(),
+    }
+}
+
+fn denoise(demo: bool) -> Window {
+    use superduper_denoise as d;
+    let shared = d::PluginShared::new().shared_handle();
+    if demo {
+        d::presets::apply(&shared, &d::presets::PRESETS[1]);
+        shared.active_preset.store(1, Ordering::Relaxed);
+    }
+    let (s1, s2, s3) = (shared.clone(), shared.clone(), shared.clone());
+    let mut gui = d::gui::Headless::new(shared);
+    Window {
+        defs: d::PARAMS,
+        set: Box::new(move |i, v| s1.params[i].store(v, Ordering::Relaxed)),
+        push: Box::new(move |x, _| s2.scope.push(x)),
+        // Learn going off freezes the profile: the window says it is in use from then on.
+        tick: Box::new(move |prev, now| {
+            if prev[d::P_LEARN] >= 0.5 && now[d::P_LEARN] < 0.5 {
+                s3.has_profile.store(true, Ordering::Relaxed);
+            }
+        }),
+        draw: Box::new(move |ctx| gui.draw(ctx)),
+        style: d::gui::Headless::style,
+        size: d::gui::Headless::size(),
     }
 }
 
@@ -59,17 +158,22 @@ fn window(plugin: &str) -> Result<Window, String> {
 /// there is no detector to ask, so the film measures them the way the meter shows them: the
 /// peak of each `SCOPE_HOP` samples in and out, and the gain reduction as the ratio of the two
 /// envelopes (10 ms) less the makeup gain, never above 0 dB.
-fn compressor() -> Result<Window, String> {
+fn compressor(demo: bool) -> Window {
     use std::cell::RefCell;
     use superduper_compressor as c;
     let shared = c::PluginShared::new().shared_handle();
+    if demo {
+        c::presets::apply(&shared, &c::presets::PRESETS[1]);
+        shared.active_preset.store(1, Ordering::Relaxed);
+    }
     let (s1, s2) = (shared.clone(), shared.clone());
     let mut gui = c::gui::Headless::new(shared);
+    if demo { gui.set_scope_visible(false); }
     // peak in, peak out, deepest GR this hop, samples in the hop, envelope in, envelope out
     let acc = RefCell::new((0f32, 0f32, 0f32, 0usize, 0f32, 0f32));
     let k = (-1.0f32 / (0.010 * 48_000.0)).exp();
     let db = |x: f32| 20.0 * x.max(1e-7).log10();
-    Ok(Window {
+    Window {
         defs: c::PARAMS,
         set: Box::new(move |i, v| s1.params[i].store(v, Ordering::Relaxed)),
         push: Box::new(move |wet, dry| {
@@ -96,7 +200,7 @@ fn compressor() -> Result<Window, String> {
         draw: Box::new(move |ctx| gui.draw(ctx)),
         style: c::gui::Headless::style,
         size: c::gui::Headless::size(),
-    })
+    }
 }
 
 /// `[[seconds, value]]` breakpoints, linear, clamped outside — as sdsp-chain applies them.
@@ -164,7 +268,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let dry = rest.get(1).map(|d| parse_wav_file(Path::new(d)).map_err(|e| format!("{d}: {e}"))).transpose()?;
     let sr = audio.sample_rate as f32;
     let seconds = audio.frame_count() as f32 / sr;
-    let w = window(plugin)?;
+    let w = window(plugin, false)?;
     let defs = w.defs;
     let (fixed, curves) = stage(Path::new(recipe), plugin, defs)?;
     let values = |t: f32| -> Vec<f32> {

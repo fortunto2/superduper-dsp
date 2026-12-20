@@ -1,5 +1,7 @@
 # SuperDuper Harmonic Clean
 
+![SuperDuper Harmonic Clean](../../docs/screenshots/harmonic.png)
+
 A **pitch-locked harmonic comb denoiser**, built to clean a **piezo / electric
 kubyz** (jaw-harp, khomus). A contact pickup on a metal reed grabs the musical
 harmonics *and* a layer of inharmonic micro-rustle — finger/contact noise, reed

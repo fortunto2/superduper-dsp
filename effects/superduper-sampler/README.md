@@ -1,5 +1,7 @@
 # SuperDuper Sampler
 
+![SuperDuper Sampler](../../docs/screenshots/sampler.png)
+
 Polyphonic WAV player with YIN pitch tuner, multi-mode SVF filter,
 reverse playback, loop region, velocity mapping, and pack discovery
 from your music folders.

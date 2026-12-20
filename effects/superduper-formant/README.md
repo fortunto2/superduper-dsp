@@ -1,5 +1,7 @@
 # SuperDuper Formant
 
+![SuperDuper Formant](../../docs/screenshots/formant.png)
+
 A **mouth** for any sound. Three band-pass vocal-tract resonances — F1, F2, F3 —
 imposed on whatever goes in, articulated by hand, by a voice, or by itself.
 

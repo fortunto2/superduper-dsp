@@ -1,5 +1,7 @@
 # SuperDuper LinEq
 
+![SuperDuper LinEq](../../docs/screenshots/lineq.png)
+
 Linear-phase 3-band FIR mastering EQ. Same target curve as the
 parametric [EQ](../superduper-eq/README.md) but with **zero phase
 distortion** — no transient smearing, no phase rotation on bus.

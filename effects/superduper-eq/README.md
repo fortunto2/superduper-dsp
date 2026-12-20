@@ -1,5 +1,7 @@
 # SuperDuper EQ
 
+![SuperDuper EQ](../../docs/screenshots/eq.png)
+
 3-band parametric EQ — low shelf + mid peaking + high shelf + HP/LP +
 output trim. Classic RBJ biquad cookbook math.
 

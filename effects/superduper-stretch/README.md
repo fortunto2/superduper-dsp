@@ -1,5 +1,7 @@
 # SuperDuper Stretch
 
+![SuperDuper Stretch](../../docs/screenshots/stretch.png)
+
 Extreme time-stretch — PaulStretch, running live in your DAW. Four seconds of
 singing becomes a minute of weather.
 

@@ -1,5 +1,7 @@
 # SuperDuper Limiter
 
+![SuperDuper Limiter](../../docs/screenshots/limiter.png)
+
 Lookahead brickwall limiter with 4× true-peak detection, dithering,
 and live GR meter. Final stage of a mastering chain.
 

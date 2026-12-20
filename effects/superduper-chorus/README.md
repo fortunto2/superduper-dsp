@@ -1,5 +1,7 @@
 # SuperDuper Chorus
 
+![SuperDuper Chorus](../../docs/screenshots/chorus.png)
+
 Multi-tap modulated delay with band-named factory presets — from
 Joy Division Atmosphere to Cocteau Twins shimmer to Vangelis Blade
 Runner CS-80 lushness.

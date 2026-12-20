@@ -1,5 +1,7 @@
 # SuperDuper Space
 
+![SuperDuper Space](../../docs/screenshots/space.png)
+
 A track's place in the room. Stereo (or mono) in, up to 12 channels out —
 `L R C LFE Ls Rs Lb Rb Tfl Tfr Tbl Tbr`, the order REAPER, Logic and the ITU
 tables share — and a map you drag the source around on. Not a Dolby Atmos

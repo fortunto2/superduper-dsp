@@ -47,12 +47,6 @@ fn render(dir: &Path, name: &str) -> Result<(), String> {
     let w = window(name, true)?;
     let (width, height) = w.size;
     let mut draw = w.draw;
-    // Fit the scrollable panels in the native window with egui's UI zoom.
-    let zoom = match name {
-        "wave" | "kubyz" | "sampler" => 0.72,
-        "vocal" => 0.88,
-        _ => 1.,
-    };
     let mut style = Some(w.style);
     let block = if name == "compressor" {
         BLOCK / 2
@@ -68,7 +62,6 @@ fn render(dir: &Path, name: &str) -> Result<(), String> {
             move |ctx, _: &mut ()| {
                 if let Some(install) = style.take() {
                     install(ctx);
-                    ctx.set_zoom_factor(zoom);
                 }
                 draw(ctx);
             },

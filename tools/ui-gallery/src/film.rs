@@ -1,7 +1,7 @@
 //! `ui-gallery film <plugin> <recipe.toml> <rendered.wav> <out_dir> [fps] [dry.wav]`: the plugin's own
 //! window, frame by frame, at work on a render — the "capture" door for a plugin's promo film.
 //!
-//! The recipe is the sdsp-chain TOML that made `rendered.wav`: the window takes its stage's
+//! The recipe is the sdsp-chain TOML that made `rendered.wav`: the window takes its instrument track's or stage's
 //! `params` and follows its `automate` breakpoints (the same `[[seconds, value]]` notation,
 //! linear, clamped), so a knob turns on screen exactly as it turned in the render, and the
 //! window's analyzer is fed that render's samples at the frame's time (and, for a window that
@@ -19,6 +19,7 @@ use superduper_synth_core::wav::parse_wav_file;
 pub(super) struct Window {
     defs: &'static [ParamDef],
     set: Box<dyn Fn(usize, f32)>,
+    recall: Option<Box<dyn Fn(usize) -> Vec<f32>>>,
     /// One sample of the render (wet) and of the stage's input (dry; the wet one when none is given).
     pub(super) push: Box<dyn Fn(f32, f32)>,
     /// Called once per frame after the params are set (a plugin's own GUI flags, e.g. a learned profile).
@@ -32,19 +33,31 @@ pub(super) struct Window {
 type Factory = fn(bool) -> Window;
 
 macro_rules! plugin {
-    ($slug:literal, $module:ident, $setup:expr) => {
+    ($slug:literal, $module:ident, $setup:expr $(, $apply:expr)?) => {
         ($slug, |demo| {
             use $module as d;
             let shared = d::PluginShared::default().shared_handle();
             if demo { ($setup)(&shared); }
             let params = shared.clone();
-            let mut gui = d::gui::Headless::new(shared.clone());
+            let gui = std::rc::Rc::new(std::cell::RefCell::new(d::gui::Headless::new(shared.clone())));
+            let recall: Option<Box<dyn Fn(usize) -> Vec<f32>>> = None;
+            $(
+                let target = shared.clone();
+                let editor = gui.clone();
+                let recall = recall.or_else(|| Some(Box::new(move |i| {
+                    ($apply)(&target, i);
+                    // Headless snapshots the selected name and waveform at construction.
+                    *editor.borrow_mut() = d::gui::Headless::new(target.clone());
+                    target.params.iter().map(|p| p.load(Ordering::Relaxed)).collect()
+                })));
+            )?
             Window {
+                recall,
                 defs: d::PARAMS,
                 set: Box::new(move |i, v| params.params[i].store(v, Ordering::Relaxed)),
                 push: Box::new(move |x, _| shared.scope.push(x)),
                 tick: Box::new(|_, _| {}),
-                draw: Box::new(move |ctx| gui.draw(ctx)),
+                draw: Box::new(move |ctx| gui.borrow_mut().draw(ctx)),
                 style: d::gui::Headless::style,
                 size: d::gui::Headless::size(),
             }
@@ -60,7 +73,13 @@ macro_rules! plugin {
 }
 
 pub(super) const WINDOWS: &[(&str, Factory)] = &[
-    plugin!("ambient", superduper_ambient),
+    plugin!("ambient", superduper_ambient, |s: &d::SharedParams| {
+        d::presets::apply(s, &d::presets::PRESETS[1]);
+        s.active_preset.store(1, Ordering::Relaxed);
+    }, |s: &d::SharedParams, i: usize| {
+        d::presets::apply(s, &d::presets::PRESETS[i]);
+        s.active_preset.store(i as u32, Ordering::Relaxed);
+    }),
     plugin!("audio2midi", superduper_audio2midi, crate::shots::midi),
     plugin!("chorus", superduper_chorus, |s: &d::SharedParams| {
         d::presets::apply(s, &d::presets::PRESETS[6]);
@@ -70,13 +89,16 @@ pub(super) const WINDOWS: &[(&str, Factory)] = &[
     plugin!("delay", superduper_delay),
     ("denoise", denoise),
     plugin!("double", superduper_double; crate::shots::double),
-    plugin!("drum", superduper_drum),
+    plugin!("drum", superduper_drum, |s: &d::SharedParams| {
+        d::presets::apply(s, &d::presets::PRESETS[1]);
+        s.active_preset.store(1, Ordering::Relaxed);
+    }, d::apply_preset),
     plugin!("eq", superduper_eq),
     plugin!("filter", superduper_filter),
     plugin!("formant", superduper_formant, |s| d::apply_preset_idx(s, 1)),
     plugin!("granular", superduper_granular, crate::shots::granular),
     plugin!("harmonic", superduper_harmonic; crate::shots::harmonic),
-    plugin!("kubyz", superduper_kubyz, |s| d::apply_preset_idx(s, 1)),
+    plugin!("kubyz", superduper_kubyz, |s| d::apply_preset_idx(s, 1), d::apply_preset_idx),
     ("limiter", limiter),
     plugin!("lineq", superduper_lineq),
     plugin!("looper", superduper_looper, crate::shots::looper),
@@ -84,10 +106,13 @@ pub(super) const WINDOWS: &[(&str, Factory)] = &[
     plugin!("morph", superduper_morph; crate::shots::morph),
     plugin!("multiband", superduper_multiband),
     plugin!("nam", superduper_nam),
-    plugin!("pad", superduper_pad),
+    plugin!("pad", superduper_pad, |s: &d::SharedParams| {
+        d::presets::apply(s, &d::presets::PRESETS[1]);
+        s.active_preset.store(1, Ordering::Relaxed);
+    }, d::apply_preset),
     plugin!("pitch", superduper_pitch),
     plugin!("reverb", superduper_reverb),
-    plugin!("sampler", superduper_sampler, crate::shots::sampler),
+    plugin!("sampler", superduper_sampler, crate::shots::sampler, d::apply_preset),
     plugin!("saturator", superduper_saturator),
     plugin!("soothe", superduper_soothe; crate::shots::soothe),
     plugin!("space", superduper_space),
@@ -97,8 +122,8 @@ pub(super) const WINDOWS: &[(&str, Factory)] = &[
     plugin!("tune", superduper_tune; crate::shots::tune),
     plugin!("vocal", superduper_vocal),
     plugin!("vocoder", superduper_vocoder; crate::shots::vocoder),
-    plugin!("wave", superduper_wave, |s| d::apply_preset(s, 10)),
-    plugin!("wind", superduper_wind, |s| d::apply_preset_idx(s, 1)),
+    plugin!("wave", superduper_wave, |s| d::apply_preset(s, 10), d::apply_preset),
+    plugin!("wind", superduper_wind, |s| d::apply_preset_idx(s, 1), d::apply_preset_idx),
 ];
 
 pub(super) fn window(plugin: &str, demo: bool) -> Result<Window, String> {
@@ -116,6 +141,7 @@ fn spectrum(demo: bool) -> Window {
     let mut gui = d::gui::Headless::new(shared.clone());
     let producer = RefCell::new(gui.connect());
     Window {
+        recall: None,
         defs: d::PARAMS,
         set: Box::new(move |i, v| params.params[i].store(v, Ordering::Relaxed)),
         push: Box::new(move |x, _| {
@@ -139,6 +165,7 @@ fn denoise(demo: bool) -> Window {
     let (s1, s2, s3) = (shared.clone(), shared.clone(), shared.clone());
     let mut gui = d::gui::Headless::new(shared);
     Window {
+        recall: None,
         defs: d::PARAMS,
         set: Box::new(move |i, v| s1.params[i].store(v, Ordering::Relaxed)),
         push: Box::new(move |x, _| s2.scope.push(x)),
@@ -174,6 +201,7 @@ fn compressor(demo: bool) -> Window {
     let k = (-1.0f32 / (0.010 * 48_000.0)).exp();
     let db = |x: f32| 20.0 * x.max(1e-7).log10();
     Window {
+        recall: None,
         defs: c::PARAMS,
         set: Box::new(move |i, v| s1.params[i].store(v, Ordering::Relaxed)),
         push: Box::new(move |wet, dry| {
@@ -231,6 +259,7 @@ fn limiter(demo: bool) -> Window {
     // meter, true peak, envelope in, envelope out, deepest GR this hop, peak out this hop, samples
     let acc = RefCell::new((LoudnessMeter::new(sr), TruePeakDetector::new(), 0f32, 0f32, 0f32, 0f32, 0usize));
     Window {
+        recall: None,
         defs: d::PARAMS,
         set: Box::new(move |i, v| s1.params[i].store(v, Ordering::Relaxed)),
         push: Box::new(move |wet, dry| {
@@ -282,38 +311,75 @@ fn index(defs: &[ParamDef], name: &str) -> Result<usize, String> {
         .ok_or_else(|| format!("no param `{name}`"))
 }
 
-/// The plugin's stage of the recipe: fixed values and automation curves, by param index.
-type Curves = Vec<(usize, Vec<(f32, f32)>)>;
-fn stage(recipe: &Path, plugin: &str, defs: &[ParamDef]) -> Result<(Vec<(usize, f32)>, Curves), String> {
-    let text = std::fs::read_to_string(recipe).map_err(|e| format!("{}: {e}", recipe.display()))?;
-    let doc: toml::Value = text.parse().map_err(|e| format!("{}: {e}", recipe.display()))?;
-    let stages = doc.get("stage").and_then(|s| s.as_array()).ok_or("recipe: no [[stage]]")?;
-    let st = stages
-        .iter()
-        .find(|s| s.get("plugin").and_then(|p| p.as_str()) == Some(plugin))
-        .ok_or_else(|| format!("recipe: no stage for `{plugin}`"))?;
-    let num = |v: &toml::Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)).map(|f| f as f32);
-    let mut fixed = vec![];
-    for (k, v) in st.get("params").and_then(|p| p.as_table()).into_iter().flatten() {
-        fixed.push((index(defs, k)?, num(v).ok_or_else(|| format!("param `{k}`: a number"))?));
-    }
-    let mut curves = vec![];
-    for (k, v) in st.get("automate").and_then(|p| p.as_table()).into_iter().flatten() {
-        let pts: Vec<(f32, f32)> = v
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|p| {
-                let p = p.as_array()?;
-                Some((num(p.first()?)?, num(p.get(1)?)?))
-            })
-            .collect();
-        if pts.is_empty() {
-            return Err(format!("automate `{k}`: [[seconds, value], …]"));
+#[derive(Default)]
+struct Motion {
+    fixed: Vec<(usize, f32)>,
+    curves: Vec<(usize, Vec<(f32, f32)>)>,
+    preset: Vec<(f32, f32)>,
+    current: Option<usize>,
+    base: Vec<f32>,
+}
+
+impl Motion {
+    fn parse(doc: &toml::Value, plugin: &str, w: &Window) -> Result<Self, String> {
+        let find = |kind: &str, key: &str| {
+            doc.get(kind)?.as_array()?.iter().find(|s| s.get(key).and_then(|p| p.as_str()) == Some(plugin))
+        };
+        let track = w.recall.as_ref().and_then(|_| find("track", "instrument"));
+        let st = track.or_else(|| find("stage", "plugin"))
+            .ok_or_else(|| format!("recipe: no track or stage for `{plugin}`"))?;
+        let num = |v: &toml::Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64))
+            .map(|f| f as f32).filter(|f| f.is_finite()).ok_or_else(|| format!("{plugin}: expected a number"));
+        let mut m = Motion {
+            base: w.defs.iter().map(|d| d.default as f32).collect(),
+            ..Default::default()
+        };
+        if let Some(v) = track.and_then(|t| t.get("preset")) {
+            m.preset = vec![(0., num(v)?)];
         }
-        curves.push((index(defs, k)?, pts));
+        let selector = |k: &str| track.is_some() && k.eq_ignore_ascii_case("Preset");
+        for (k, v) in st.get("params").and_then(|p| p.as_table()).into_iter().flatten() {
+            if selector(k) {
+                m.preset = vec![(0., num(v)?)];
+            } else {
+                let value = match v.as_bool() { Some(b) => b as u8 as f32, None => num(v)? };
+                m.fixed.push((index(w.defs, k)?, value));
+            }
+        }
+        for (k, v) in st.get("automate").and_then(|p| p.as_table()).into_iter().flatten() {
+            let invalid = || format!("automate `{k}`: [[seconds, value], …]");
+            let mut pts = vec![];
+            for p in v.as_array().ok_or_else(invalid)? {
+                let pair = p.as_array().filter(|p| p.len() == 2).ok_or_else(invalid)?;
+                pts.push((num(&pair[0])?, num(&pair[1])?));
+            }
+            if pts.is_empty() { continue; }
+            pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+            if selector(k) {
+                m.preset = pts;
+            } else {
+                m.curves.push((index(w.defs, k)?, pts));
+            }
+        }
+        Ok(m)
     }
-    Ok((fixed, curves))
+
+    fn values(&mut self, t: f32, defs: &[ParamDef], recall: Option<&dyn Fn(usize) -> Vec<f32>>) -> Vec<f32> {
+        if !self.preset.is_empty() {
+            let last = index(defs, "Preset").map(|i| defs[i].max as usize)
+                .unwrap_or_else(|_| superduper_ambient::presets::PRESETS.len() - 1);
+            let next = (at(&self.preset, t).round() as usize).min(last);
+            if self.current != Some(next) {
+                self.base = recall.expect("instrument track")(next);
+                self.current = Some(next);
+            }
+        }
+        let mut v = self.base.clone();
+        for &(i, x) in &self.fixed { v[i] = x; }
+        for (i, pts) in &self.curves { v[*i] = at(pts, t); }
+        for (x, d) in v.iter_mut().zip(defs) { *x = x.clamp(d.min as f32, d.max as f32); }
+        v
+    }
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -330,17 +396,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     RATE.store(audio.sample_rate, Ordering::Relaxed);
     let w = window(plugin, false)?;
     let defs = w.defs;
-    let (fixed, curves) = stage(Path::new(recipe), plugin, defs)?;
-    let values = |t: f32| -> Vec<f32> {
-        let mut v: Vec<f32> = defs.iter().map(|d| d.default as f32).collect();
-        for &(i, x) in &fixed {
-            v[i] = x;
-        }
-        for (i, pts) in &curves {
-            v[*i] = at(pts, t);
-        }
-        v
-    };
+    let text = std::fs::read_to_string(recipe).map_err(|e| format!("{recipe}: {e}"))?;
+    let doc: toml::Value = text.parse().map_err(|e| format!("{recipe}: {e}"))?;
+    let mut motion = Motion::parse(&doc, plugin, &w)?;
+    let mut values = |t| motion.values(t, defs, w.recall.as_deref());
     let frames = (seconds * fps).floor() as usize;
     let (ww, wh) = w.size;
     let (set, push, tick, style) = (w.set, w.push, w.tick, w.style);
@@ -395,6 +454,81 @@ pub fn run(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wave_values_follow_preset_steps_and_overrides() {
+        use superduper_wave::{P_CUTOFF, P_DETUNE, P_PRESET, P_UNISON, P_WT_POS};
+        let mut w = window("wave", false).unwrap();
+        let doc = r#"
+            [[track]]
+            instrument = "wave"
+            params = { Unison = 2 }
+            automate = { Preset = [[0,1],[0.999,1],[1,9]], Cutoff = [[0,200],[2,8000]] }
+        "#.parse().unwrap();
+        let mut m = Motion::parse(&doc, "wave", &w).unwrap();
+        let mut values = |t| m.values(t, w.defs, w.recall.as_deref());
+        let ctx = egui::Context::default();
+        (w.style)(&ctx);
+        let mut shows = |name: &str| {
+            let frame = ctx.run(egui::RawInput::default(), |ctx| (w.draw)(ctx));
+            frame.shapes.iter().any(|s| matches!(&s.shape,
+                egui::Shape::Text(text) if text.galley.text() == name))
+        };
+        let a = values(0.999);
+        assert!(shows("Saw"));
+        assert_eq!((a[P_PRESET], a[P_UNISON], a[P_WT_POS]), (1., 2., 0.));
+        let b = values(1.);
+        assert!(shows("Reese Bass"));
+        assert_eq!((b[P_PRESET], b[P_UNISON], b[P_CUTOFF]), (9., 2., 4100.));
+        let c = values(2.);
+        assert_eq!((c[P_WT_POS], c[P_DETUNE], c[P_CUTOFF]), (0.3, 18., 8000.));
+    }
+
+    #[test]
+    fn instrument_tracks_recall_fixed_factory_values() {
+        for plugin in ["wave", "kubyz", "pad", "drum", "sampler", "wind", "ambient"] {
+            let w = window(plugin, false).unwrap();
+            let doc = format!("[[track]]\ninstrument='{plugin}'\npreset=0.8").parse().unwrap();
+            let mut m = Motion::parse(&doc, plugin, &w).unwrap();
+            let v = m.values(0., w.defs, w.recall.as_deref());
+            if plugin == "ambient" {
+                assert_eq!(v[superduper_ambient::P_ROOT], 55.);
+            } else {
+                assert_eq!(v[index(w.defs, "Preset").unwrap()], 1., "{plugin}");
+            }
+        }
+    }
+
+    #[test]
+    fn captures_fit_without_scrolling() {
+        let mut overflow = vec![];
+        for &(name, make) in WINDOWS {
+            for demo in [false, true] {
+                let mut w = make(demo);
+                let ctx = egui::Context::default();
+                (w.style)(&ctx);
+                let (width, height) = w.size;
+                let size = egui::vec2(width as f32, height as f32);
+                let mut input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    events: vec![egui::Event::PointerMoved(egui::pos2(20., size.y - 30.))],
+                    ..Default::default()
+                };
+                input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().native_pixels_per_point = Some(2.);
+                let _ = ctx.run(input.clone(), |ctx| (w.draw)(ctx));
+                // ScrollArea clips its children to the viewport, hiding overflow
+                // from used_rect. It consumes a wheel step only if it can scroll.
+                let _ = ctx.run(input, |ctx| {
+                    ctx.input_mut(|i| i.smooth_scroll_delta.y = -0.1);
+                    (w.draw)(ctx);
+                    if ctx.input(|i| i.smooth_scroll_delta.y == 0.) || ctx.used_rect().bottom() > size.y {
+                        overflow.push((name, demo, width, height));
+                    }
+                });
+            }
+        }
+        assert!(overflow.is_empty(), "{overflow:?}");
+    }
 
     #[test]
     fn breakpoints_are_linear_and_clamped_like_sdsp_chain() {

@@ -128,7 +128,7 @@ impl Headless {
             preset_names: PRESETS.iter().map(|p| p.name).collect(),
         })
     }
-    pub fn size() -> (u32, u32) { (DEFAULT_WIDTH, DEFAULT_HEIGHT) }
+    pub fn size() -> (u32, u32) { (DEFAULT_WIDTH, 860) }
     pub fn style(ctx: &egui::Context) { core_gui::install_default_style(ctx) }
     pub fn draw(&mut self, ctx: &egui::Context) { draw(ctx, &mut self.0) }
 }

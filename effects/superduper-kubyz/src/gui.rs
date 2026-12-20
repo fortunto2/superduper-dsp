@@ -397,7 +397,7 @@ impl Headless {
             formant_editor: Default::default(),
         })
     }
-    pub fn size() -> (u32, u32) { (DEFAULT_WIDTH, DEFAULT_HEIGHT) }
+    pub fn size() -> (u32, u32) { (DEFAULT_WIDTH, 1100) }
     pub fn style(ctx: &egui::Context) { core_gui::install_default_style(ctx) }
     pub fn draw(&mut self, ctx: &egui::Context) { draw(ctx, &mut self.0) }
 }

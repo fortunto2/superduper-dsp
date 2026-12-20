@@ -19,7 +19,7 @@
 //!                                       │
 //!                                  makeup ×
 //!                                       │
-//!                          mix with dry → out_L,R
+//!                          mix with dry → M/S decode → ceiling guard → out_L,R
 //! ```
 //!
 //! Stereo linked — gain reduction is the max of either channel's contribution,
@@ -51,8 +51,9 @@ use std::ffi::CStr;
 use std::sync::atomic::Ordering;
 use superduper_dsp_sdk::clap_helpers::{ParamDef, SidechainSnapshot};
 use superduper_dsp_sdk::{build_date, build_num, plugin_display_name, version_string};
+use superduper_synth_core::peak_limit::{GainSmoother, Upsampler4x, LIM_DELAY};
 use superduper_synth_core::dsp_blocks::{
-    oversample_apply, CompressorCurve, DelayLine, Oversampler2x, SmoothedParam,
+    oversample_apply, CompressorCurve, DelayLine, LatencyDelay, Oversampler2x, SmoothedParam,
     OVERSAMPLE_LATENCY,
 };
 
@@ -85,9 +86,9 @@ pub const PARAMS: &[ParamDef] = &[
     // pre-attenuation outweighs the transient catch. ZLCompressor caps
     // around 10 ms; we go a touch farther for "brickwall-ish" behavior.
     ParamDef { id: 9,  name: b"Lookahead", min: 0.0,   max: 15.0,   default: 2.0,   unit: "ms" },
-    // Soft tanh ceiling on the output to catch overshoots after makeup.
-    // 0 dB = effectively off (tanh saturates only at very large inputs).
-    // Negative values progressively clamp peaks toward the chosen ceiling.
+    // 0 dB disables Ceiling. Below zero, cap output samples after Mix and
+    // M/S decode. At 2×/4× also limit reconstructed peaks (target ≤ +0.2 dB
+    // above Ceiling). Bypass preserves the delayed dry signal.
     ParamDef { id: 10, name: b"Ceiling",   min: -12.0, max: 0.0,    default: 0.0,   unit: "dB" },
     // Stereo coupling: 1.0 = fully linked (max of L/R drives both),
     // 0.0 = fully independent (each channel gets its own GR).
@@ -395,6 +396,11 @@ pub struct PluginAudioProcessor<'a> {
     os1_r: Oversampler2x,
     os2_l: Oversampler2x,
     os2_r: Oversampler2x,
+    peak_l: Upsampler4x,
+    peak_r: Upsampler4x,
+    peak_gain: GainSmoother,
+    peak_delay_l: LatencyDelay,
+    peak_delay_r: LatencyDelay,
     sample_rate: f32,
     /// Deepest RMS-stage / peak-stage GR of the current block (meter doc).
     blk_gr_rms: f32,
@@ -408,12 +414,14 @@ pub struct PluginAudioProcessor<'a> {
     restart_requested: bool,
 }
 
-/// What the plugin delays the signal by: lookahead, plus the halfband pair
+/// What the plugin delays the signal by: lookahead, plus the halfband pair and peak guard
 /// when the oversampled ceiling is engaged. activate() and process() must
 /// agree on this, or PDC is wrong from the first block.
 fn total_latency(sr: f32, lookahead_ms: f32, ceiling_db: f32, os_mode: u32) -> u32 {
     let look = sr * 0.001 * lookahead_ms.clamp(0.0, MAX_LOOKAHEAD_MS);
-    let os = if ceiling_db < -0.05 { OVERSAMPLE_LATENCY[(os_mode as usize).min(2)] } else { 0 };
+    let os = if ceiling_db < 0.0 && os_mode > 0 {
+        OVERSAMPLE_LATENCY[(os_mode as usize).min(2)] + LIM_DELAY
+    } else { 0 };
     look as u32 + os as u32
 }
 
@@ -449,7 +457,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // Size the delay line for the max-knob position so we never have
         // to re-allocate on the audio thread when the user pushes Lookahead.
         let max_look_samples = sr * 0.001 * MAX_LOOKAHEAD_MS;
-        let cap = (max_look_samples as usize + 64).next_power_of_two().max(1024);
+        let cap = (max_look_samples as usize + 64 + LIM_DELAY).next_power_of_two().max(1024);
         let max_frames = audio_config.max_frames_count as usize;
 
         let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
@@ -494,6 +502,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             os1_r: Oversampler2x::default(),
             os2_l: Oversampler2x::default(),
             os2_r: Oversampler2x::default(),
+            peak_l: Upsampler4x::default(),
+            peak_r: Upsampler4x::default(),
+            peak_gain: GainSmoother::default(),
+            peak_delay_l: LatencyDelay::new(LIM_DELAY),
+            peak_delay_r: LatencyDelay::new(LIM_DELAY),
             hold_remaining_samples: 0.0,
             hold_gr_db: 0.0,
             sample_rate: sr,
@@ -517,6 +530,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         self.os1_r = Oversampler2x::default();
         self.os2_l = Oversampler2x::default();
         self.os2_r = Oversampler2x::default();
+        self.peak_l = Upsampler4x::default();
+        self.peak_r = Upsampler4x::default();
+        self.peak_gain = GainSmoother::default();
+        self.peak_delay_l.reset();
+        self.peak_delay_r.reset();
         self.hold_remaining_samples = 0.0;
         self.hold_gr_db = 0.0;
         self.sustained_gr_env = 0.0;
@@ -693,6 +711,10 @@ fn process_stereo_block(
 ) {
     let n = l_read.len().min(r_read.len());
     let look_max_samples = sr * 0.001 * MAX_LOOKAHEAD_MS;
+    // The target sets the hard bound and switches delay paths immediately.
+    // Only the tanh colour follows the smoothed parameter.
+    let enabled = ceiling_target < 0.0;
+    let limit = 10f32.powf(ceiling_target / 20.0);
     for i in 0..n {
         // Capture the raw L/R for scope + ceiling reference. If M/S
         // mode is on, the "L"/"R" we feed through the comp inner loop
@@ -719,7 +741,8 @@ fn process_stereo_block(
         let lookahead_ms = p.smooth_lookahead.step(lookahead_ms_target, sr).max(0.0);
         let ceiling_db = p.smooth_ceiling.step(ceiling_target, sr);
         let link = p.smooth_link.step(link_target, sr).clamp(0.0, 1.0);
-        let look_samples = (sr * 0.001 * lookahead_ms).min(look_max_samples);
+        // write() advances the cursor, so tap 1 is zero delay.
+        let look_samples = 1.0 + (sr * 0.001 * lookahead_ms).min(look_max_samples);
         p.lookahead_samples = look_samples;
 
         let mut release_rms = d.release_rms_ms;
@@ -773,7 +796,7 @@ fn process_stereo_block(
         // CPU overhead beyond the comparison. ZLCompressor's Oversample
         // setting drives the same thing.
         let (mut dry_mix_l, mut dry_mix_r) = (delayed_l, delayed_r);
-        if ceiling_db < -0.05 {
+        if enabled {
             let ceil_lin = 10f32.powf(ceiling_db / 20.0).max(1e-4);
             let clip = |s: f32| ceil_lin * (s / ceil_lin).tanh();
             wet_l = oversample_apply(wet_l, os_mode, &mut p.os1_l, &mut p.os2_l, clip);
@@ -787,17 +810,32 @@ fn process_stereo_block(
             }
         }
 
-        let (out_l, out_r) = if bypassed {
-            (dry_mix_l, dry_mix_r)
-        } else {
-            (dry_mix_l * (1.0 - mix) + wet_l * mix, dry_mix_r * (1.0 - mix) + wet_r * mix)
-        };
+        let out_l = dry_mix_l * (1.0 - mix) + wet_l * mix;
+        let out_r = dry_mix_r * (1.0 - mix) + wet_r * mix;
         // M/S decode back to L/R for the host. L = M+S, R = M-S.
-        let (final_l, final_r) = if ms_mode {
+        let (mut final_l, mut final_r) = if ms_mode {
             (out_l + out_r, out_l - out_r)
         } else {
             (out_l, out_r)
         };
+        // Decimation can overshoot tanh, and dry audio and M/S sums can
+        // raise peaks again. Limit the actual stereo pair with linked gain.
+        if enabled && os_mode > 0 {
+            let peak = p.peak_l.peak(final_l).max(p.peak_r.peak(final_r));
+            let gain = p.peak_gain.step(if peak > limit { limit / peak } else { 1.0 });
+            final_l = p.peak_delay_l.process(final_l) * gain;
+            final_r = p.peak_delay_r.process(final_r) * gain;
+        }
+        if bypassed {
+            // Keep the guard warm and bypass immediately, even mid-transient.
+            let tap = look_samples + total_latency(sr, 0.0, ceiling_target, os_mode) as f32;
+            let l = p.look_l.read_lagrange3(tap);
+            let r = p.look_r.read_lagrange3(tap);
+            (final_l, final_r) = if ms_mode { (l + r, l - r) } else { (l, r) };
+        } else if enabled {
+            final_l = final_l.max(-limit).min(limit);
+            final_r = final_r.max(-limit).min(limit);
+        }
         l_write[i] = final_l;
         r_write[i] = final_r;
 

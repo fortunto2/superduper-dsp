@@ -9,7 +9,7 @@ input, M/S mode, and an oversampled ceiling clipper.
 | Category | Effect (audio-in → audio-out) |
 | Stereo | yes |
 | Sidechain | yes (external port + internal SC HPF) |
-| Latency | 0-2 ms (depends on Lookahead, reported via CLAP) |
+| Latency | Lookahead plus oversampled ceiling delay, reported via CLAP |
 
 ## Curves
 
@@ -31,7 +31,7 @@ input, M/S mode, and an oversampled ceiling clipper.
 
 ## Lookahead
 
-Adds up to **2 ms pre-delay** so the compressor can react before the
+Adds up to **15 ms pre-delay** (default 2 ms) so the compressor can react before the
 transient hits. CLAP `latency` extension reports it so REAPER's PDC
 keeps parallel buses phase-aligned.
 
@@ -55,8 +55,12 @@ the kick's own dynamics.
 
 ## Oversampling
 
-Output ceiling clipper runs at 1× / 2× / 4× to keep aliasing below
-~80 dB at high gain reduction. Default 2×.
+Ceiling is off at 0 dB. Negative values engage the wet tanh clipper and
+cap output samples after Mix and M/S decoding. Native mode (default)
+can still produce inter-sample peaks. At 2× and 4× a stereo-linked
+true-peak limiter targets at most 0.2 dB above Ceiling. Its 74 samples
+of lookahead plus the oversampling filters add 101 samples at 2× or
+115 at 4×. Bypass passes delayed dry audio without limiting.
 
 ## Live readouts
 

@@ -10,6 +10,7 @@
 
 pub mod analysis;
 pub mod dsp_blocks;
+pub mod peak_limit;
 pub mod formant;
 pub mod formant_fx; // formant articulator: tracker + resonators + trajectory (superduper-formant's DSP)
 pub mod formant_track; // live F1/F2/F3 estimator (drives superduper-formant's Follow mode)

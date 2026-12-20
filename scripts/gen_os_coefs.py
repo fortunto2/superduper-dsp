@@ -2,7 +2,7 @@
 """Regenerate the limiter's 4x polyphase inter-sample-peak coefficients.
 
 Usage: uv run --with scipy python scripts/gen_os_coefs.py [taps_per_phase]
-Paste the printed table over OS_COEFS in effects/superduper-limiter/src/lib.rs.
+Paste the printed table over OS_COEFS in synth-core/src/peak_limit.rs.
 """
 import sys
 from scipy.signal import firwin

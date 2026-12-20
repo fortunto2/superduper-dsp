@@ -1,4 +1,5 @@
 [package]
+autobins = false
 name = "sdsp-chain"
 version = "0.1.0"
 edition = "2021"
@@ -7,6 +8,9 @@ description = "Headless multi-plugin chain runner — read input WAV, push throu
 
 [[bin]]
 name = "sdsp-chain"
+path = "src/cli.rs"
+
+[lib]
 path = "src/main.rs"
 
 [dependencies]

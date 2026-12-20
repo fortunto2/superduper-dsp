@@ -1,0 +1,21 @@
+[package]
+name = "sdsp-studio"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+eframe = {version="0.33",default-features=false,features=["wgpu","default_fonts","accesskit","wayland"]}
+egui_kittest = { version = "0.33", features = ["wgpu","snapshot"] }
+cpal = "0.15"
+rmcp = { version = "1.7", features = ["server", "macros", "transport-io"] }
+tokio.workspace = true
+atomic_float = "1"
+superduper-synth-core = { path = "../../synth-core", features = ["gui"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sdsp-chain = { path = "../sdsp-chain" }
+
+[dev-dependencies]
+sdsp-test-kit = { path = "../sdsp-test-kit" }
+rmcp = { version = "1.7", features = ["client"] }

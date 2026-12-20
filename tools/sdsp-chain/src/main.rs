@@ -59,7 +59,7 @@
 //! the same numbers the plugin GUI shows, not normalised 0..1. Run
 //! `--params <plugin>` to see them.
 
-mod check;
+pub mod check;
 mod nelder_mead;
 mod opt;
 mod opt_dsp;
@@ -146,10 +146,10 @@ impl HostHandlers for TH {
 
 /// A stereo signal at a known sample rate.
 #[derive(Clone)]
-struct Audio {
-    l: Vec<f32>,
-    r: Vec<f32>,
-    sr: f64,
+pub struct Audio {
+    pub l: Vec<f32>,
+    pub r: Vec<f32>,
+    pub sr: f64,
 }
 
 impl Audio {
@@ -170,7 +170,7 @@ impl Audio {
         Ok(Audio { l, r, sr: w.sample_rate as f64 })
     }
 
-    fn frames(&self) -> usize {
+    pub fn frames(&self) -> usize {
         self.l.len().min(self.r.len())
     }
 
@@ -230,7 +230,7 @@ struct NoteEv {
 /// Params given as text in the TOML (`"Kit Pack" = "kshmr"`), resolved by the
 /// plugin's own `text_to_value` once it exists — the plugin owns its names.
 type TextParams = Vec<(u32, String)>;
-type InstRenderFn = fn(&ParamSet, &TextParams, &InstrumentMotion, &[NoteEv], usize, f64) -> Audio;
+type InstRenderFn = fn(&ParamSet, &TextParams, &InstrumentMotion, &[NoteEv], usize, f64) -> Result<Audio, String>;
 
 struct PluginSpec {
     key: &'static str,
@@ -480,7 +480,7 @@ macro_rules! impl_instrument {
             notes: &[NoteEv],
             frames: usize,
             sr: f64,
-        ) -> Audio {
+        ) -> Result<Audio, String> {
             let entry = PluginEntry::load_from_clack::<SinglePluginEntry<$plugin_ty>>(
                 concat_cstr!($entry_path),
             )
@@ -507,7 +507,7 @@ macro_rules! impl_instrument {
                     let c = std::ffi::CString::new(text.as_str()).unwrap_or_default();
                     match ext.text_to_value(&mut handle, ClapId::new(*id), &c) {
                         Some(v) => params.push((*id, v)),
-                        None => { eprintln!("sdsp-chain: {}: param {id} does not understand \"{text}\"", $bundle_id); std::process::exit(2); }
+                        None => return Err(format!("{}: param {id} does not understand \"{text}\"", $bundle_id)),
                     }
                 }
             }
@@ -727,7 +727,7 @@ macro_rules! impl_instrument {
 
             out_l.truncate(frames);
             out_r.truncate(frames);
-            Audio { l: out_l, r: out_r, sr }
+            Ok(Audio { l: out_l, r: out_r, sr })
         }
     };
 }
@@ -1220,22 +1220,27 @@ fn resolve_stage(cfg: &StageCfg) -> Result<ResolvedStage, String> {
 // Measurement
 // ===========================================================================
 
-fn measure(label: &str, a: &Audio) {
+/// Integrated LUFS and true peak in dBTP for the rendered stereo signal.
+pub fn levels(a: &Audio) -> (f32, f32) {
     let mut meter = LoudnessMeter::new(a.sr as f32);
     let mut tp = TruePeakDetector::new();
     for (l, r) in a.l.iter().zip(a.r.iter()) {
         meter.process_stereo(*l, *r);
         tp.process_stereo(*l, *r);
     }
+    (meter.integrated_lufs(), tp.dbtp())
+}
+
+fn measure(label: &str, a: &Audio) {
+    let (integrated, tp_db) = levels(a);
     let n = (a.l.len() + a.r.len()).max(1) as f32;
     let sum_sq: f32 =
         a.l.iter().map(|x| x * x).sum::<f32>() + a.r.iter().map(|x| x * x).sum::<f32>();
     let rms = (sum_sq / n).sqrt();
-    let tp_db = tp.dbtp();
     let tp_disp = if tp_db.is_finite() { format!("{tp_db:>6.1}") } else { "  -inf".into() };
     println!(
         "  [{label:>22}]  LUFS-I {:>7.2}   TP {tp_disp} dBTP   RMS {rms:.4}",
-        meter.integrated_lufs()
+        integrated
     );
 }
 
@@ -1294,6 +1299,7 @@ fn run_chain(
     stages: &[ResolvedStage],
     default_sc: Option<&str>,
     sc_cache: &mut SidechainCache,
+    report: bool,
 ) -> Result<Audio, String> {
     for (i, st) in stages.iter().enumerate() {
         // Per-stage sidechain wins; "" disables; otherwise the chain default.
@@ -1324,7 +1330,7 @@ fn run_chain(
         if sc.is_some() {
             tag.push_str(" +sc");
         }
-        measure(&tag, &cur);
+        if report { measure(&tag, &cur); }
     }
     Ok(cur)
 }
@@ -1345,7 +1351,7 @@ fn gain_curve(points: &[[f64; 2]], base_db: f64, frames: usize, sr: f64) -> Vec<
         .collect()
 }
 
-fn main() {
+pub fn cli() {
     if let Err(e) = real_main() {
         eprintln!("sdsp-chain: {e}");
         std::process::exit(1);
@@ -1471,6 +1477,51 @@ fn real_main() -> Result<(), String> {
     println!("══ sdsp-chain ══");
     println!("Config: {}", config_path.display());
 
+    let final_mix = render(&cfg, cli_input, None)?;
+    let sr = final_mix.sr;
+    write_stereo_f32_wav(&out_path, &final_mix.l, &final_mix.r, sr as u32)
+        .map_err(|e| format!("write {}: {e:?}", out_path.display()))?;
+    println!("\nWrote {} ({:.2} s)", out_path.display(), final_mix.frames() as f64 / sr);
+    Ok(())
+}
+
+pub struct Stem {
+    pub name: String,
+    pub audio: Audio,
+    pub muted: bool,
+    pub notes: Vec<(f64, f64, u16, f64)>,
+    pub chain: Vec<String>,
+}
+
+pub struct Session {
+    pub stems: Vec<Stem>,
+    pub mix: Audio,
+    pub master: Vec<String>,
+}
+
+/// File-relative session inputs. Capture the exact contributions at the summing bus.
+pub fn session(path: &Path) -> Result<Session, String> {
+    let raw = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let value: toml::Value = toml::from_str(&raw).map_err(|e| format!("{e}"))?;
+    let cfg: Config = opt_spec::absolutise(&value, path.parent().unwrap_or(Path::new(".")))
+        .try_into().map_err(|e| format!("{e}"))?;
+    if cfg.sample_rate.is_some_and(|sr| !sr.is_finite() || sr < 8000.0 || sr.fract() != 0.0)
+        || !cfg.tail_s.is_finite()
+        || cfg.track.iter().any(|t| t.duration_s.is_some_and(|d| !d.is_finite())) {
+        return Err("invalid session rate or duration".into());
+    }
+    let mut stems = Vec::new();
+    let mix = render(&cfg, None, Some(&mut stems))?;
+    if mix.frames() == 0 { return Err("empty session".into()); }
+    Ok(Session { stems, mix, master: cfg.master.iter().map(|s| s.plugin.clone()).collect() })
+}
+
+fn render(cfg: &Config, cli_input: Option<PathBuf>, mut capture: Option<&mut Vec<Stem>>) -> Result<Audio, String> {
+    // Library renders never write protocol-breaking progress to stdout.
+    let report = capture.is_none();
+    macro_rules! progress {
+        ($($arg:tt)*) => { if report { println!($($arg)*); } };
+    }
     // ---- Assemble the track list ------------------------------------------
     struct InstrJob {
         key: String,
@@ -1674,7 +1725,8 @@ fn real_main() -> Result<(), String> {
         }
     };
     let frames = tracks.iter().map(needed).max().unwrap_or(0) + tail;
-    for t in tracks.iter_mut() {
+    let mut written_notes = BTreeMap::new();
+    for (index, t) in tracks.iter_mut().enumerate() {
         if let Some(job) = t.instr.take() {
             let evs: Vec<NoteEv> = job
                 .notes
@@ -1686,75 +1738,79 @@ fn real_main() -> Result<(), String> {
                     vel: v,
                 })
                 .collect();
-            println!("── {} ← {} ({} notes)", t.name, job.key, evs.len());
-            t.audio = (job.render)(&job.params, &job.texts, &job.motion, &evs, frames, sr);
+            progress!("── {} ← {} ({} notes)", t.name, job.key, evs.len());
+            t.audio = (job.render)(&job.params, &job.texts, &job.motion, &evs, frames, sr)?;
+            if !report { written_notes.insert(index, job.notes); }
         } else {
             t.audio.resize(frames);
         }
     }
-    println!(
+    progress!(
         "Rate: {sr:.0} Hz   Length: {:.2} s ({} tracks, {} master stages)",
         frames as f64 / sr,
         tracks.len(),
         cfg.master.len()
     );
     if tail > 0 {
-        println!("Tail: {:.2} s of silence appended", cfg.tail_s);
+        progress!("Tail: {:.2} s of silence appended", cfg.tail_s);
     }
     if let Some(sc) = cfg.sidechain.as_deref() {
-        println!("Default sidechain: {sc}");
+        progress!("Default sidechain: {sc}");
     }
-    println!();
+    progress!();
 
     let mut sc_cache = SidechainCache::new();
     let mut master = Audio::silence(frames, sr);
 
-    for t in tracks.iter() {
-        // A muted track still renders, because something later may key off it:
-        // "kick used only as a sidechain source, never heard" is a normal way
-        // to build a mix. It just doesn't reach the master.
+    let multiple = tracks.len() > 1;
+    for (index, t) in tracks.into_iter().enumerate() {
         if t.mute {
-            println!("── {} (muted — rendered as a key only)", t.name);
-            let keyed = run_chain(
-                "  ",
-                t.audio.clone(),
-                &t.stages,
-                t.sidechain.as_deref().or(cfg.sidechain.as_deref()).filter(|p| !p.is_empty()),
-                &mut sc_cache,
-            )?;
-            sc_cache.publish(&t.name, &keyed);
-            continue;
+            progress!("── {} (muted — rendered as a key only)", t.name);
+        } else if report {
+            progress!("── {}", t.name);
+            measure("in", &t.audio);
         }
-        println!("── {}", t.name);
-        measure("in", &t.audio);
         let default_sc = t.sidechain.as_deref().or(cfg.sidechain.as_deref());
         let rendered = run_chain(
             "  ",
-            t.audio.clone(),
+            t.audio,
             &t.stages,
             default_sc.filter(|p| !p.is_empty()),
-            &mut sc_cache,
+            &mut sc_cache, report,
         )?;
         // Publish before gain/pan: a key should follow the part's sound, not
         // the fader move the engineer makes afterwards.
         sc_cache.publish(&t.name, &rendered);
+        if report && t.mute { continue; }
         let curve = gain_curve(&t.gain_automate, t.gain_db, frames, sr);
         if !t.gain_automate.is_empty() {
             let lo = t.gain_automate.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
             let hi = t.gain_automate.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max);
-            println!("  gain automated {lo:+.1} … {hi:+.1} dB over {} points", t.gain_automate.len());
+            progress!("  gain automated {lo:+.1} … {hi:+.1} dB over {} points", t.gain_automate.len());
         } else if t.gain_db != 0.0 {
-            println!("  gain {:+.1} dB", t.gain_db);
+            progress!("  gain {:+.1} dB", t.gain_db);
         }
         if t.pan.abs() > 0.001 {
-            println!("  pan {:+.2} ({})", t.pan, if t.pan < 0.0 { "left" } else { "right" });
+            progress!("  pan {:+.2} ({})", t.pan, if t.pan < 0.0 { "left" } else { "right" });
         }
-        master.mix_from(&rendered, &curve, t.pan);
+        if !t.mute {
+            master.mix_from(&rendered, &curve, t.pan);
+        }
+        if let Some(stems) = capture.as_mut() {
+            let source = &cfg.track[index];
+            let mut audio = Audio::silence(frames, sr);
+            audio.mix_from(&rendered, &curve, t.pan);
+            let mut chain: Vec<_> = source.instrument.iter().cloned()
+                .chain(source.stage.iter().map(|s| s.plugin.clone())).collect();
+            if source.duck_from.is_some() { chain.push("compressor".into()); }
+            stems.push(Stem { name: t.name.clone(), muted: t.mute, audio, chain,
+                notes: written_notes.remove(&index).unwrap_or_default() });
+        }
     }
 
-    if tracks.len() > 1 || !cfg.master.is_empty() {
-        println!("── master");
-        measure("mix", &master);
+    if multiple || !cfg.master.is_empty() {
+        progress!("── master");
+        if report { measure("mix", &master); }
     }
     let mut master_stages = Vec::new();
     for st in &cfg.master {
@@ -1765,13 +1821,10 @@ fn real_main() -> Result<(), String> {
         master,
         &master_stages,
         cfg.sidechain.as_deref().filter(|p| !p.is_empty()),
-        &mut sc_cache,
+        &mut sc_cache, report,
     )?;
 
-    write_stereo_f32_wav(&out_path, &final_mix.l, &final_mix.r, sr as u32)
-        .map_err(|e| format!("write {}: {e:?}", out_path.display()))?;
-    println!("\nWrote {} ({:.2} s)", out_path.display(), final_mix.frames() as f64 / sr);
-    Ok(())
+    Ok(final_mix)
 }
 
 #[cfg(test)]

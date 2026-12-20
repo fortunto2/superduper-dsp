@@ -35,6 +35,12 @@ The plugin carries instructions and Python scripts only; install the plugins and
 Write-ups: [project page](https://rustman.org/projects/project-superduper-dsp/), [making music with an AI assistant](https://rustman.org/wiki/creative-music-with-claude/).
 Other agents: `npx skills add fortunto2/superduper-dsp --all` (not re-tested since the move to `agent-skills/`).
 
+## SuperDuper Studio
+
+Open an agent-written sdsp-chain mix or soundtrack-restem folder, hear the arrangement, and switch between gain-matched takes without losing your place. The [Studio guide](docs/agent-daw.md) covers the two-take demo, live MCP controls, JSON inspection and screenshots.
+
+![SuperDuper Studio playing demo take B](docs/agent-daw.png)
+
 ## Screenshots
 
 | [![Soothe](docs/screenshots/soothe.png)](effects/superduper-soothe/README.md) | [![Denoise](docs/screenshots/denoise.png)](effects/superduper-denoise/README.md) | [![Compressor](docs/screenshots/compressor.png)](effects/superduper-compressor/README.md) | [![EQ](docs/screenshots/eq.png)](effects/superduper-eq/README.md) |

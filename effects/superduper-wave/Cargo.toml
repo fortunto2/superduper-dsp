@@ -27,7 +27,7 @@ raw-window-handle = "0.5"
 # Native file picker — Open / Save dialogs that play nicely with the
 # DAW's host window (egui_baseview's drag-n-drop doesn't reach the
 # plugin window on macOS because AppKit routes drops to the host).
-rfd = "0.15"
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }  # same set as NAM: on Linux a second set enables async-std and tokio at once, ashpd refuses
 
 [build-dependencies]
 superduper-dsp-sdk-build = { path = "../../sdk-build" }

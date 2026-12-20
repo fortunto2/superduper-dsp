@@ -1,6 +1,6 @@
 //! SuperDuper Denoise — mode, the knobs of the active mode, learn toggle.
 
-use baseview::{PhySize, Size, WindowHandle, WindowOpenOptions, WindowScalePolicy};
+use baseview::{Size, WindowHandle, WindowOpenOptions, WindowScalePolicy};
 use egui_baseview::{EguiWindow, GraphicsConfig};
 use raw_window_handle::HasRawWindowHandle;
 use std::sync::atomic::Ordering;
@@ -59,10 +59,10 @@ pub fn open_window<P: HasRawWindowHandle>(
         GraphicsConfig::default(),
         state,
         |ctx, _, _| core_gui::install_default_style(ctx),
-        |ctx, queue, state| {
+        |ctx, _queue, state| {
             let want = core_gui::read_bridge(&state.resize);
             if want != state.applied_size {
-                queue.resize(PhySize::new(want.0, want.1));
+                core_gui::resize_to(ctx, want);
                 state.applied_size = want;
             }
             draw(ctx, state);

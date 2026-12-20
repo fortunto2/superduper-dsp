@@ -1382,13 +1382,24 @@ pub fn draw_spectrum_band_overlay(
 }
 
 // ---------------------------------------------------------------------------
-// Resize bridge — main thread (CLAP `set_size`) → GUI thread (queue.resize)
+// Resize bridge — main thread (CLAP `set_size`) → GUI thread (`resize_to`)
 // ---------------------------------------------------------------------------
 
 pub type ResizeBridge = Arc<(AtomicU32, AtomicU32)>;
 
 pub fn new_resize_bridge(default_w: u32, default_h: u32) -> ResizeBridge {
     Arc::new((AtomicU32::new(default_w), AtomicU32::new(default_h)))
+}
+
+/// Resize the plugin window to the host's size, given in logical points (what
+/// CLAP `set_size` hands over). Goes through `ViewportCommand::InnerSize`, which
+/// egui-baseview turns into `Window::resize`: the native view changes size and
+/// the scale factor is applied by the resize event. `Queue::resize` is the wrong
+/// call here: it only changes egui's render surface and takes physical pixels, so
+/// on a Retina screen the UI drew at half size in the corner of a stale view
+/// (seen in REAPER 2026-12-20 when the FX window was dragged larger).
+pub fn resize_to(ctx: &egui::Context, size: (u32, u32)) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(size.0 as f32, size.1 as f32)));
 }
 
 pub fn read_bridge(bridge: &ResizeBridge) -> (u32, u32) {

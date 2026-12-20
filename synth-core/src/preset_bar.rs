@@ -799,6 +799,47 @@ mod tests {
         assert_eq!(params[1].load(Ordering::Relaxed), 7.5, "redo re-applies");
     }
 
+    /// A real pointer click on the header's next button, not a call to `step`:
+    /// the path a user takes in the plugin window. Scans the bar's first rows
+    /// for the button so the test does not pin pixel positions.
+    #[test]
+    fn clicking_next_in_the_header_returns_the_next_preset() {
+        let params: Vec<AtomicF32> = DEFS.iter().map(|d| AtomicF32::new(d.default as f32)).collect();
+        let dirty: Vec<AtomicBool> = DEFS.iter().map(|_| AtomicBool::new(false)).collect();
+        let ab = AbSnapshot::new(DEFS.len());
+        let bypass = AtomicBool::new(false);
+        let io = PresetIo { params: &params, defs: DEFS, dirty: &dirty, ab: &ab, bypass: &bypass, ignore: &[] };
+        let mut bar = PresetBar::new("sdsp-test-no-such-plugin", vec!["Init", "Big", "Small"], Some(0));
+        let ctx = egui::Context::default();
+        let run = |bar: &mut PresetBar, events: Vec<egui::Event>| {
+            let mut out = None;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(560.0, 300.0))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| out = bar.show(ui, io));
+            });
+            out
+        };
+        run(&mut bar, vec![]);
+        let mut hits = Vec::new();
+        for y in (0..60).step_by(4) {
+            for x in (0..120).step_by(4) {
+                let pos = egui::pos2(x as f32, y as f32);
+                let press = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                run(&mut bar, vec![egui::Event::PointerMoved(pos)]);
+                run(&mut bar, vec![press(true)]);
+                if let Some(i) = run(&mut bar, vec![press(false)]) {
+                    hits.push(i);
+                }
+                run(&mut bar, vec![egui::Event::PointerGone]);
+            }
+        }
+        assert!(hits.contains(&1), "clicking next from Init picks Big (index 1); got {hits:?}");
+    }
+
     #[test]
     fn stepping_wraps_and_returns_the_factory_index_to_apply() {
         let params: Vec<AtomicF32> = DEFS.iter().map(|d| AtomicF32::new(d.default as f32)).collect();

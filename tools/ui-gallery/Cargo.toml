@@ -16,4 +16,5 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 superduper-dsp-sdk = { path = "../../sdk" }
 superduper-synth-core = { path = "../../synth-core", features = ["gui"] }
 superduper-denoise = { path = "../../effects/superduper-denoise" }
+superduper-compressor = { path = "../../effects/superduper-compressor" }
 toml = "0.8"

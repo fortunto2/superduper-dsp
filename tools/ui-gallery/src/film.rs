@@ -1,10 +1,11 @@
-//! `ui-gallery film <plugin> <recipe.toml> <rendered.wav> <out_dir> [fps]`: the plugin's own
+//! `ui-gallery film <plugin> <recipe.toml> <rendered.wav> <out_dir> [fps] [dry.wav]`: the plugin's own
 //! window, frame by frame, at work on a render — the "capture" door for a plugin's promo film.
 //!
 //! The recipe is the sdsp-chain TOML that made `rendered.wav`: the window takes its stage's
 //! `params` and follows its `automate` breakpoints (the same `[[seconds, value]]` notation,
 //! linear, clamped), so a knob turns on screen exactly as it turned in the render, and the
-//! window's analyzer is fed that render's samples at the frame's time. Writes
+//! window's analyzer is fed that render's samples at the frame's time (and, for a window that
+//! meters its input too, a compressor's, the dry input's: `dry.wav`). Writes
 //! `frame-00000.png`… and `film.json` (`{fps, frames, seconds, width, height}`).
 
 use std::path::Path;
@@ -18,7 +19,8 @@ use superduper_synth_core::wav::parse_wav_file;
 struct Window {
     defs: &'static [ParamDef],
     set: Box<dyn Fn(usize, f32)>,
-    push: Box<dyn Fn(f32)>,
+    /// One sample of the render (wet) and of the stage's input (dry; the wet one when none is given).
+    push: Box<dyn Fn(f32, f32)>,
     /// Called once per frame after the params are set (a plugin's own GUI flags, e.g. a learned profile).
     tick: Box<dyn Fn(&[f32], &[f32])>,
     draw: Box<dyn FnMut(&egui::Context)>,
@@ -36,7 +38,7 @@ fn window(plugin: &str) -> Result<Window, String> {
             Ok(Window {
                 defs: d::PARAMS,
                 set: Box::new(move |i, v| s1.params[i].store(v, Ordering::Relaxed)),
-                push: Box::new(move |x| s2.scope.push(x)),
+                push: Box::new(move |x, _| s2.scope.push(x)),
                 // Learn going off freezes the profile: the window says it is in use from then on.
                 tick: Box::new(move |prev, now| {
                     if prev[d::P_LEARN] >= 0.5 && now[d::P_LEARN] < 0.5 {
@@ -48,8 +50,53 @@ fn window(plugin: &str) -> Result<Window, String> {
                 size: d::gui::Headless::size(),
             })
         }
-        other => Err(format!("ui-gallery film: no window for `{other}` yet (have: denoise)")),
+        "compressor" => compressor(),
+        other => Err(format!("ui-gallery film: no window for `{other}` yet (have: denoise, compressor)")),
     }
+}
+
+/// The compressor meters what went in, what came out and the gain it took away. Off a render
+/// there is no detector to ask, so the film measures them the way the meter shows them: the
+/// peak of each `SCOPE_HOP` samples in and out, and the gain reduction as the ratio of the two
+/// envelopes (10 ms) less the makeup gain, never above 0 dB.
+fn compressor() -> Result<Window, String> {
+    use std::cell::RefCell;
+    use superduper_compressor as c;
+    let shared = c::PluginShared::new().shared_handle();
+    let (s1, s2) = (shared.clone(), shared.clone());
+    let mut gui = c::gui::Headless::new(shared);
+    // peak in, peak out, deepest GR this hop, samples in the hop, envelope in, envelope out
+    let acc = RefCell::new((0f32, 0f32, 0f32, 0usize, 0f32, 0f32));
+    let k = (-1.0f32 / (0.010 * 48_000.0)).exp();
+    let db = |x: f32| 20.0 * x.max(1e-7).log10();
+    Ok(Window {
+        defs: c::PARAMS,
+        set: Box::new(move |i, v| s1.params[i].store(v, Ordering::Relaxed)),
+        push: Box::new(move |wet, dry| {
+            let mut a = acc.borrow_mut();
+            let (i, o) = (dry.abs(), wet.abs());
+            a.4 = i.max(a.4 * k);
+            a.5 = o.max(a.5 * k);
+            let makeup = s2.params[c::P_MAKEUP].load(Ordering::Relaxed);
+            let gr = if a.4 > 1e-4 { (db(a.5) - db(a.4) - makeup).min(0.0) } else { 0.0 };
+            a.0 = a.0.max(i);
+            a.1 = a.1.max(o);
+            a.2 = a.2.min(gr);
+            a.3 += 1;
+            s2.scope.push(wet);
+            if a.3 >= c::SCOPE_HOP {
+                s2.meter.push(db(a.0), db(a.1), a.2);
+                for g in [&s2.gain_reduction_db, &s2.gr_rms_db, &s2.gr_peak_db] {
+                    g.store(a.2, Ordering::Relaxed);
+                }
+                (a.0, a.1, a.2, a.3) = (0.0, 0.0, 0.0, 0);
+            }
+        }),
+        tick: Box::new(|_, _| {}),
+        draw: Box::new(move |ctx| gui.draw(ctx)),
+        style: c::gui::Headless::style,
+        size: c::gui::Headless::size(),
+    })
 }
 
 /// `[[seconds, value]]` breakpoints, linear, clamped outside — as sdsp-chain applies them.
@@ -108,12 +155,13 @@ fn stage(recipe: &Path, plugin: &str, defs: &[ParamDef]) -> Result<(Vec<(usize, 
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let [plugin, recipe, wav, out, rest @ ..] = args else {
-        return Err("usage: ui-gallery film <plugin> <recipe.toml> <rendered.wav> <out_dir> [fps]".into());
+        return Err("usage: ui-gallery film <plugin> <recipe.toml> <rendered.wav> <out_dir> [fps] [dry.wav]".into());
     };
     let fps: f32 = rest.first().map(|f| f.parse().map_err(|_| "fps: a number")).transpose()?.unwrap_or(30.0);
     let out = Path::new(out);
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let audio = parse_wav_file(Path::new(wav)).map_err(|e| format!("{wav}: {e}"))?;
+    let dry = rest.get(1).map(|d| parse_wav_file(Path::new(d)).map_err(|e| format!("{d}: {e}"))).transpose()?;
     let sr = audio.sample_rate as f32;
     let seconds = audio.frame_count() as f32 / sr;
     let w = window(plugin)?;
@@ -161,7 +209,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         prev = now;
         let upto = ((t * sr) as usize).min(audio.frame_count());
         while pushed < upto {
-            push(audio.read_mono_at(pushed));
+            let wet = audio.read_mono_at(pushed);
+            let dry = dry.as_ref().filter(|d| pushed < d.frame_count()).map_or(wet, |d| d.read_mono_at(pushed));
+            push(wet, dry);
             pushed += 1;
         }
         h.step();

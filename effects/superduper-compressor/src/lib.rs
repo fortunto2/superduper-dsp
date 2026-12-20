@@ -321,7 +321,8 @@ const MAX_LOOKAHEAD_MS: f32 = 15.0;
 /// for this many samples then pushes one scope frame. 32 samples @ 48 kHz
 /// = 1500 Hz update rate — fast enough that the GUI shows real transient
 /// detail, slow enough that the atomic stores don't dominate runtime.
-const SCOPE_HOP: usize = 32;
+/// Samples per scope frame (`ScopeBuf`); public for a headless film that feeds the meter.
+pub const SCOPE_HOP: usize = 32;
 
 pub struct PluginMainThread<'a> {
     track_watch: superduper_synth_core::gui::TrackInfoWatch<'a>,

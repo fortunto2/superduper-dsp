@@ -2836,6 +2836,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fe895eb47f22e2ddd4dabc02bce419d2e643c8e3b585c78158b349195bc24d82"
 
 [[package]]
+name = "superduper-compressor"
+version = "0.2.0"
+dependencies = [
+ "atomic_float",
+ "baseview",
+ "clack-common",
+ "clack-extensions",
+ "clack-plugin",
+ "egui",
+ "egui-baseview",
+ "parking_lot",
+ "raw-window-handle 0.5.2",
+ "serde_json",
+ "superduper-dsp-sdk",
+ "superduper-dsp-sdk-build",
+ "superduper-synth-core",
+]
+
+[[package]]
 name = "superduper-denoise"
 version = "0.1.0"
 dependencies = [
@@ -3398,6 +3417,7 @@ dependencies = [
  "egui",
  "egui_kittest",
  "image",
+ "superduper-compressor",
  "superduper-denoise",
  "superduper-dsp-sdk",
  "superduper-synth-core",

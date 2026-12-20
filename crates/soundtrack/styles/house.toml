@@ -115,7 +115,7 @@ fx = [{ plugin = "reverb", params = { Size = 1.1, Decay = 0.7, Mix = 0.3 } }]
 [mix]
 lufs = -14.0
 riser_bars = 2
-pump = { Threshold = -30.0, Ratio = 6.0, Attack = 1.0, Release = 160.0, Key = 1.0 }
+pump = { Threshold = -20.0, Ratio = 4.0, Attack = 1.0, Release = 160.0, Key = 0.0 }
 riser = { instrument = "wave", params = { Noise = 1.0, Unison = 5.0, Detune = 30.0 }, gain_db = -12.0, ride = [10.0, 120.0], fx = [{ plugin = "reverb", params = { Size = 1.2, Mix = 0.35 } }] }
 impact = { instrument = "wave", preset = 11, gain_db = -1.0, fx = [{ plugin = "reverb", params = { Size = 1.3, Decay = 0.8, Mix = 0.35 } }] }
 master = [{ plugin = "saturator", params = { Drive = 3.0, Mix = 0.35 } }, { plugin = "limiter", params = { Ceiling = -1.5 } }]

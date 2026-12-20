@@ -285,7 +285,8 @@ fn voices_carry_real_units_the_preset_index_the_pump_and_a_note_of_what_was_skip
     assert_eq!(bass["also"][0]["instrument"].as_str(), Some("wave"));
     assert!(bass["also"][0].get("pump").is_none());
     assert_eq!(o.style["mix"]["pump"]["Threshold"].as_float(), Some(-30.0));
-    assert_eq!(o.style["mix"]["pump"]["Key"].as_float(), Some(1.0));
+    // Key 0: the kick arrives on the side-chain port; 1 is the plugin bus, silent offline.
+    assert_eq!(o.style["mix"]["pump"]["Key"].as_float(), Some(0.0));
     assert_eq!(
         o.skipped,
         vec![

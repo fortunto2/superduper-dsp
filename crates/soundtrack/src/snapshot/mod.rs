@@ -552,7 +552,7 @@ impl<'a> Ctx<'a> {
             .iter()
             .filter_map(|k| cp.get(*k).map(|v| (k.to_string(), *v)))
             .collect();
-        out.insert("Key".into(), 1.0);
+        out.insert("Key".into(), 0.0); // 0 = the side-chain port (the kick stem); 1 is the slow plugin bus, silent offline
         Ok(out)
     }
 

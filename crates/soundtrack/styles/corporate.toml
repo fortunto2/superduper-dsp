@@ -109,7 +109,7 @@ fx = [{ plugin = "reverb", params = { Size = 1.0, Mix = 0.3 } }]
 
 [mix]
 lufs = -14.0
-pump = { Threshold = -28.0, Ratio = 3.0, Attack = 2.0, Release = 150.0, Key = 1.0 }
+pump = { Threshold = -28.0, Ratio = 3.0, Attack = 2.0, Release = 150.0, Key = 0.0 }
 riser = { instrument = "wave", params = { Noise = 1.0 }, gain_db = -16.0, ride = [10.0, 110.0], fx = [{ plugin = "reverb", params = { Size = 1.0, Mix = 0.3 } }] }
 impact = { instrument = "wave", preset = 11, gain_db = -4.0, fx = [{ plugin = "reverb", params = { Size = 1.0, Mix = 0.3 } }] }
 master = [{ plugin = "compressor", params = { Threshold = -18.0, Ratio = 2.0, Attack = 20.0, Release = 150.0 } }, { plugin = "limiter", params = { Ceiling = -1.5 } }]

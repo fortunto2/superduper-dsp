@@ -1,0 +1,30 @@
+<REAPER_PROJECT 0.1 "7.0/macOS-arm64" 1700000000
+  RENDER_PATTERN $project-mix
+  TEMPO 120 4 4 0
+  <TEMPOENVEX
+    EGUID {00000000-0000-0000-0000-000000000000}
+    ACT 0 -1
+    PT 0 120 0
+  >
+  <TRACK {11111111-1111-1111-1111-111111111111}
+    NAME vocal
+    <FXCHAIN
+      <VST "VST: ReaEQ" reaeq.vst 0
+        NAME "not a track name"
+      >
+    >
+    <ITEM
+      POSITION 0
+      NAME take.wav
+    >
+  >
+  <TRACK {22222222-2222-2222-2222-222222222222}
+    NAME "Sub Bass"
+  >
+  <TRACK {33333333-3333-3333-3333-333333333333}
+    NAME ""
+  >
+  <TRACK {44444444-4444-4444-4444-444444444444}
+    NAME "not rendered"
+  >
+>

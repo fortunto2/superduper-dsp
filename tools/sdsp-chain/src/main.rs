@@ -227,12 +227,10 @@ struct NoteEv {
     vel: f64,
 }
 
-/// Renders an instrument from notes alone: no input audio exists yet, the
-/// instrument IS the source. `preset` is (param id, preset index).
 /// Params given as text in the TOML (`"Kit Pack" = "kshmr"`), resolved by the
 /// plugin's own `text_to_value` once it exists — the plugin owns its names.
 type TextParams = Vec<(u32, String)>;
-type InstRenderFn = fn(&ParamSet, &TextParams, Option<(u32, f64)>, &[NoteEv], usize, f64) -> Audio;
+type InstRenderFn = fn(&ParamSet, &TextParams, &InstrumentMotion, &[NoteEv], usize, f64) -> Audio;
 
 struct PluginSpec {
     key: &'static str,
@@ -468,12 +466,17 @@ impl_stage!(stage_morph,      superduper_morph::SuperDuperMorph,           "co.s
 impl_stage!(stage_double,     superduper_double::SuperDuperDouble,         "co.superduperai.double",     "/sdsp-chain/dbl");
 impl_stage!(stage_denoise,    superduper_denoise::SuperDuperDenoise,       "co.superduperai.denoise",    "/sdsp-chain/dns");
 
+fn param_event(events: &mut EventBuffer, id: u32, value: f64) {
+    events.push(&ParamValueEvent::new(0, ClapId::new(id),
+        Pckn::new(0u16, 0u16, 0u16, 0u32), value, Cookie::empty()));
+}
+
 macro_rules! impl_instrument {
     ($fn_name:ident, $plugin_ty:path, $bundle_id:literal, $entry_path:literal, $n_in:expr) => {
         fn $fn_name(
             params: &ParamSet,
             texts: &TextParams,
-            preset: Option<(u32, f64)>,
+            motion: &InstrumentMotion,
             notes: &[NoteEv],
             frames: usize,
             sr: f64,
@@ -513,15 +516,18 @@ macro_rules! impl_instrument {
             // The factory preset, through `clap.preset-load/2` (the Preset
             // param is a label; a param event recalls nothing). Before
             // activate(), so the first block already plays the preset.
-            if let Some((_pid, pval)) = preset {
-                let key = std::ffi::CString::new((pval.round().max(0.0) as usize).to_string()).unwrap();
+            let recall = |plugin: &mut PluginInstance<TH>, index: Option<usize>| {
+                let Some(pval) = index else { return };
+                if motion.ambient { return; }
+                let key = std::ffi::CString::new(pval.to_string()).unwrap();
                 let mut handle = plugin.plugin_handle();
                 let loaded = handle
                     .get_extension::<superduper_dsp_sdk::preset_load::PluginPresetLoad>()
                     .map(|ext| load_plugin_preset(&mut handle, &ext, &key))
                     .unwrap_or(false);
                 assert!(loaded, "{}: preset {} did not load (no clap.preset-load or unknown index)", $bundle_id, pval);
-            }
+            };
+            recall(&mut plugin, motion.index(0.));
 
             let block = BLOCK as usize;
             let n_blocks = (frames + block - 1) / block;
@@ -555,13 +561,7 @@ macro_rules! impl_instrument {
                         let mut out_ports = AudioPorts::with_capacity(2, 1);
                         let mut evs = EventBuffer::new();
                         for (id, v) in params.iter() {
-                            evs.push(&ParamValueEvent::new(
-                                0,
-                                ClapId::new(*id),
-                                Pckn::new(0u16, 0u16, 0u16, 0u32),
-                                *v,
-                                Cookie::empty(),
-                            ));
+                            param_event(&mut evs, *id, *v);
                         }
                         let inputs = InputEvents::from_buffer(&evs);
                         let mut out_evs = EventBuffer::new();
@@ -612,99 +612,118 @@ macro_rules! impl_instrument {
 
             let mut out_l = vec![0.0f32; padded];
             let mut out_r = vec![0.0f32; padded];
-            let out_l_ref = &mut out_l;
-            let out_r_ref = &mut out_r;
+            // Stop only at a selector change. Recall on the host thread with
+            // the same activated instance so held voices and tails survive.
+            let mut first = 0;
+            while first < n_blocks {
+                let at = |blk: usize| motion.index((blk * block) as f32 / sr as f32);
+                let index = at(first);
+                let limit = if motion.preset.len() <= 1 {
+                    n_blocks
+                } else {
+                    (first + 1..n_blocks).find(|&b| at(b) != index).unwrap_or(n_blocks)
+                };
+                if first != 0 { recall(&mut plugin, index); }
+                let out_l_ref = &mut out_l;
+                let out_r_ref = &mut out_r;
+                stopped = std::thread::scope(|s| {
+                    s.spawn(move || {
+                        let mut proc = stopped.start_processing().expect("start_processing");
+                        let mut in_ports = AudioPorts::with_capacity(2, n_in.max(1));
+                        let mut out_ports = AudioPorts::with_capacity(2, 1);
 
-            let stopped_back = std::thread::scope(|s| {
-                s.spawn(move || {
-                    let mut proc = stopped.start_processing().expect("start_processing");
-                    let mut in_ports = AudioPorts::with_capacity(2, n_in.max(1));
-                    let mut out_ports = AudioPorts::with_capacity(2, 1);
+                        for blk in first..limit {
+                            let start = blk * block;
+                            let end = start + block;
 
-                    for blk in 0..n_blocks {
-                        let start = blk * block;
-                        let end = start + block;
-
-                        // CLAP wants events in time order within the block.
-                        let mut timed: Vec<(u32, usize, bool)> = Vec::new();
-                        for (i, n) in notes.iter().enumerate() {
-                            if n.on >= start && n.on < end {
-                                timed.push(((n.on - start) as u32, i, true));
+                            // CLAP wants events in time order within the block.
+                            let mut timed: Vec<(u32, usize, bool)> = Vec::new();
+                            for (i, n) in notes.iter().enumerate() {
+                                if n.on >= start && n.on < end {
+                                    timed.push(((n.on - start) as u32, i, true));
+                                }
+                                if n.off >= start && n.off < end {
+                                    timed.push(((n.off - start) as u32, i, false));
+                                }
                             }
-                            if n.off >= start && n.off < end {
-                                timed.push(((n.off - start) as u32, i, false));
-                            }
-                        }
-                        timed.sort_by_key(|e| e.0);
+                            timed.sort_by_key(|e| e.0);
 
-                        let mut evs = EventBuffer::new();
-                        if blk == 0 {
-                            for (id, v) in params.iter() {
-                                evs.push(&ParamValueEvent::new(
-                                    0,
-                                    ClapId::new(*id),
-                                    Pckn::new(0u16, 0u16, 0u16, 0u32),
-                                    *v,
-                                    Cookie::empty(),
-                                ));
+                            let mut evs = EventBuffer::new();
+                            if blk == first {
+                                if motion.ambient {
+                                    if let Some(i) = index {
+                                        let patch = &superduper_ambient::presets::PRESETS[i];
+                                        for (d, v) in superduper_ambient::PARAMS.iter().zip(patch.values) {
+                                            param_event(&mut evs, d.id, v as f64);
+                                        }
+                                    }
+                                }
+                                for (id, v) in params.iter() {
+                                    param_event(&mut evs, *id, *v);
+                                }
                             }
-                        }
-                        for (off, i, is_on) in timed {
-                            let n = &notes[i];
-                            let pckn = Pckn::new(0u16, 0u16, n.key, 0u32);
-                            if is_on {
-                                evs.push(&NoteOnEvent::new(off, pckn, n.vel));
-                            } else {
-                                evs.push(&NoteOffEvent::new(off, pckn, 1.0));
+                            for (d, points) in &motion.curves {
+                                let v = interp_at(points, start as f32 / sr as f32);
+                                param_event(&mut evs, d.id, v.clamp(d.min, d.max));
                             }
-                        }
-                        let inputs = InputEvents::from_buffer(&evs);
-                        let mut out_evs = EventBuffer::new();
-                        let mut outputs = OutputEvents::from_buffer(&mut out_evs);
+                            for (off, i, is_on) in timed {
+                                let n = &notes[i];
+                                let pckn = Pckn::new(0u16, 0u16, n.key, 0u32);
+                                if is_on {
+                                    evs.push(&NoteOnEvent::new(off, pckn, n.vel));
+                                } else {
+                                    evs.push(&NoteOffEvent::new(off, pckn, 1.0));
+                                }
+                            }
+                            let inputs = InputEvents::from_buffer(&evs);
+                            let mut out_evs = EventBuffer::new();
+                            let mut outputs = OutputEvents::from_buffer(&mut out_evs);
 
-                        let mut z_l = vec![0.0f32; block];
-                        let mut z_r = vec![0.0f32; block];
-                        let mut bufs = Vec::with_capacity(n_in);
-                        if n_in > 0 {
-                            bufs.push(AudioPortBuffer {
-                                latency: 0,
-                                channels: AudioPortBufferType::f32_input_only(
-                                    [
-                                        InputChannel::variable(z_l.as_mut_slice()),
-                                        InputChannel::variable(z_r.as_mut_slice()),
-                                    ]
-                                    .into_iter(),
-                                ),
-                            });
-                        }
-                        let input_audio = in_ports.with_input_buffers(bufs);
+                            let mut z_l = vec![0.0f32; block];
+                            let mut z_r = vec![0.0f32; block];
+                            let mut bufs = Vec::with_capacity(n_in);
+                            if n_in > 0 {
+                                bufs.push(AudioPortBuffer {
+                                    latency: 0,
+                                    channels: AudioPortBufferType::f32_input_only(
+                                        [
+                                            InputChannel::variable(z_l.as_mut_slice()),
+                                            InputChannel::variable(z_r.as_mut_slice()),
+                                        ]
+                                        .into_iter(),
+                                    ),
+                                });
+                            }
+                            let input_audio = in_ports.with_input_buffers(bufs);
 
-                        let l_buf = &mut out_l_ref[start..end];
-                        let r_buf = &mut out_r_ref[start..end];
-                        let mut out_chans: [&mut [f32]; 2] = [l_buf, r_buf];
-                        let mut output_audio =
-                            out_ports.with_output_buffers([AudioPortBuffer {
-                                latency: 0,
-                                channels: AudioPortBufferType::f32_output_only(
-                                    out_chans.iter_mut().map(|b| &mut **b),
-                                ),
-                            }]);
-                        proc.process(
-                            &input_audio,
-                            &mut output_audio,
-                            &inputs,
-                            &mut outputs,
-                            None,
-                            None,
-                        )
-                        .expect("process");
-                    }
-                    proc.stop_processing()
-                })
-                .join()
-                .expect("audio thread")
-            });
-            plugin.deactivate(stopped_back);
+                            let l_buf = &mut out_l_ref[start..end];
+                            let r_buf = &mut out_r_ref[start..end];
+                            let mut out_chans: [&mut [f32]; 2] = [l_buf, r_buf];
+                            let mut output_audio =
+                                out_ports.with_output_buffers([AudioPortBuffer {
+                                    latency: 0,
+                                    channels: AudioPortBufferType::f32_output_only(
+                                        out_chans.iter_mut().map(|b| &mut **b),
+                                    ),
+                                }]);
+                            proc.process(
+                                &input_audio,
+                                &mut output_audio,
+                                &inputs,
+                                &mut outputs,
+                                None,
+                                None,
+                            )
+                            .expect("process");
+                        }
+                        proc.stop_processing()
+                    })
+                    .join()
+                    .expect("audio thread")
+                });
+                first = limit;
+            }
+            plugin.deactivate(stopped);
 
             out_l.truncate(frames);
             out_r.truncate(frames);
@@ -770,6 +789,59 @@ struct InstrumentSpec {
     params: &'static [ParamDef],
     presets: fn() -> Vec<&'static str>,
     render: InstRenderFn,
+}
+
+// Ambient has factory patches but no CLAP selector or preset-load extension.
+const AMBIENT_PRESET: u32 = u32::MAX;
+
+impl InstrumentSpec {
+    fn param(&self, key: &str) -> Result<u32, String> {
+        if self.key == "ambient" && key.eq_ignore_ascii_case("Preset") {
+            return Ok(AMBIENT_PRESET);
+        }
+        resolve_param_in(self.key, self.params, key)
+    }
+}
+
+#[derive(Default)]
+struct InstrumentMotion {
+    preset: Vec<(f32, f64)>,
+    last_index: usize,
+    ambient: bool,
+    curves: Vec<(&'static ParamDef, Vec<(f32, f64)>)>,
+}
+
+impl InstrumentMotion {
+    fn resolve(spec: &InstrumentSpec, fixed: Option<f64>, params: &mut ParamSet,
+               table: &toml::Table) -> Result<Self, String> {
+        let mut curves = automation(spec.key, table, spec.params, |k| spec.param(k))?;
+        let selector = spec.param("Preset").ok();
+        if fixed.is_some() && selector.is_none() {
+            return Err(format!("{} has no Preset param", spec.key));
+        }
+        let mut preset = fixed.map(|v| vec![(0., v)]).unwrap_or_default();
+        params.retain(|&(id, value)| {
+            if Some(id) != selector { return true; }
+            preset = vec![(0., value)];
+            false
+        });
+        if let Some(i) = curves.iter().position(|(id, _)| Some(*id) == selector) {
+            preset = curves.remove(i).1;
+        }
+        Ok(Self {
+            last_index: if preset.is_empty() { 0 } else { (spec.presets)().len().saturating_sub(1) },
+            ambient: spec.key == "ambient",
+            preset,
+            curves: curves.into_iter().map(|(id, points)| {
+                let def = spec.params.iter().find(|d| d.id == id).expect("resolved param");
+                (def, points)
+            }).collect(),
+        })
+    }
+
+    fn index(&self, t: f32) -> Option<usize> {
+        (!self.preset.is_empty()).then(|| (interp_at(&self.preset, t).round() as usize).min(self.last_index))
+    }
 }
 
 fn instruments() -> Vec<InstrumentSpec> {
@@ -889,12 +961,12 @@ fn resolve_param(spec: &PluginSpec, key: &str) -> Result<u32, String> {
 
 /// Warn when a value sits outside the parameter's declared range — the plugin
 /// will clamp it, and a silently clamped value looks like the config was ignored.
-fn check_range(spec: &PluginSpec, id: u32, v: f64) {
-    if let Some(d) = spec.params.iter().find(|d| d.id == id) {
+fn check_range(label: &str, defs: &[ParamDef], id: u32, v: f64) {
+    if let Some(d) = defs.iter().find(|d| d.id == id) {
         if v < d.min || v > d.max {
             eprintln!(
                 "  warning: {}.{} = {v} is outside {}..{} and will be clamped",
-                spec.key,
+                label,
                 param_name(d),
                 d.min,
                 d.max
@@ -1034,6 +1106,8 @@ struct TrackCfg {
     /// Instrument params, by name in real units — same rules as a stage's.
     #[serde(default)]
     params: toml::Table,
+    #[serde(default)]
+    automate: toml::Table,
     /// Track length in seconds. Required for ambient (it has no notes to
     /// derive one from); for other instruments it extends past the last note.
     #[serde(default)]
@@ -1076,6 +1150,51 @@ struct ResolvedStage {
     sidechain: Option<String>,
 }
 
+fn automation(label: &str, table: &toml::Table,
+    defs: &[ParamDef], resolve: impl Fn(&str) -> Result<u32, String>,
+) -> Result<AutoSet, String> {
+    let mut auto = AutoSet::new();
+    for (key, val) in table.iter() {
+        let id = resolve(key)?;
+        let list = val
+            .as_array()
+            .ok_or_else(|| format!("{}.automate.{key}: expected [[seconds, value], …]", label))?;
+        let mut points = Vec::new();
+        for item in list {
+            let pair = item.as_array().ok_or_else(|| {
+                format!("{}.automate.{key}: each entry must be [seconds, value]", label)
+            })?;
+            if pair.len() != 2 {
+                return Err(format!(
+                    "{}.automate.{key}: each entry must be [seconds, value]",
+                    label
+                ));
+            }
+            let num = |x: &toml::Value| {
+                x.as_float().or_else(|| x.as_integer().map(|i| i as f64))
+            };
+            let (t, v) = (num(&pair[0]), num(&pair[1]));
+            match (t, v) {
+                (Some(t), Some(v)) => {
+                    check_range(label, defs, id, v);
+                    points.push((t as f32, v));
+                }
+                _ => {
+                    return Err(format!(
+                        "{}.automate.{key}: seconds and value must be numbers",
+                        label
+                    ))
+                }
+            }
+        }
+        points.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if !points.is_empty() {
+            auto.push((id, points));
+        }
+    }
+    Ok(auto)
+}
+
 fn resolve_stage(cfg: &StageCfg) -> Result<ResolvedStage, String> {
     let spec = spec_for(&cfg.plugin)?;
     let mut params = ParamSet::new();
@@ -1086,52 +1205,14 @@ fn resolve_stage(cfg: &StageCfg) -> Result<ResolvedStage, String> {
             .or_else(|| val.as_bool().map(|b| if b { 1.0 } else { 0.0 }))
             .ok_or_else(|| format!("{}.{key}: expected a number", cfg.plugin))?;
         let id = resolve_param(spec, key)?;
-        check_range(spec, id, v);
+        check_range(spec.key, spec.params, id, v);
         params.push((id, v));
     }
     // the chain renders stereo: Space defaults to its Stereo layout here, not 7.1
     if spec.key == "space" && !params.iter().any(|(id, _)| *id == 0) {
         params.insert(0, (0, 0.0));
     }
-    let mut auto = AutoSet::new();
-    for (key, val) in cfg.automate.iter() {
-        let id = resolve_param(spec, key)?;
-        let list = val
-            .as_array()
-            .ok_or_else(|| format!("{}.automate.{key}: expected [[seconds, value], …]", cfg.plugin))?;
-        let mut points = Vec::new();
-        for item in list {
-            let pair = item.as_array().ok_or_else(|| {
-                format!("{}.automate.{key}: each entry must be [seconds, value]", cfg.plugin)
-            })?;
-            if pair.len() != 2 {
-                return Err(format!(
-                    "{}.automate.{key}: each entry must be [seconds, value]",
-                    cfg.plugin
-                ));
-            }
-            let num = |x: &toml::Value| {
-                x.as_float().or_else(|| x.as_integer().map(|i| i as f64))
-            };
-            let (t, v) = (num(&pair[0]), num(&pair[1]));
-            match (t, v) {
-                (Some(t), Some(v)) => {
-                    check_range(spec, id, v);
-                    points.push((t as f32, v));
-                }
-                _ => {
-                    return Err(format!(
-                        "{}.automate.{key}: seconds and value must be numbers",
-                        cfg.plugin
-                    ))
-                }
-            }
-        }
-        points.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if !points.is_empty() {
-            auto.push((id, points));
-        }
-    }
+    let auto = automation(&cfg.plugin, &cfg.automate, spec.params, |k| resolve_param(spec, k))?;
     Ok(ResolvedStage { spec, params, auto, sidechain: cfg.sidechain.clone() })
 }
 
@@ -1396,7 +1477,7 @@ fn real_main() -> Result<(), String> {
         render: InstRenderFn,
         params: ParamSet,
         texts: TextParams,
-        preset: Option<(u32, f64)>,
+        motion: InstrumentMotion,
         /// (start_s, dur_s, midi key, CLAP velocity 0..1)
         notes: Vec<(f64, f64, u16, f64)>,
         duration_s: Option<f64>,
@@ -1482,46 +1563,14 @@ fn real_main() -> Result<(), String> {
                         .or_else(|| val.as_integer().map(|x| x as f64))
                         .or_else(|| val.as_bool().map(|b| if b { 1.0 } else { 0.0 }))
                         .ok_or_else(|| format!("{ikey}.{key}: expected a number"))?;
-                    let id = resolve_param_in(ikey, ispec.params, key)?;
-                    if let Some(d) = ispec.params.iter().find(|d| d.id == id) {
-                        if v < d.min || v > d.max {
-                            eprintln!(
-                                "  warning: {ikey}.{} = {v} is outside {}..{} and will be clamped",
-                                param_name(d), d.min, d.max
-                            );
-                        }
-                    }
+                    let id = ispec.param(key)?;
+                    check_range(ikey, ispec.params, id, v);
                     params.push((id, v));
                 }
-                let preset = match t.preset {
-                    Some(idx) => {
-                        let pd = ispec
-                            .params
-                            .iter()
-                            .find(|d| param_name(d).eq_ignore_ascii_case("Preset"))
-                            .ok_or_else(|| format!(
-                                "track '{tname}': '{ikey}' has no Preset param — set `params` instead"
-                            ))?;
-                        let n = (ispec.presets)().len();
-                        if idx < 0.0 || idx > n.saturating_sub(1) as f64 {
-                            eprintln!(
-                                "  warning: {ikey} preset {idx} is outside 0..{} and will be clamped",
-                                n.saturating_sub(1)
-                            );
-                        }
-                        Some((pd.id, idx))
-                    }
-                    None => {
-                        if ikey == "wave" {
-                            eprintln!(
-                                "  note: wave without `preset` renders whatever \
-                                 ~/.superduper-dsp/wave/last.json holds — set `preset` \
-                                 for a reproducible timbre"
-                            );
-                        }
-                        None
-                    }
-                };
+                let motion = InstrumentMotion::resolve(&ispec, t.preset, &mut params, &t.automate)?;
+                if ikey == "wave" && motion.preset.is_empty() {
+                    eprintln!("  note: wave without a preset uses ~/.superduper-dsp/wave/last.json");
+                }
                 (
                     Audio::silence(0, 0.0),
                     Some(InstrJob {
@@ -1529,7 +1578,7 @@ fn real_main() -> Result<(), String> {
                         render: ispec.render,
                         params,
                         texts,
-                        preset,
+                        motion,
                         notes,
                         duration_s: t.duration_s,
                     }),
@@ -1638,7 +1687,7 @@ fn real_main() -> Result<(), String> {
                 })
                 .collect();
             println!("── {} ← {} ({} notes)", t.name, job.key, evs.len());
-            t.audio = (job.render)(&job.params, &job.texts, job.preset, &evs, frames, sr);
+            t.audio = (job.render)(&job.params, &job.texts, &job.motion, &evs, frames, sr);
         } else {
             t.audio.resize(frames);
         }

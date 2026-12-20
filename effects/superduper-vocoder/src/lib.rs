@@ -123,6 +123,46 @@ pub struct PluginShared {
     pub inner: SharedParams,
 }
 
+impl SharedParamsInner {
+    /// Snapshot the controls for live processing or offline window analysis.
+    pub fn dsp_params(&self, notes: [i16; dsp::MAX_VOICES]) -> VocParams {
+        let load = |i: usize| self.params[i].load(Ordering::Relaxed);
+        VocParams {
+            attack_ms: load(P_ATTACK),
+            release_ms: load(P_RELEASE),
+            source: load(P_SOURCE).round() as u32,
+            wave: load(P_WAVE).round() as u32,
+            band_count: dsp::band_count_from_param(load(P_BANDS).round() as u32),
+            pitch_source: load(P_PITCH_SOURCE).round() as u32,
+            notes,
+            pitch_offset_semi: load(P_PITCH),
+            detune_cents: load(P_DETUNE),
+            formant_semi: load(P_FORMANT),
+            unvoiced: load(P_UNVOICED),
+            drive: load(P_DRIVE),
+            mix: load(P_MIX),
+            output_lin: 10f32.powf(load(P_OUTPUT) / 20.0),
+            mode: load(P_MODE).round() as u32,
+            detail: load(P_DETAIL).round() as u32,
+            bypassed: self.bypass.load(Ordering::Relaxed),
+        }
+    }
+
+    pub fn publish_activity(&self, voc: &Vocoder, params: &VocParams) {
+        // ---- Publish the vocoder-activity snapshot (lock-free) -------------
+        if !params.bypassed {
+            if params.mode == dsp::MODE_SPECTRAL {
+                let mut curve = [0.0f32; viz::VIZ_CURVE];
+                voc.write_env_curve(&mut curve);
+                self.viz.write_curve(&curve);
+            } else {
+                let active = params.band_count.clamp(2, dsp::MAX_BANDS);
+                self.viz.write_bars(voc.viz_bars(), active);
+            }
+        }
+    }
+}
+
 impl PluginShared {
     pub fn new() -> Self {
         Self {
@@ -301,26 +341,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
         self.handle_note_events(events.input);
 
-        let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
-        let params = VocParams {
-            attack_ms: load(P_ATTACK),
-            release_ms: load(P_RELEASE),
-            source: load(P_SOURCE).round() as u32,
-            wave: load(P_WAVE).round() as u32,
-            band_count: dsp::band_count_from_param(load(P_BANDS).round() as u32),
-            pitch_source: load(P_PITCH_SOURCE).round() as u32,
-            notes: self.held,
-            pitch_offset_semi: load(P_PITCH),
-            detune_cents: load(P_DETUNE),
-            formant_semi: load(P_FORMANT),
-            unvoiced: load(P_UNVOICED),
-            drive: load(P_DRIVE),
-            mix: load(P_MIX),
-            output_lin: 10f32.powf(load(P_OUTPUT) / 20.0),
-            mode: load(P_MODE).round() as u32,
-            detail: load(P_DETAIL).round() as u32,
-            bypassed: shared.bypass.load(Ordering::Relaxed),
-        };
+        let params = shared.dsp_params(self.held);
 
         // ---- Snapshot the sidechain carrier (input port 1) -----------------
         let frames = audio.frames_count() as usize;
@@ -357,17 +378,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             }
         })?;
 
-        // ---- Publish the vocoder-activity snapshot (lock-free) -------------
-        if !params.bypassed {
-            if params.mode == dsp::MODE_SPECTRAL {
-                let mut curve = [0.0f32; viz::VIZ_CURVE];
-                self.voc.write_env_curve(&mut curve);
-                self.shared.viz.write_curve(&curve);
-            } else {
-                let active = params.band_count.clamp(2, dsp::MAX_BANDS);
-                self.shared.viz.write_bars(self.voc.viz_bars(), active);
-            }
-        }
+        shared.publish_activity(&self.voc, &params);
 
         Ok(ProcessStatus::Continue)
     }

@@ -152,6 +152,57 @@ pub struct PluginShared {
     pub inner: SharedParams,
 }
 
+impl SharedParamsInner {
+    /// Snapshot the controls for live processing or offline window analysis.
+    pub fn dsp_params(&self) -> FmtParams {
+        let load = |i: usize| self.params[i].load(Ordering::Relaxed);
+        let synced = load(P_SYNC) >= 0.5;
+        let rate_hz = if synced {
+            sync_division_hz(
+                load(P_DIV).round() as u32,
+                self.host_bpm.load(Ordering::Relaxed),
+            )
+        } else {
+            load(P_RATE)
+        };
+        FmtParams {
+            f1: load(P_F1),
+            f2: load(P_F2),
+            f3: load(P_F3),
+            width: load(P_WIDTH),
+            shift_semi: load(P_SHIFT),
+            mode: load(P_MODE).round() as u32,
+            follow: load(P_FOLLOW),
+            glide_ms: load(P_GLIDE),
+            path: load(P_PATH).round() as u32,
+            rate_hz,
+            depth: load(P_DEPTH),
+            stereo: load(P_STEREO),
+            drive: load(P_DRIVE),
+            mix: load(P_MIX),
+            output_lin: 10f32.powf(load(P_OUTPUT) / 20.0),
+            bypassed: self.bypass.load(Ordering::Relaxed),
+        }
+    }
+
+    pub fn publish_activity(&self, fx: &FormantFx) {
+        // ---- Publish live state for the GUI (once per block) ---------------
+        let live = fx.current_formants();
+        for k in 0..3 {
+            self.live_f[k].store(live[k], Ordering::Relaxed);
+        }
+        self
+            .motion_phase
+            .store(fx.motion_phase(), Ordering::Relaxed);
+        self
+            .track_level_db
+            .store(fx.tracker_level_db(), Ordering::Relaxed);
+        self
+            .track_active
+            .store(fx.tracker_active(), Ordering::Relaxed);
+    }
+}
+
 impl PluginShared {
     pub fn new() -> Self {
         Self {
@@ -361,34 +412,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         }
         self.handle_events(events.input);
 
-        let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
-        let synced = load(P_SYNC) >= 0.5;
-        let rate_hz = if synced {
-            sync_division_hz(
-                load(P_DIV).round() as u32,
-                shared.host_bpm.load(Ordering::Relaxed),
-            )
-        } else {
-            load(P_RATE)
-        };
-        let params = FmtParams {
-            f1: load(P_F1),
-            f2: load(P_F2),
-            f3: load(P_F3),
-            width: load(P_WIDTH),
-            shift_semi: load(P_SHIFT),
-            mode: load(P_MODE).round() as u32,
-            follow: load(P_FOLLOW),
-            glide_ms: load(P_GLIDE),
-            path: load(P_PATH).round() as u32,
-            rate_hz,
-            depth: load(P_DEPTH),
-            stereo: load(P_STEREO),
-            drive: load(P_DRIVE),
-            mix: load(P_MIX),
-            output_lin: 10f32.powf(load(P_OUTPUT) / 20.0),
-            bypassed: shared.bypass.load(Ordering::Relaxed),
-        };
+        let params = shared.dsp_params();
 
         // ---- Snapshot the voice sidechain (input port 1) -------------------
         let frames = audio.frames_count() as usize;
@@ -424,20 +448,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             }
         })?;
 
-        // ---- Publish live state for the GUI (once per block) ---------------
-        let live = self.fx.current_formants();
-        for k in 0..3 {
-            self.shared.live_f[k].store(live[k], Ordering::Relaxed);
-        }
-        self.shared
-            .motion_phase
-            .store(self.fx.motion_phase(), Ordering::Relaxed);
-        self.shared
-            .track_level_db
-            .store(self.fx.tracker_level_db(), Ordering::Relaxed);
-        self.shared
-            .track_active
-            .store(self.fx.tracker_active(), Ordering::Relaxed);
+        shared.publish_activity(&self.fx);
 
         Ok(ProcessStatus::Continue)
     }

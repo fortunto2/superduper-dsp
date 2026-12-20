@@ -166,9 +166,9 @@ impl<'a> clack_plugin::plugin::PluginShared<'a> for PluginShared {}
 // Generated with python3 scripts/gen_os_coefs.py 24.
 const OS_TAPS_PER_PHASE: usize = 24;
 const OS_COEFS: [[f32; OS_TAPS_PER_PHASE]; 6] = [
-    [0.00014202, -0.00031773, 0.00022084, 0.00076275, -0.00358917, 0.00949811, -0.01989552, 0.03629683, -0.06064439, 0.09699505, -0.15967527, 0.34657251, 0.84074361, -0.11159415, 0.02751081, 0.00241555, -0.01374539, 0.01611151, -0.01404430, 0.01026876, -0.00644869, 0.00344044, -0.00149266, 0.00046846],
-    [0.00036234, -0.00105906, 0.00208191, -0.00307576, 0.00321569, -0.00110325, -0.00529451, 0.01879800, -0.04375765, 0.08935895, -0.18751091, 0.62798425, 0.62798425, -0.18751091, 0.08935895, -0.04375765, 0.01879800, -0.00529451, -0.00110325, 0.00321569, -0.00307576, 0.00208191, -0.00105906, 0.00036234],
-    [0.00046846, -0.00149266, 0.00344044, -0.00644869, 0.01026876, -0.01404430, 0.01611151, -0.01374539, 0.00241555, 0.02751081, -0.11159415, 0.84074361, 0.34657251, -0.15967527, 0.09699505, -0.06064439, 0.03629683, -0.01989552, 0.00949811, -0.00358917, 0.00076275, 0.00022084, -0.00031773, 0.00014202],
+    [0.00001630, -0.00026617, 0.00025891, 0.00096937, -0.00454897, 0.01163299, -0.02330300, 0.04063813, -0.06521264, 0.10094469, -0.16232606, 0.34767819, 0.84117164, -0.11254873, 0.02826262, 0.00255262, -0.01506979, 0.01844370, -0.01682995, 0.01282263, -0.00823392, 0.00426805, -0.00156284, 0.00024222],
+    [0.00011469, -0.00101121, 0.00252397, -0.00392571, 0.00404856, -0.00133693, -0.00613077, 0.02082408, -0.04663620, 0.09237504, -0.18981753, 0.62897200, 0.62897200, -0.18981753, 0.09237504, -0.04663620, 0.02082408, -0.00613077, -0.00133693, 0.00404856, -0.00392571, 0.00252397, -0.00101121, 0.00011469],
+    [0.00024222, -0.00156284, 0.00426805, -0.00823392, 0.01282263, -0.01682995, 0.01844370, -0.01506979, 0.00255262, 0.02826262, -0.11254873, 0.84117164, 0.34767819, -0.16232606, 0.10094469, -0.06521264, 0.04063813, -0.02330300, 0.01163299, -0.00454897, 0.00096937, 0.00025891, -0.00026617, 0.00001630],
     [-0.00017869, 0.00066337, -0.00165962, 0.00344839, -0.00639157, 0.01095994, -0.01780772, 0.02797097, -0.04342463, 0.06890437, -0.12002413, 0.29635467, 0.89913053, -0.17384417, 0.08919225, -0.05438800, 0.03484433, -0.02238456, 0.01404690, -0.00843744, 0.00474934, -0.00243441, 0.00108171, -0.00037184],
     [-0.00037418, 0.00120883, -0.00285662, 0.00574152, -0.01040856, 0.01757437, -0.02826172, 0.04415972, -0.06866334, 0.11047900, -0.20171923, 0.63312020, 0.63312020, -0.20171923, 0.11047900, -0.06866334, 0.04415972, -0.02826172, 0.01757437, -0.01040856, 0.00574152, -0.00285662, 0.00120883, -0.00037418],
     [-0.00037184, 0.00108171, -0.00243441, 0.00474934, -0.00843744, 0.01404690, -0.02238456, 0.03484433, -0.05438800, 0.08919225, -0.17384417, 0.89913053, 0.29635467, -0.12002413, 0.06890437, -0.04342463, 0.02797097, -0.01780772, 0.01095994, -0.00639157, 0.00344839, -0.00165962, 0.00066337, -0.00017869],
@@ -207,10 +207,10 @@ struct GainSmoother {
     w: usize,
     b1: [f32; LIM_HALF],
     b1w: usize,
-    b1sum: f32,
+    b1sum: f64,
     b2: [f32; LIM_HALF],
     b2w: usize,
-    b2sum: f32,
+    b2sum: f64,
 }
 
 impl Default for GainSmoother {
@@ -219,8 +219,8 @@ impl Default for GainSmoother {
             req: [1.0; LIM_WIN],
             sub_min: [1.0; LIM_WIN / 16],
             w: 0,
-            b1: [1.0; LIM_HALF], b1w: 0, b1sum: LIM_HALF as f32,
-            b2: [1.0; LIM_HALF], b2w: 0, b2sum: LIM_HALF as f32,
+            b1: [1.0; LIM_HALF], b1w: 0, b1sum: LIM_HALF as f64,
+            b2: [1.0; LIM_HALF], b2w: 0, b2sum: LIM_HALF as f64,
         }
     }
 }
@@ -246,14 +246,15 @@ impl GainSmoother {
         for v in &self.sub_min {
             if *v < m { m = *v; }
         }
-        self.b1sum += m - self.b1[self.b1w];
+        // Accumulate in f64 so rounding error cannot build up over a long session.
+        self.b1sum += m as f64 - self.b1[self.b1w] as f64;
         self.b1[self.b1w] = m;
         self.b1w = (self.b1w + 1) % LIM_HALF;
-        let s1 = self.b1sum / LIM_HALF as f32;
-        self.b2sum += s1 - self.b2[self.b2w];
+        let s1 = (self.b1sum / LIM_HALF as f64) as f32;
+        self.b2sum += s1 as f64 - self.b2[self.b2w] as f64;
         self.b2[self.b2w] = s1;
         self.b2w = (self.b2w + 1) % LIM_HALF;
-        self.b2sum / LIM_HALF as f32
+        (self.b2sum / LIM_HALF as f64) as f32
     }
 }
 
@@ -287,8 +288,8 @@ impl Upsampler4x {
             if mag > max { max = mag; }
         }
         self.write = (self.write + 1) % len;
-        // Independent 4x metering read up to 0.074 dB higher on drum
-        // attacks. Reserve 0.1 dB only for reconstructed peaks.
+        // The first three phases match the meter's Hann interpolator.
+        // Keep 0.1 dB for gain variation across the reconstruction window.
         let raw = self.history[(w + len - DET_DELAY) % len].abs();
         raw.max(max * 1.011_579_5)
     }
@@ -486,7 +487,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                     let delayed = self.look_l.read_int(READ_AFTER_WRITE);
                     let mut out = (delayed * g).max(-ceiling_lin).min(ceiling_lin);
                     if dither_amp > 0.0 {
-                        out += self.tpdf() * dither_amp;
+                        out = (out + self.tpdf() * dither_amp).max(-ceiling_lin).min(ceiling_lin);
                     }
                     l_write[i] = out;
                     self.out_tp.process_mono(out);
@@ -533,8 +534,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 let mut out_r = (delayed_r * g).max(-ceiling_lin).min(ceiling_lin);
                 if dither_amp > 0.0 {
                     let d = self.tpdf() * dither_amp;
-                    out_l += d;
-                    out_r += d;
+                    out_l = (out_l + d).max(-ceiling_lin).min(ceiling_lin);
+                    out_r = (out_r + d).max(-ceiling_lin).min(ceiling_lin);
                 }
                 l_write[i] = out_l;
                 r_write[i] = out_r;

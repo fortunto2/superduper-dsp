@@ -135,3 +135,25 @@ fn default_stereo_folds_the_centre_speaker_to_both_channels() {
     assert!(db(stereo[0]) > -20.0);
     assert_eq!(stereo, render(&[(P_WIDTH, 0.0), (P_MONITOR, 1.0)], 40)[..2]);
 }
+
+#[test]
+fn restore_legacy_and_stereo_outputs() {
+    use clack_extensions::state::PluginState;
+    use clack_extensions::audio_ports::{PluginAudioPorts, AudioPortInfoBuffer};
+    let entry = PluginEntry::load_from_clack::<SinglePluginEntry<SuperDuperSpace>>(c"/in/process/test/superduper-space").expect("entry");
+    let host_info = HostInfo::new("t", "t", "t", "0").unwrap();
+    let mut plugin = PluginInstance::<TH>::new(|_| TS, |_| (), &entry, c"co.superduperai.space", &host_info).expect("instantiate");
+    let mut handle = plugin.plugin_handle();
+    let state = handle.get_extension::<PluginState>().unwrap();
+    let ports = handle.get_extension::<PluginAudioPorts>().unwrap();
+    let mut buffer = AudioPortInfoBuffer::default();
+    let mut stereo = Vec::new();
+    state.save(&mut handle, &mut stereo).unwrap();
+    let mut legacy: serde_json::Value = serde_json::from_slice(&stereo).unwrap();
+    assert_eq!(legacy.as_object_mut().unwrap().remove("multichannel"), Some(false.into()));
+    let legacy = serde_json::to_vec(&legacy).unwrap();
+    for (bytes, channels) in [(&legacy, 12), (&stereo, 2)] {
+        state.load(&mut handle, &mut bytes.as_slice()).unwrap();
+        assert_eq!(ports.get(&mut handle, 0, false, &mut buffer).unwrap().channel_count, channels);
+    }
+}

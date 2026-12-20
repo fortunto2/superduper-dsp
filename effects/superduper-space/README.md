@@ -26,6 +26,8 @@ Stereo (L −30°, R +30°) · Quad (±45°, ±135°) · 5.1 (L R C LFE Ls ±110
 The default stereo output folds every layout onto channels 1–2 automatically.
 In hosts supporting CLAP audio-ports-config, select **12 speakers** and turn
 Monitor off to route individual speakers. Smaller layouts leave unused channels silent.
+Space saves the output choice with the project. Projects saved before this
+choice existed reopen with 12 outputs to preserve speaker routing.
 
 ## Parameters
 

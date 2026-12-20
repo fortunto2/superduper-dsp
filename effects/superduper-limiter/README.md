@@ -18,14 +18,17 @@ one gain curve. Release controls how quickly the gain recovers after a peak.
 ## True peak
 
 With **True Peak** on, the detector checks raw samples and three fractional
-positions per sample with 24-tap FIR filters at two bandwidths. It reserves
-0.1 dB on interpolated peaks for variation between meters. Switching True
+positions per sample with 24-tap FIR filters at two bandwidths. The
+0.92-Nyquist filter uses the same Hann window as the loudness meter. A
+full-band filter also checks bright attacks. The limiter reserves 0.1 dB
+on interpolated peaks for gain changes across the filter window. Switching True
 Peak off keeps the same latency and limits sample peaks only.
 
 ## TPDF dither
 
 **Dither** ON adds ±0.5 LSB triangular-PDF noise at the 16-bit
-quantisation level. Use when bouncing to 16-bit WAV — kills truncation
+quantisation level. A final clamp keeps dithered samples within the ceiling.
+Use when bouncing to 16-bit WAV — kills truncation
 distortion on quiet tails.
 
 ## Parameters

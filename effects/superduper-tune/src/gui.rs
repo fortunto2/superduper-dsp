@@ -14,8 +14,8 @@ use crate::{
     P_TARGET, PARAMS,
 };
 
-pub const DEFAULT_WIDTH: u32 = 460;
-pub const DEFAULT_HEIGHT: u32 = 440;
+pub const DEFAULT_WIDTH: u32 = 700;
+pub const DEFAULT_HEIGHT: u32 = 800;
 pub const MIN_WIDTH: u32 = 360;
 pub const MIN_HEIGHT: u32 = 340;
 pub const MAX_WIDTH: u32 = 1200;
@@ -112,13 +112,15 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 ctl.chips_row(ui, P_KEY, &scale::KEY_NAMES);
                 ctl.chips_row(ui, P_SCALE, &scale_names);
             });
-            card(ui, "Tune", |ui| {
-                ctl.knobs_lead(ui, 1, &[P_RETUNE, P_AMOUNT, P_FORMANT]);
-                ctl.chips_row(ui, P_MODEL, &MODEL_NAMES);
-                ctl.chips_row(ui, P_ENGINE, &ENGINE_NAMES);
+            superduper_synth_core::ui_kit::card_columns(ui, 300.0, |ui| {
+                card(ui, "Tune", |ui| {
+                    ctl.knobs_lead(ui, 1, &[P_RETUNE, P_AMOUNT, P_FORMANT]);
+                    ctl.chips_row(ui, P_MODEL, &MODEL_NAMES);
+                    ctl.chips_row(ui, P_ENGINE, &ENGINE_NAMES);
+                });
+            }, |ui| {
+                card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
             });
-            card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
-
             core_gui::help_block(
                 ui,
                 "tune_help",

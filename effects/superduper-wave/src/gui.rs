@@ -16,8 +16,8 @@ use crate::{
 };
 use crate::osc::{mip_from_table, render_formula, WT_SIZE};
 
-pub const DEFAULT_WIDTH: u32 = 760;
-pub const DEFAULT_HEIGHT: u32 = 720;
+pub const DEFAULT_WIDTH: u32 = 1040;
+pub const DEFAULT_HEIGHT: u32 = 1160;
 pub const MIN_WIDTH: u32 = 540;
 pub const MIN_HEIGHT: u32 = 520;
 pub const MAX_WIDTH: u32 = 1400;
@@ -796,7 +796,7 @@ fn draw_mod_slot(
     dst_idx: usize,
     amt_idx: usize,
 ) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.add_sized(
             [24.0, 18.0],
             egui::Label::new(egui::RichText::new(label).color(core_gui::GREEN).monospace()),
@@ -1258,7 +1258,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         }
 
         // User-preset toolbar (named saves under ~/.superduper-dsp/wave/presets/).
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("User:").color(core_gui::GREEN_DIM).monospace().small());
             // Dropdown of saved files.
             let cur_label = state
@@ -1436,7 +1436,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 80.0), egui::Sense::hover());
         core_gui::draw_spectrum_strip(ui, &state.shared.scope, scope_rect, 48_000.0);
         let active = state.shared.active_voices.load(Ordering::Relaxed);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(format!("Voices: {active} / {}", crate::VOICE_COUNT));
             ui.add_space(8.0);
             ui.checkbox(&mut state.edit_mode, "edit curve");
@@ -1453,7 +1453,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 
         // Wavetable transforms — apply destructively to frame_a so
         // user can stack effects ("из звука в звук").
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("Transform:").color(core_gui::GREEN_DIM).monospace().small());
             use superduper_synth_core::pitch as wtx;
             type Tx = fn(&[f32]) -> Vec<f32>;
@@ -1616,7 +1616,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 
         let mut curve_changed = false;
         if state.edit_mode {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.button("smooth all").clicked() {
                     for n in state.nodes.pts.iter_mut() {
                         n.smooth = true;
@@ -1645,7 +1645,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 }
                 ui.weak(format!("{} nodes", state.nodes.pts.len()));
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if let Some(idx) = state.selected_node {
                     if let Some(node) = state.nodes.pts.get_mut(idx) {
                         let label = if node.smooth { "make sharp" } else { "make smooth" };
@@ -1669,7 +1669,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         ui.add_space(4.0);
 
         let wt_pos = state.shared.params[P_WT_POS].load(Ordering::Relaxed).clamp(0.0, 1.0);
-        let canvas_height = (ui.available_height() - 150.0).clamp(100.0, 200.0);
+        let canvas_height = (ui.available_height() - 120.0).clamp(64.0, 160.0);
         let (rect, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), canvas_height), egui::Sense::hover());
         if draw_wave_canvas(ui, state, wt_pos, rect) {
@@ -1694,64 +1694,67 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 _ => None,
             });
         egui::ScrollArea::vertical().show(ui, |ui| {
-            card(ui, "Oscillator", |ui| ctl.knobs_lead(ui, 1, &[P_WT_POS, P_UNISON, P_DETUNE, P_SUB, P_NOISE]));
-            card(ui, "Sync + FM", |ui| {
-                ctl.toggle(ui, P_SYNC);
-                ctl.knobs(ui, &[P_SYNC_RATIO, P_FM_RATIO, P_FM_AMT]);
-            });
-            card(ui, "Filter", |ui| {
-                ctl.knobs_lead(ui, 1, &[P_CUTOFF, P_RESONANCE, P_DRIVE]);
-                const WAVE_FILTER_NAMES: [&str; 3] = ["LP", "HP", "BP"];
-                ctl.chips_row(ui, P_FILTER_MODE, &WAVE_FILTER_NAMES);
-            });
-            card(ui, "Filter Envelope", |ui| ctl.knobs(ui, &[P_FENV_AMOUNT, P_FENV_A, P_FENV_D, P_FENV_S, P_FENV_R]));
-            card(ui, "LFO 1", |ui| {
-                let shape_idx = state.shared.params[P_LFO_SHAPE]
-                    .load(Ordering::Relaxed) as u32;
-                let dest_idx = state.shared.params[P_LFO_DEST]
-                    .load(Ordering::Relaxed) as u32;
-                ui.weak(format!(
-                    "shape: {}  ·  dest: {}",
-                    shape_label(shape_idx),
-                    dest_label(dest_idx)
-                ));
-                ctl.knobs(ui, &[P_LFO_SHAPE, P_LFO_DEST, P_LFO_RATE, P_LFO_DEPTH]);
-                let sync_on = state.shared.params[P_LFO_SYNC]
-                    .load(Ordering::Relaxed)
-                    >= 0.5;
-                let div_idx = state.shared.params[P_LFO_DIV]
-                    .load(Ordering::Relaxed) as u32;
-                ui.weak(if sync_on {
-                    format!(
-                        "sync:  on  ·  {}  ·  rate knob above ignored",
-                        superduper_synth_core::dsp_blocks::sync_division_label(div_idx)
-                    )
-                } else {
-                    "sync:  off  ·  free Hz".to_string()
+            superduper_synth_core::ui_kit::card_columns(ui, 460.0, |ui| {
+                card(ui, "Oscillator", |ui| ctl.knobs_lead(ui, 1, &[P_WT_POS, P_UNISON, P_DETUNE, P_SUB, P_NOISE]));
+                card(ui, "Sync + FM", |ui| {
+                    ctl.toggle(ui, P_SYNC);
+                    ctl.knobs(ui, &[P_SYNC_RATIO, P_FM_RATIO, P_FM_AMT]);
                 });
-                ctl.toggle(ui, P_LFO_SYNC);
-                ctl.slider(ui, P_LFO_DIV);
-            });
-            card(ui, "Mod Matrix", |ui| {
-                draw_mod_slot(ui, state, "1", P_MOD1_SRC, P_MOD1_DST, P_MOD1_AMT);
-                draw_mod_slot(ui, state, "2", P_MOD2_SRC, P_MOD2_DST, P_MOD2_AMT);
-            });
-            card(ui, "Amp Envelope", |ui| ctl.knobs(ui, &[P_ATTACK, P_DECAY, P_SUSTAIN, P_RELEASE]));
-            card(ui, "Output", |ui| {
-                ctl.knob(ui, P_OUTPUT);
-                // Anti-alias as a checkbox so it's obvious + accessible
-                // without typing — still backed by the param so the host
-                // can automate and remember it.
-                let mut aa_on = state.shared.params[P_ANTIALIAS]
-                    .load(Ordering::Relaxed) >= 0.5;
-                if ui
-                    .checkbox(&mut aa_on, "Anti-Alias (mip-mapped wavetable)")
-                    .on_hover_text("Off = raw read (audible aliasing on high notes). On = per-voice band-limited mip pyramid.")
-                    .changed()
-                {
-                    state.shared.params[P_ANTIALIAS]
-                        .store(if aa_on { 1.0 } else { 0.0 }, Ordering::Relaxed);
-                }
+                card(ui, "Filter", |ui| {
+                    ctl.knobs_lead(ui, 1, &[P_CUTOFF, P_RESONANCE, P_DRIVE]);
+                    const WAVE_FILTER_NAMES: [&str; 3] = ["LP", "HP", "BP"];
+                    ctl.chips_row(ui, P_FILTER_MODE, &WAVE_FILTER_NAMES);
+                });
+                card(ui, "Filter Envelope", |ui| ctl.knobs(ui, &[P_FENV_AMOUNT, P_FENV_A, P_FENV_D, P_FENV_S, P_FENV_R]));
+            }, |ui| {
+                card(ui, "LFO 1", |ui| {
+                    let shape_idx = state.shared.params[P_LFO_SHAPE]
+                        .load(Ordering::Relaxed) as u32;
+                    let dest_idx = state.shared.params[P_LFO_DEST]
+                        .load(Ordering::Relaxed) as u32;
+                    ui.weak(format!(
+                        "shape: {}  ·  dest: {}",
+                        shape_label(shape_idx),
+                        dest_label(dest_idx)
+                    ));
+                    ctl.knobs(ui, &[P_LFO_SHAPE, P_LFO_DEST, P_LFO_RATE, P_LFO_DEPTH]);
+                    let sync_on = state.shared.params[P_LFO_SYNC]
+                        .load(Ordering::Relaxed)
+                        >= 0.5;
+                    let div_idx = state.shared.params[P_LFO_DIV]
+                        .load(Ordering::Relaxed) as u32;
+                    ui.weak(if sync_on {
+                        format!(
+                            "sync:  on  ·  {}  ·  rate knob above ignored",
+                            superduper_synth_core::dsp_blocks::sync_division_label(div_idx)
+                        )
+                    } else {
+                        "sync:  off  ·  free Hz".to_string()
+                    });
+                    ctl.toggle(ui, P_LFO_SYNC);
+                    ctl.slider(ui, P_LFO_DIV);
+                });
+                card(ui, "Mod Matrix", |ui| {
+                    draw_mod_slot(ui, state, "1", P_MOD1_SRC, P_MOD1_DST, P_MOD1_AMT);
+                    draw_mod_slot(ui, state, "2", P_MOD2_SRC, P_MOD2_DST, P_MOD2_AMT);
+                });
+                card(ui, "Amp Envelope", |ui| ctl.knobs(ui, &[P_ATTACK, P_DECAY, P_SUSTAIN, P_RELEASE]));
+                card(ui, "Output", |ui| {
+                    ctl.knob(ui, P_OUTPUT);
+                    // Anti-alias as a checkbox so it's obvious + accessible
+                    // without typing — still backed by the param so the host
+                    // can automate and remember it.
+                    let mut aa_on = state.shared.params[P_ANTIALIAS]
+                        .load(Ordering::Relaxed) >= 0.5;
+                    if ui
+                        .checkbox(&mut aa_on, "Anti-Alias (mip-mapped wavetable)")
+                        .on_hover_text("Off = raw read (audible aliasing on high notes). On = per-voice band-limited mip pyramid.")
+                        .changed()
+                    {
+                        state.shared.params[P_ANTIALIAS]
+                            .store(if aa_on { 1.0 } else { 0.0 }, Ordering::Relaxed);
+                    }
+                });
             });
             core_gui::help_block(
                 ui,

@@ -18,8 +18,8 @@ use crate::{
     SharedParams,
 };
 
-pub const DEFAULT_WIDTH: u32 = 560;
-pub const DEFAULT_HEIGHT: u32 = 680;
+pub const DEFAULT_WIDTH: u32 = 700;
+pub const DEFAULT_HEIGHT: u32 = 780;
 pub const MIN_WIDTH: u32 = 420;
 pub const MIN_HEIGHT: u32 = 500;
 pub const MAX_WIDTH: u32 = 1400;
@@ -114,10 +114,11 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 
             card(ui, "Wind", |ui| ctl.knobs(ui, &[P_BREATH, P_JITTER, P_SHIMMER, P_CHIFF, P_COLOR, P_HOWL, P_GUST, P_WHISTLE]));
 
-            card(ui, "Envelope", |ui| ctl.knobs(ui, &[P_ATTACK, P_RELEASE]));
-
-            card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT, P_BEND_RANGE]));
-
+            superduper_synth_core::ui_kit::card_columns(ui, 270.0, |ui| {
+                card(ui, "Envelope", |ui| ctl.knobs(ui, &[P_ATTACK, P_RELEASE]));
+            }, |ui| {
+                card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT, P_BEND_RANGE]));
+            });
             core_gui::help_block(
                 ui,
                 "wind_help",

@@ -11,8 +11,8 @@ use superduper_synth_core::ui_kit::{card, Ctl};
 use crate::presets::PRESETS;
 use crate::{P_CEILING, P_DITHER, P_INPUT, P_RELEASE, P_TRUE_PEAK, PARAMS, SharedParams};
 
-pub const DEFAULT_WIDTH: u32 = 460;
-pub const DEFAULT_HEIGHT: u32 = 400;
+pub const DEFAULT_WIDTH: u32 = 500;
+pub const DEFAULT_HEIGHT: u32 = 460;
 pub const MIN_WIDTH: u32 = 360;
 pub const MIN_HEIGHT: u32 = 320;
 pub const MAX_WIDTH: u32 = 1200;
@@ -74,29 +74,29 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 state.shared.active_preset.store(i as u32, std::sync::atomic::Ordering::Relaxed);
             }
         }
-        let (sdsp_scope_rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), 60.0),
-            egui::Sense::hover(),
-        );
-        core_gui::draw_spectrum_strip(ui, &state.shared.scope, sdsp_scope_rect, 48_000.0);
-        draw_gr_meter(ui, &state.shared);
-        ui.add_space(2.0);
-        draw_headroom_meter(ui, &state.shared);
-        // Output loudness readout — the question a mastering limiter exists
-        // to answer, without leaving the plugin for an external meter.
-        core_gui::loudness_row(
-            ui,
-            None, // a limiter answers S/I, not the 400 ms momentary
-            state.shared.lufs_short_term.load(Ordering::Relaxed),
-            state.shared.lufs_integrated.load(Ordering::Relaxed),
-            state.shared.true_peak_dbtp.load(Ordering::Relaxed),
-            Some(&state.shared.meter_reset),
-        );
-        ui.add_space(4.0);
-
-        let sh = &state.shared;
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
+            let (sdsp_scope_rect, _) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), 60.0),
+                egui::Sense::hover(),
+            );
+            core_gui::draw_spectrum_strip(ui, &state.shared.scope, sdsp_scope_rect, 48_000.0);
+            draw_gr_meter(ui, &state.shared);
+            ui.add_space(2.0);
+            draw_headroom_meter(ui, &state.shared);
+            // Output loudness readout — the question a mastering limiter exists
+            // to answer, without leaving the plugin for an external meter.
+            core_gui::loudness_row(
+                ui,
+                None, // a limiter answers S/I, not the 400 ms momentary
+                state.shared.lufs_short_term.load(Ordering::Relaxed),
+                state.shared.lufs_integrated.load(Ordering::Relaxed),
+                state.shared.true_peak_dbtp.load(Ordering::Relaxed),
+                Some(&state.shared.meter_reset),
+            );
+            ui.add_space(4.0);
+
+            let sh = &state.shared;
+            let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
             card(ui, "Limiting", |ui| {
                 ctl.knobs_lead(ui, 2, &[P_INPUT, P_CEILING, P_RELEASE]);
                 ui.horizontal_wrapped(|ui| {

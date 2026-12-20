@@ -176,8 +176,8 @@ fn download_nam_url(
     });
 }
 
-pub const DEFAULT_WIDTH: u32 = 580;
-pub const DEFAULT_HEIGHT: u32 = 460;
+pub const DEFAULT_WIDTH: u32 = 680;
+pub const DEFAULT_HEIGHT: u32 = 780;
 pub const MIN_WIDTH: u32 = 460;
 pub const MIN_HEIGHT: u32 = 360;
 pub const MAX_WIDTH: u32 = 1400;
@@ -399,7 +399,7 @@ fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
         }
 
         // ============= Model header: name + prev/next + position indicator
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(
                 egui::RichText::new(format!("model: {}", current_name))
                     .color(core_gui::GREEN_BRIGHT)
@@ -476,7 +476,7 @@ fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
         });
 
         // ============= URL paste row ==============
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(
                 egui::RichText::new("url:")
                     .color(core_gui::GREEN_DIM)
@@ -516,7 +516,7 @@ fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
         });
 
         // ============= Library list with filter + scroll + per-row delete
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(
                 egui::RichText::new("library:")
                     .color(core_gui::GREEN_DIM)
@@ -586,7 +586,7 @@ fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
                     } else {
                         core_gui::GREEN_DIM
                     };
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         // Architecture badge — small dim tag in front of
                         // the name so the user knows what they're picking.
                         ui.label(
@@ -640,7 +640,7 @@ fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
             });
         // ============= Delete confirm prompt ==============
         if let Some(ref del_path) = state.pending_delete.clone() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let label = del_path
                     .file_name()
                     .and_then(|s| s.to_str())

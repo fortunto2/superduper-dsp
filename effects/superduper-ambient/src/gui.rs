@@ -9,7 +9,7 @@ use crate::{P_CUTOFF, P_DRIVE, P_MODULATION, P_OUTPUT, P_RESONANCE, P_ROOT,
             P_VOICE2, P_VOICE3, P_VOICE4, P_WIDTH, PARAMS, SharedParams};
 
 pub const DEFAULT_WIDTH: u32 = 520;
-pub const DEFAULT_HEIGHT: u32 = 520;
+pub const DEFAULT_HEIGHT: u32 = 640;
 pub const MIN_WIDTH: u32 = 400;
 pub const MIN_HEIGHT: u32 = 380;
 pub const MAX_WIDTH: u32 = 1400;

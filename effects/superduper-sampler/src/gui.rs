@@ -16,8 +16,8 @@ use crate::{
     P_SUSTAIN, P_TRIM_END, P_TRIM_START, P_TUNE, P_VEL_AMP, P_VEL_CUTOFF, PARAMS, SharedParams,
 };
 
-pub const DEFAULT_WIDTH: u32 = 640;
-pub const DEFAULT_HEIGHT: u32 = 520;
+pub const DEFAULT_WIDTH: u32 = 960;
+pub const DEFAULT_HEIGHT: u32 = 1040;
 pub const MIN_WIDTH: u32 = 480;
 pub const MIN_HEIGHT: u32 = 400;
 pub const MAX_WIDTH: u32 = 1400;
@@ -177,7 +177,7 @@ fn draw_sample_controls(ui: &mut egui::Ui, state: &mut GuiState) {
             let pack_text = state.pack_filter.clone().unwrap_or_else(|| "All".into());
             let prev_filter = state.pack_filter.clone();
             egui::ComboBox::from_id_salt("sampler_pack_combo")
-                .width(220.0)
+                .width(220.0).truncate()
                 .selected_text(pack_text)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut state.pack_filter, None, "All");
@@ -223,8 +223,8 @@ fn draw_sample_controls(ui: &mut egui::Ui, state: &mut GuiState) {
         });
 
         // Sample selector — own row with prev/next/Play to its right.
-        // Combo gets the rest of the width via expand_to_include_x.
-        ui.horizontal(|ui| {
+        // Reserve space after the label for both arrows and Play.
+        ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("Sample:").color(core_gui::GREEN_BRIGHT).monospace());
             let selected_label = if current_idx >= 0 && (current_idx as usize) < entries.len() {
                 let e = &entries[current_idx as usize];
@@ -232,9 +232,9 @@ fn draw_sample_controls(ui: &mut egui::Ui, state: &mut GuiState) {
             } else {
                 "(pick one)".into()
             };
-            let sample_combo_w = (ui.available_width() - 160.0).max(220.0);
+            let sample_combo_w = (ui.available_size_before_wrap().x - 160.0).max(160.0);
             egui::ComboBox::from_id_salt("sampler_sample_combo")
-                .width(sample_combo_w)
+                .width(sample_combo_w).truncate()
                 .selected_text(selected_label)
                 .show_ui(ui, |ui| {
                     for (i, (pack, stem)) in entries.iter().enumerate() {
@@ -311,7 +311,7 @@ fn draw_sample_controls(ui: &mut egui::Ui, state: &mut GuiState) {
         let fine_ct = state.shared.params[P_FINE].load(Ordering::Relaxed);
         let played_hz = pitch_hz.map(|hz| hz * 2f32.powf((tune_st + fine_ct / 100.0) / 12.0));
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             // Native (detected) — what the WAV actually has on disk.
             let (n_name, n_cents) = match pitch_hz {
                 Some(hz) => pitch_to_note_name(hz),
@@ -353,7 +353,7 @@ fn draw_sample_controls(ui: &mut egui::Ui, state: &mut GuiState) {
         // played pitch, NOT vs. native — that way the user can see
         // both how far the played note sits from a clean semitone
         // and how the offset moved the pitch relative to native.
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let (p_name, p_cents) = match played_hz {
                 Some(hz) => pitch_to_note_name(hz),
                 None => ("—".to_string(), 0),
@@ -448,24 +448,26 @@ fn draw_sample_controls(ui: &mut egui::Ui, state: &mut GuiState) {
                 }
                 _ => None,
             });
-        card(ui, "Pitch", |ui| ctl.knobs_lead(ui, 1, &[P_ROOT, P_TUNE, P_FINE]));
-        card(ui, "Trim", |ui| ctl.knobs(ui, &[P_TRIM_START, P_TRIM_END]));
-        card(ui, "Loop", |ui| {
-            ctl.toggle(ui, P_LOOP);
-            ctl.knobs(ui, &[P_LOOP_START, P_LOOP_END]);
-        });
-        card(ui, "Envelope", |ui| ctl.knobs(ui, &[P_ATTACK, P_DECAY, P_SUSTAIN, P_RELEASE]));
-        card(ui, "Filter", |ui| {
-            // Filter type as a 5-state selector with named options
-            // — easier to read than a numeric slider stepping 0..4.
-            const FILTER_NAMES: [&str; 5] = ["Off", "LP", "HP", "BP", "Notch"];
-            ctl.chips_row(ui, P_FILTER_TYPE, &FILTER_NAMES);
-            ctl.knobs_lead(ui, 1, &[P_CUTOFF, P_RESO, P_ENV_CUTOFF]);
-        });
-        card(ui, "Velocity", |ui| ctl.knobs(ui, &[P_VEL_AMP, P_VEL_CUTOFF]));
-        card(ui, "Playback · output", |ui| {
-            ctl.toggle(ui, P_REVERSE);
-            ctl.knob(ui, P_OUTPUT);
+        superduper_synth_core::ui_kit::card_columns(ui, 350.0, |ui| {
+            card(ui, "Pitch · trim", |ui| ctl.knobs_lead(ui, 1, &[P_ROOT, P_TUNE, P_FINE, P_TRIM_START, P_TRIM_END]));
+            card(ui, "Loop", |ui| {
+                ctl.toggle(ui, P_LOOP);
+                ctl.knobs(ui, &[P_LOOP_START, P_LOOP_END]);
+            });
+            card(ui, "Envelope", |ui| ctl.knobs(ui, &[P_ATTACK, P_DECAY, P_SUSTAIN, P_RELEASE]));
+        }, |ui| {
+            card(ui, "Filter", |ui| {
+                // Filter type as a 5-state selector with named options
+                // — easier to read than a numeric slider stepping 0..4.
+                const FILTER_NAMES: [&str; 5] = ["Off", "LP", "HP", "BP", "Notch"];
+                ctl.chips_row(ui, P_FILTER_TYPE, &FILTER_NAMES);
+                ctl.knobs_lead(ui, 1, &[P_CUTOFF, P_RESO, P_ENV_CUTOFF]);
+            });
+            card(ui, "Velocity", |ui| ctl.knobs(ui, &[P_VEL_AMP, P_VEL_CUTOFF]));
+            card(ui, "Playback · output", |ui| {
+                ctl.toggle(ui, P_REVERSE);
+                ctl.knob(ui, P_OUTPUT);
+            });
         });
         core_gui::help_block(
             ui,

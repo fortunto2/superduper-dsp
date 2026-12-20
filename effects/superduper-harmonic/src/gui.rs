@@ -19,8 +19,8 @@ use crate::{
 
 const MODE_NAMES: [&str; 2] = ["Median", "Mean"];
 
-pub const DEFAULT_WIDTH: u32 = 560;
-pub const DEFAULT_HEIGHT: u32 = 620;
+pub const DEFAULT_WIDTH: u32 = 620;
+pub const DEFAULT_HEIGHT: u32 = 680;
 pub const MIN_WIDTH: u32 = 460;
 pub const MIN_HEIGHT: u32 = 500;
 pub const MAX_WIDTH: u32 = 1400;
@@ -150,14 +150,13 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                         .monospace()
                         .small(),
                 );
-                ctl.knobs_lead(ui, 1, &[P_AMOUNT, P_BANDWIDTH]);
+                ctl.knobs_lead(ui, 1, &[P_AMOUNT, P_BANDWIDTH, P_TRANSIENT]);
                 ui.label(
                     egui::RichText::new("low Bandwidth = narrow keep-band = aggressive; high = gentle")
                         .color(core_gui::GREEN_DIM)
                         .monospace()
                         .small(),
                 );
-                ctl.knob(ui, P_TRANSIENT);
                 ui.label(
                     egui::RichText::new("Transient up = plucks pass through clean (comb re-opens on attacks)")
                         .color(core_gui::GREEN_DIM)
@@ -166,18 +165,19 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 );
             });
 
-            card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
-
-            card(ui, "Tracker", |ui| {
-                ctl.knob(ui, P_RANGE);
-                ui.label(
-                    egui::RichText::new("Range = lowest note to lock — raise it if the comb chases an octave-down ghost")
-                        .color(core_gui::GREEN_DIM)
-                        .monospace()
-                        .small(),
-                );
+            superduper_synth_core::ui_kit::card_columns(ui, 250.0, |ui| {
+                card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
+            }, |ui| {
+                card(ui, "Tracker", |ui| {
+                    ctl.knob(ui, P_RANGE);
+                    ui.label(
+                        egui::RichText::new("Range = lowest note to lock — raise it if the comb chases an octave-down ghost")
+                            .color(core_gui::GREEN_DIM)
+                            .monospace()
+                            .small(),
+                    );
+                });
             });
-
             core_gui::help_block(
                 ui,
                 "harmonic_help",

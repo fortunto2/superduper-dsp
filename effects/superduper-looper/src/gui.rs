@@ -14,8 +14,8 @@ use crate::{
     PARAMS, P_BARS, P_DRY, P_MASTER, P_SYNC, SharedParams, TRACK_COUNT,
 };
 
-pub const DEFAULT_WIDTH: u32 = 720;
-pub const DEFAULT_HEIGHT: u32 = 500;
+pub const DEFAULT_WIDTH: u32 = 800;
+pub const DEFAULT_HEIGHT: u32 = 580;
 pub const MIN_WIDTH: u32 = 560;
 pub const MIN_HEIGHT: u32 = 400;
 pub const MAX_WIDTH: u32 = 1600;
@@ -91,14 +91,15 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 P_BARS => Some(format!("{v:.0}")),
                 _ => None,
             });
-        egui::ScrollArea::both().show(ui, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let width = (ui.available_width() / TRACK_COUNT as f32 - 20.0).max(146.0);
-                for t in 0..TRACK_COUNT {
-                    draw_track_strip(ui, state, &ctl, t, width);
-                }
-            });
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let columns = if ui.available_width() >= 720.0 { TRACK_COUNT } else { 2 };
+            for first in (0..TRACK_COUNT).step_by(columns) {
+                ui.columns(columns, |cols| {
+                    for (i, col) in cols.iter_mut().enumerate() {
+                        draw_track_strip(col, state, &ctl, first + i);
+                    }
+                });
+            }
 
             ui.add_space(8.0);
             card(ui, "Master", |ui| {
@@ -114,7 +115,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
     });
 }
 
-fn draw_track_strip(ui: &mut egui::Ui, state: &GuiState, ctl: &Ctl<'_>, t: usize, w: f32) {
+fn draw_track_strip(ui: &mut egui::Ui, state: &GuiState, ctl: &Ctl<'_>, t: usize) {
     let state_atom = TrackState::from_u32(
         state.shared.track_state[t].load(Ordering::Relaxed)
     );
@@ -122,7 +123,6 @@ fn draw_track_strip(ui: &mut egui::Ui, state: &GuiState, ctl: &Ctl<'_>, t: usize
     egui::Frame::group(ui.style())
         .fill(core_gui::PANEL_BG)
         .show(ui, |ui| {
-            ui.set_width(w);
 
             // Title + state indicator dot.
             ui.horizontal(|ui| {
@@ -139,7 +139,7 @@ fn draw_track_strip(ui: &mut egui::Ui, state: &GuiState, ctl: &Ctl<'_>, t: usize
             });
 
             // Progress bar with loop position.
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(w - 8.0, 8.0), egui::Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::hover());
             let painter = ui.painter_at(rect);
             painter.rect_filled(rect, 2.0, egui::Color32::from_rgb(20, 24, 22));
             let fill_w = rect.width() * progress.clamp(0.0, 1.0);
@@ -198,7 +198,7 @@ fn draw_track_strip(ui: &mut egui::Ui, state: &GuiState, ctl: &Ctl<'_>, t: usize
 
             // Mute toggle as a button instead of a slider for clarity.
             let muted = state.shared.params[mute_idx].load(Ordering::Relaxed) >= 0.5;
-            if styled_button(ui, if muted { "[ Muted ]" } else { "[ Un-mute ]" },
+            if styled_button(ui, if muted { "Muted" } else { "Mute" },
                 muted, egui::Color32::from_rgb(180, 80, 130),
             ).clicked() {
                 state.shared.params[mute_idx]

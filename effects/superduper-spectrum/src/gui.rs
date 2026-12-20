@@ -216,7 +216,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 
         // ── Mode + Palette + Freeze + FFT/Smoothing/Tilt/Window ──
         let mix = state.mix;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let raw_mode = state.shared.params[P_MODE].load(Ordering::Relaxed);
             let mut mode = Mode::from_param(raw_mode);
             ui.label(egui::RichText::new("mode:").color(core_gui::GREEN).monospace());
@@ -338,7 +338,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 }
 
 fn allocate_plot(ui: &mut egui::Ui) -> egui::Rect {
-    let size = egui::vec2(ui.available_width(), ui.available_height().max(160.0));
+    let size = egui::vec2(ui.available_width(), ui.available_height().max(100.0));
     let (rect, _resp) = ui.allocate_exact_size(size, egui::Sense::hover());
     rect
 }

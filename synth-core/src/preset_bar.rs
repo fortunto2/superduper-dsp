@@ -387,7 +387,8 @@ impl PresetBar {
             ui.add_space(4.0);
             // A | B
             let on_b = io.ab.current_is_b.load(Ordering::Relaxed);
-            ui.scope(|ui| {
+            // Wrap A/B as a pair before either button crosses the window edge.
+            ui.allocate_ui_with_layout(egui::vec2(48.0, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 for (label, is_b) in [("A", false), ("B", true)] {
                     let on = on_b == is_b;
@@ -439,7 +440,7 @@ impl PresetBar {
             Some(Selected::User(n)) => (n.clone(), "user"),
             None => ("—".to_string(), ""),
         };
-        let w = (ui.available_width() - 330.0).clamp(150.0, 280.0);
+        let w = (ui.available_width() - 370.0).clamp(150.0, 280.0);
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 24.0), egui::Sense::click());
         let p = ui.painter();
         // The preset name is an LCD: black glass, lit VT323 text.
@@ -454,13 +455,16 @@ impl PresetBar {
             x += 12.0;
         }
         let font = |sz: f32| ui_kit::lcd_font(ui.ctx(), sz);
+        let name_galley = p.layout_no_wrap(name.to_uppercase(), font(19.0), t.lcd_ink);
         if !cat.is_empty() {
             let g = p.layout_no_wrap(cat.to_uppercase(), font(14.0), t.lcd_ink.gamma_multiply(0.45));
             let gw = g.size().x;
-            p.galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, t.lcd_ink);
-            x += gw + 7.0;
+            if x + gw + 7.0 + name_galley.size().x <= rect.right() - 18.0 {
+                p.galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, t.lcd_ink);
+                x += gw + 7.0;
+            }
         }
-        let g = p.layout_no_wrap(name.to_uppercase(), font(19.0), t.lcd_ink);
+        let g = name_galley;
         let gw = g.size().x;
         let clip = egui::Rect::from_x_y_ranges(x..=(rect.right() - 18.0), rect.y_range());
         p.with_clip_rect(clip).galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, t.lcd_ink);
@@ -468,7 +472,7 @@ impl PresetBar {
             p.text(egui::pos2(x + gw + 6.0, rect.center().y), egui::Align2::LEFT_CENTER, "*MOD", font(15.0), t.warn);
         }
         ui_kit::paint_chevron(p, egui::pos2(rect.right() - 9.0, rect.center().y), 7.0, t.lcd_ink.gamma_multiply(0.7));
-        let resp = resp.on_hover_text("browse presets");
+        let resp = resp.on_hover_text(format!("{name} — browse presets"));
 
         let mut apply = None;
         egui::Popup::from_toggle_button_response(&resp)

@@ -105,7 +105,7 @@ fn the_piano_plays_a4_at_440_and_velocity_is_dynamics() {
     }
     let sr = 48_000.0;
     let n = |on: f64, off: f64, vel: f64| NoteEv { on: (on * sr) as usize, off: (off * sr) as usize, key: 69, vel };
-    let a = inst_piano(&vec![], &vec![], None, &[n(0.0, 1.0, 100.0 / 127.0), n(1.5, 2.5, 20.0 / 127.0)], (3.5 * sr) as usize, sr);
+    let a = inst_piano(&vec![], &vec![], &InstrumentMotion::default(), &[n(0.0, 1.0, 100.0 / 127.0), n(1.5, 2.5, 20.0 / 127.0)], (3.5 * sr) as usize, sr);
     // the strongest bin of the loud note
     let seg = &a.l[(0.1 * sr) as usize..(0.9 * sr) as usize];
     let best = (400..480)
@@ -147,4 +147,54 @@ fn space_is_stereo_by_default_and_distance_moves_the_source_away() {
     let far = run("Distance = 0.9");
     assert!(near > -2.0, "stereo default keeps the level: {near:.1} dB");
     assert!(near - far > 6.0, "distance 0.9 is {:.1} dB quieter", near - far);
+}
+
+fn wave_motion(curves: &str) -> InstrumentMotion {
+    let spec = instruments().into_iter().find(|s| s.key == "wave").unwrap();
+    let cfg: TrackCfg = toml::from_str(&format!("instrument='wave'\npreset=1\n{curves}")).unwrap();
+    InstrumentMotion::resolve(&spec, cfg.preset, &mut vec![], &cfg.automate).unwrap()
+}
+
+// Fraction of energy above 2 kHz at 48 kHz.
+fn bright(samples: &[f32]) -> f32 {
+    let fft = realfft::RealFftPlanner::new().plan_fft_forward(samples.len());
+    let mut bins = fft.make_output_vec();
+    fft.process(&mut samples.to_vec(), &mut bins).unwrap();
+    let energy = |start| bins[start..].iter().map(|b| b.norm_sqr()).sum::<f32>();
+    energy(samples.len() / 24) / energy(0)
+}
+
+#[test]
+fn wave_cutoff_brightens_second_half() {
+    let a = wave_render(&wave_motion("automate={Cutoff=[[0,200],[2,8000]]}"));
+    let (lo, hi) = (bright(&a.l[..48000]), bright(&a.l[48000..]));
+    assert!(hi > lo * 1.5, "{lo} -> {hi}");
+}
+
+#[test]
+fn wave_preset_changes_only_after_step() {
+    let a = wave_render(&wave_motion("automate={Preset=[[0,1],[0.999,1],[1,9]]}"));
+    let fixed = wave_render(&wave_motion(""));
+    assert!(a.l[..48000] == fixed.l[..48000]);
+    assert!(a.r[..48000] == fixed.r[..48000]);
+    let (saw, reese) = (bright(&fixed.l[48000..]), bright(&a.l[48000..]));
+    assert!((saw - reese).abs() > saw * 0.2, "{saw} -> {reese}");
+}
+
+fn wave_render(motion: &InstrumentMotion) -> Audio {
+    let note = NoteEv { on: 0, off: 96_000, key: 45, vel: 0.8 };
+    inst_wave(&vec![], &vec![], motion, &[note], 96_000, SR)
+}
+
+#[test]
+fn wave_without_automation_matches_direct_factory_recall() {
+    let a = wave_render(&wave_motion(""));
+    let direct = wave_render(&InstrumentMotion {
+        preset: vec![(0., 1.)],
+        last_index: 1,
+        ..Default::default()
+    });
+    for (x, y) in a.l.iter().chain(&a.r).zip(direct.l.iter().chain(&direct.r)) {
+        assert_eq!(x.to_bits(), y.to_bits());
+    }
 }

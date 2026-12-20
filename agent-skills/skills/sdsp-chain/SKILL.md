@@ -62,6 +62,14 @@ notes = [[0.0, 8.0, 45, 100],   # [start_s, dur_s, midi_note, velocity 0..127]
   plugin = "reverb"
 ```
 
+A standalone Wave recipe can sweep the cutoff while switching presets at 1 s.
+The nearest factory index supplies the base, then `params` and finally `automate` override it.
+
+```toml
+track = [{ instrument = "wave", notes = [[0, 2, 45, 100]], automate = { Cutoff = [[0, 200], [2, 8000]], Preset = [[0, 1], [0.999, 1], [1, 9]] } }]
+sample_rate = 48000
+```
+
 Verified working (measured 2026-09-23): pitch lands on the note (wave A3 →
 220.0 Hz), NoteOff releases (−16 dB into the tail), presets actually switch
 (Triangle vs Reese: 0.125 vs 0.362 energy above 1 kHz), and the sampler

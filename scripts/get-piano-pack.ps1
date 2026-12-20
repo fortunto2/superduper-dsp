@@ -10,8 +10,13 @@
     $sfz = 'Salamander Grand Piano V3.sfz'
     $archive = Join-Path $root ".SalamanderGrandPiano-$commit.tar.gz"
 
+    # One anonymous count at the end: pack id, ok / present / failed. No id, no path; 3 s
+    # timeout, the answer is ignored. Opt out: SDSP_NO_STATS=1 (see "What we count" in INSTALL.md).
+    $result = 'failed'
+    try {
     if (Test-Path -LiteralPath (Join-Path $dest $sfz) -PathType Leaf) {
         Write-Host "Already installed: $dest\$sfz"
+        $result = 'present'
     } else {
         if (Test-Path -LiteralPath $dest) { throw "Move the incomplete pack aside first: $dest" }
         [IO.Directory]::CreateDirectory($root) | Out-Null
@@ -39,7 +44,16 @@
             if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
         }
         Remove-Item -LiteralPath $archive
+        $result = 'ok'
         Write-Host "Installed: $dest\$sfz"
+    }
+    } finally {
+        if (!$env:SDSP_NO_STATS -or $env:SDSP_NO_STATS -eq '0') {
+            $url = $env:SDSP_STATS_URL
+            if (!$url) { $url = 'https://analytics.superduperai.co/e' }
+            $body = '{"events":[{"source":"superduper-dsp","platform":"windows","name":"pack_downloaded","props":{"pack":"salamander-grand-v3","result":"' + $result + '"}}]}'
+            try { Invoke-RestMethod -Uri $url -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 3 | Out-Null } catch {}
+        }
     }
     Write-Host 'Salamander Grand Piano V3 by Alexander Holm (CC-BY 3.0) https://creativecommons.org/licenses/by/3.0/'
 }

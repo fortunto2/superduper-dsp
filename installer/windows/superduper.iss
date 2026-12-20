@@ -49,9 +49,12 @@ Name: "vst3"; Description: "VST3 plugins (Cubase, Ableton, FL, DaVinci) — also
 
 [Tasks]
 Name: "piano"; Description: "Piano samples (downloads ~715 MB)"; Flags: unchecked checkedonce
+; Ticked by default (Rustam, 2026-12-20). One POST: version, formats, piano yes/no. No id.
+Name: "stats"; Description: "Send an anonymous install count (version and formats, no id)"
 
 [Files]
 Source: "{#SourcePath}..\..\scripts\get-piano-pack.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourcePath}send-stats.ps1"; DestDir: "{app}"; Flags: ignoreversion
 ; --- CLAP: single-file .dll renamed .clap ---
 Source: "{#SourcePath}..\..\dist\clap\*.clap"; DestDir: "{commoncf}\CLAP"; Components: clap; Flags: ignoreversion
 ; --- VST3: bundle folders (Name.vst3\Contents\x86_64-win\Name.vst3) ---
@@ -60,9 +63,23 @@ Source: "{#SourcePath}..\..\dist\vst3\*";      DestDir: "{commoncf}\VST3"; Compo
 Source: "{#SourcePath}..\..\dist\clap\*.clap"; DestDir: "{commoncf}\CLAP"; Components: vst3; Flags: ignoreversion
 
 [Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\get-piano-pack.ps1"""; Tasks: piano; Flags: runasoriginaluser; StatusMsg: "Downloading Salamander Grand Piano V3..."
+; The downloader stays quiet here: install_completed below already says whether piano was taken.
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""$env:SDSP_NO_STATS='1'; & '{app}\get-piano-pack.ps1'"""; Tasks: piano; Flags: runasoriginaluser; StatusMsg: "Downloading Salamander Grand Piano V3..."
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\send-stats.ps1"" -Version ""{#MyAppVersion}"" -Formats {code:StatsFormats} -Piano {code:StatsPiano}"; Tasks: stats; Flags: runhidden
 Filename: "https://github.com/fortunto2/superduper-dsp"; Description: "Open project page"; Flags: postinstall shellexec skipifsilent unchecked
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{commoncf}\CLAP\SuperDuper*.clap"
 Type: filesandordirs; Name: "{commoncf}\VST3\SuperDuper*.vst3"
+
+[Code]
+function StatsFormats(Param: String): String;
+begin
+  Result := 'clap';
+  if WizardIsComponentSelected('vst3') then Result := 'clap+vst3';
+end;
+
+function StatsPiano(Param: String): String;
+begin
+  if WizardIsTaskSelected('piano') then Result := 'yes' else Result := 'no';
+end;

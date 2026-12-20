@@ -162,7 +162,7 @@ jobs:
           set -euo pipefail
           # Agent tools for the .pkg (same set as scripts/build_mac_release.sh);
           # each tool built alone — a workspace build unifies features.
-          cargo build --release -p sdsp-bus
+          SDSP_RELEASE_VERSION="$V" cargo build --release -p sdsp-bus
           cargo build --release -p sdsp-chain
           mkdir -p dist/agent/bin dist/agent/skills
           cp target/release/sdsp-bus target/release/sdsp-chain dist/agent/bin/

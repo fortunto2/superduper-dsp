@@ -31,10 +31,18 @@ mk_scripts() {
     cat > "$dir/postinstall" <<EOF
 #!/bin/bash
 xattr -dr com.apple.quarantine "$glob" 2>/dev/null || true
+$(stats_mark "$(basename "$dir")")
 exit 0
 EOF
     chmod +x "$dir/postinstall"
 }
+
+# --- anonymous install count (the "stats" choice, ticked by default) ------
+# Each chosen component leaves an empty marker; the stats package, installed last, turns
+# the fresh markers into one install_completed POST and removes them. Unticked, the stats
+# package never runs and nothing is sent. Rustam, 2026-12-20; see "What we count" in INSTALL.md.
+STATS_DIR=/tmp/superduper-dsp-install
+stats_mark() { echo "mkdir -p $STATS_DIR && touch $STATS_DIR/${1#scripts-co.superduperai.pkg.}"; }
 
 # --- one component pkg per format ---------------------------------------
 build_component() {
@@ -83,9 +91,13 @@ xattr -dr com.apple.quarantine "$A" 2>/dev/null || true
 mkdir -p /usr/local/bin
 ln -sf "$A/bin/sdsp-bus" /usr/local/bin/sdsp-bus
 ln -sf "$A/bin/sdsp-chain" /usr/local/bin/sdsp-chain
+mkdir -p /tmp/superduper-dsp-install && touch /tmp/superduper-dsp-install/agent
 U="$(stat -f%Su /dev/console)"
 if [[ -n "$U" && "$U" != root && "$U" != loginwindow ]]; then
-    sudo -u "$U" -H "$A/bin/sdsp-bus" setup > "/tmp/superduper-agent-setup.log" 2>&1 || true
+    # mcp_registered goes to a file; the stats package sends it only if its box is ticked.
+    rm -f /tmp/superduper-dsp-install/mcp.json
+    sudo -u "$U" -H /usr/bin/env SDSP_STATS_OUT=/tmp/superduper-dsp-install/mcp.json \
+        "$A/bin/sdsp-bus" setup > "/tmp/superduper-agent-setup.log" 2>&1 || true
 fi
 exit 0
 EOF2
@@ -109,7 +121,9 @@ case "$user" in
     ""|root|loginwindow|_mbsetupuser)
         echo "No console user; run later: bash \"$script\"" >&2; exit 0 ;;
 esac
-sudo -H -u "$user" /bin/bash "$script" ||
+mkdir -p /tmp/superduper-dsp-install && touch /tmp/superduper-dsp-install/piano
+# install_completed reports the piano choice; the downloader itself stays quiet here.
+sudo -H -u "$user" /usr/bin/env SDSP_NO_STATS=1 /bin/bash "$script" ||
     echo "Piano samples not downloaded; run later: bash \"$script\"" >&2
 exit 0
 POSTINSTALL
@@ -117,6 +131,30 @@ chmod +x "$scriptd/postinstall"
 COPYFILE_DISABLE=1 pkgbuild --root "$rootd" --scripts "$scriptd" \
     --identifier co.superduperai.pkg.piano --version "$V" \
     --install-location "/" "$PKGS/piano.pkg"
+
+scriptd="$WORK/scripts-stats"; mkdir -p "$scriptd"
+cat > "$scriptd/postinstall" <<STATS
+#!/bin/bash
+# One anonymous POST: version, formats, piano and agent yes/no, agent clients. No id, no
+# path, no machine name; 3 s timeout, the answer is ignored.
+d=$STATS_DIR
+[[ -n "\${SDSP_NO_STATS:-}" && "\${SDSP_NO_STATS}" != 0 ]] && { rm -rf "\$d"; exit 0; }
+fresh() { [[ -n "\$(find "\$d/\$1" -mmin -60 2>/dev/null)" ]]; }
+formats=""
+for f in clap vst3 au; do fresh "\$f" && formats="\${formats:+\$formats+}\$f"; done
+piano=no; fresh piano && piano=yes
+agent=no; fresh agent && agent=yes
+events='{"source":"superduper-dsp","platform":"macos","name":"install_completed","version":"$V",'
+events+='"props":{"formats":"'"\${formats:-none}"'","salamander_taken":"'"\$piano"'","agent":"'"\$agent"'"}}'
+[[ \$agent == yes && -s "\$d/mcp.json" ]] && fresh mcp.json && events+=",\$(cat "\$d/mcp.json")"
+curl -fsS -m 3 -o /dev/null -H 'content-type: application/json' --data "{\"events\":[\$events]}" \\
+    "\${SDSP_STATS_URL:-https://analytics.superduperai.co/e}" 2>/dev/null || true
+rm -rf "\$d"
+exit 0
+STATS
+chmod +x "$scriptd/postinstall"
+COPYFILE_DISABLE=1 pkgbuild --nopayload --scripts "$scriptd" \
+    --identifier co.superduperai.pkg.stats --version "$V" "$PKGS/stats.pkg"
 
 # --- distribution: chooser UI -------------------------------------------
 DIST="$WORK/distribution.xml"
@@ -132,8 +170,15 @@ DIST="$WORK/distribution.xml"
     [[ $HAVE_AU   == 1 ]] && echo '    <line choice="au"/>'
     [[ $HAVE_AGENT == 1 ]] && echo '    <line choice="agent"/>'
     echo '    <line choice="piano"/>'
+    # Last on purpose: packages install in outline order, so every marker exists by then.
+    echo '    <line choice="stats"/>'
     echo '  </choices-outline>'
     cat <<XML
+  <choice id="stats" title="Send an anonymous install count" start_selected="true"
+          description="One request after install: version, which formats, piano and agent tools yes or no. No id, no name, no path. The plugins themselves never connect anywhere.">
+    <pkg-ref id="co.superduperai.pkg.stats"/>
+  </choice>
+  <pkg-ref id="co.superduperai.pkg.stats" version="$V">stats.pkg</pkg-ref>
   <choice id="piano" title="Piano samples (downloads ~715 MB)" start_selected="false">
     <pkg-ref id="co.superduperai.pkg.piano"/>
   </choice>

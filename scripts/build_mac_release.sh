@@ -43,7 +43,7 @@ for a in build-wrappers/SuperDuper*.component; do n=$(basename "$a" .component);
 # Agent tools for the installer: the bus gateway, the chain renderer and the skills
 # a user (not a plugin developer) needs. Each tool built ALONE — a workspace build
 # unifies features and once hid a synth-core that only compiled with `gui` on.
-cargo build --release -p sdsp-bus 2>&1 | tail -1
+SDSP_RELEASE_VERSION="$V" cargo build --release -p sdsp-bus 2>&1 | tail -1
 cargo build --release -p sdsp-chain 2>&1 | tail -1
 mkdir -p "$OUT/agent/bin" "$OUT/agent/skills"
 cp "$T/release/sdsp-bus" "$T/release/sdsp-chain" "$OUT/agent/bin/"

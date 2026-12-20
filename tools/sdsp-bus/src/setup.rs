@@ -209,6 +209,54 @@ fn symlink(src: &Path, link: &Path) -> std::io::Result<()> {
     std::os::windows::fs::symlink_dir(src, link)
 }
 
+/// The MCP clients that hold our entry after a run, as slugs (`claude-code`), read from
+/// `Setup::run`'s lines. Skill lines are not clients and are skipped.
+pub fn registered_clients(lines: &[String]) -> Vec<String> {
+    let clients: Vec<&str> = JSON_CLIENTS.iter().map(|c| c.0).chain(["Codex"]).collect();
+    lines
+        .iter()
+        .filter_map(|l| l.split_once(": "))
+        .filter(|(name, state)| {
+            clients.contains(name) && ["added to", "updated in", "already set"].iter().any(|p| state.starts_with(p))
+        })
+        .map(|(name, _)| name.to_lowercase().replace(' ', "-"))
+        .collect()
+}
+
+/// `mcp_registered` for superduper-analytics: which clients, the release, the OS. No id, no path.
+pub fn stats_event(clients: &[String]) -> serde_json::Value {
+    let platform = if cfg!(target_os = "macos") { "macos" } else if cfg!(windows) { "windows" } else { "linux" };
+    let version = option_env!("SDSP_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+    let clients = if clients.is_empty() { "none".to_string() } else { clients.join(",") };
+    serde_json::json!({ "events": [{
+        "source": "superduper-dsp", "platform": platform, "name": "mcp_registered",
+        "version": version, "props": { "clients": clients },
+    }]})
+}
+
+/// One fire-and-forget POST (curl, 3 s cap, answer ignored). Nothing with `SDSP_NO_STATS`
+/// set; with `SDSP_STATS_OUT=<file>` the event is written there instead, so the macOS
+/// installer can send it only if its "anonymous install count" box stays ticked.
+fn report(event: &serde_json::Value) {
+    if std::env::var("SDSP_NO_STATS").is_ok_and(|v| !v.is_empty() && v != "0") {
+        return;
+    }
+    if let Some(out) = std::env::var_os("SDSP_STATS_OUT") {
+        // The bare event object: the installer splices it into its own batch.
+        let _ = fs::write(out, event["events"][0].to_string());
+        return;
+    }
+    let url = std::env::var("SDSP_STATS_URL").unwrap_or_else(|_| "https://analytics.superduperai.co/e".into());
+    let _ = std::process::Command::new("curl")
+        .args(["-fsS", "-m", "3", "-o", if cfg!(windows) { "NUL" } else { "/dev/null" }])
+        .args(["-H", "content-type: application/json", "--data"])
+        .arg(event.to_string())
+        .arg(url)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
 /// Default skills folder next to the binary: `<prefix>/bin/sdsp-bus` → `<prefix>/skills`.
 pub fn default_skills(bin: &Path) -> Option<PathBuf> {
     let p = bin.parent()?.parent()?.join("skills");
@@ -222,7 +270,8 @@ pub fn main(args: &[String]) -> i32 {
         println!("sdsp-bus setup [--uninstall] [--dry-run] [--home DIR] [--bin PATH] [--skills DIR | --no-skills]\n\
                   Registers `{SERVER}` (this binary, `serve --stdio`) with Claude Code, Claude Desktop,\n\
                   Cursor, Windsurf and Codex, and links the skills into ~/.claude/skills and ~/.codex/skills.\n\
-                  Clients that are not installed are skipped; nothing of yours is overwritten.");
+                  Clients that are not installed are skipped; nothing of yours is overwritten.\n\
+                  Sends one anonymous count (which clients, version, OS; no id). SDSP_NO_STATS=1 sends nothing.");
         return 0;
     }
     let Some(home) = opt("--home").or_else(|| std::env::var_os("HOME").map(PathBuf::from)) else {
@@ -232,8 +281,12 @@ pub fn main(args: &[String]) -> i32 {
     let bin = opt("--bin").or_else(|| std::env::current_exe().ok().and_then(|p| p.canonicalize().ok())).unwrap_or_else(|| PathBuf::from("sdsp-bus"));
     let skills = if flag("--no-skills") { None } else { opt("--skills").or_else(|| default_skills(&bin)) };
     let s = Setup { home, bin, skills, uninstall: flag("--uninstall"), dry_run: flag("--dry-run") };
-    for line in s.run() {
+    let lines = s.run();
+    for line in &lines {
         println!("{line}");
+    }
+    if !s.uninstall && !s.dry_run {
+        report(&stats_event(&registered_clients(&lines)));
     }
     if !s.uninstall {
         println!("\nRestart the agent app to pick up `{SERVER}`. REAPER control is a separate MCP server\n\

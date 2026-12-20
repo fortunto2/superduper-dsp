@@ -90,3 +90,21 @@ fn skills_link_but_never_replace_yours() {
     assert!(home.join(".claude/skills/sdsp-mix").is_dir());
     assert!(home.join(".claude/skills/sdsp-chain").symlink_metadata().is_err());
 }
+
+#[test]
+fn stats_name_only_registered_clients() {
+    use sdsp_bus::setup::{registered_clients, stats_event};
+    let home = tmp("stats");
+    fs::create_dir_all(home.join(".cursor")).unwrap();
+    fs::create_dir_all(home.join(".codex")).unwrap();
+    let out = setup(&home, None, false);
+    assert_eq!(registered_clients(&out), vec!["cursor", "codex"], "{out:?}");
+    assert_eq!(registered_clients(&setup(&home, None, false)), vec!["cursor", "codex"]);
+    let ev = stats_event(&registered_clients(&out));
+    let e = &ev["events"][0];
+    assert_eq!(e["source"], "superduper-dsp");
+    assert_eq!(e["name"], "mcp_registered");
+    assert_eq!(e["props"]["clients"], "cursor,codex");
+    assert!(e.get("anon").is_none(), "no id of any kind");
+    assert_eq!(stats_event(&[])["events"][0]["props"]["clients"], "none");
+}

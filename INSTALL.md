@@ -49,6 +49,28 @@ The scripts install into `~/Music/SFZ/SalamanderGrandPiano` (under
 `SUPERDUPER_PIANO_ROOT` for both the downloader and your DAW.
 Rerun the command after an interruption to resume where supported.
 
+## What we count
+
+The plugins never connect to the internet. The installers, the piano-sample downloaders and
+`sdsp-bus setup` each send one anonymous request to our own counter
+([superduper-analytics](https://github.com/fortunto2/superduper-analytics)), so we know how many
+people install and which parts they use:
+
+| Sent by | Event | What it carries |
+|---|---|---|
+| macOS `.pkg`, Windows `Setup.exe`, Linux `install.sh` | `install_completed` | OS, version, chosen formats (CLAP/VST3/AU), piano samples yes/no, agent tools yes/no (macOS) |
+| `get-piano-pack.sh` / `.ps1` | `pack_downloaded` | OS, pack name, ok / already present / failed |
+| `sdsp-bus setup` | `mcp_registered` | OS, version, which agent apps got the MCP server (e.g. `cursor,codex`) |
+
+We send no id of any kind, no name, no path, no machine name, and nothing is stored on your
+computer to recognise you later. The server notes the country and, as for every visitor to our
+sites, a salted hash of IP and user agent that changes at midnight UTC; the IP itself is not kept.
+The request has a 3 s timeout and its answer is ignored, so offline installs work the same.
+
+**Opting out:** untick "Send an anonymous install count" in the macOS or Windows installer
+(silent Windows install: `/MERGETASKS="!stats"`), or set `SDSP_NO_STATS=1` for any script
+(`SDSP_NO_STATS=1 ./install.sh`, or `./install.sh --no-stats`). With it set, nothing is sent.
+
 ## Plugin formats
 
 - **CLAP** — native for REAPER 7+, Bitwig 4.3+, Studio One 6.5+, FL Studio 21+, MultitrackStudio. Ships for macOS arm64, Windows x64 and Linux x64.

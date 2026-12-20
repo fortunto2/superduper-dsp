@@ -83,6 +83,13 @@ echo "==> built wrappers:"
 find "$BUILD_DIR" -maxdepth 4 \( -name "*.vst3" -o -name "*.component" \) -type d 2>/dev/null | sort
 
 if [ "$INSTALL_LOCAL" = "ON" ]; then
+    # The linker signs only the binary; Ableton Live's scanner then refuses the
+    # bundle ("code has no resources but signature indicates they must be
+    # present") and lists the plugin nowhere. Seal each installed bundle, as the
+    # release workflow does.
+    for b in ~/Library/Audio/Plug-Ins/VST3/SuperDuper*.vst3 ~/Library/Audio/Plug-Ins/Components/SuperDuper*.component; do
+        [ -d "$b" ] && codesign --force --sign - --deep "$b"
+    done
     echo
     echo "==> installed copies:"
     find ~/Library/Audio/Plug-Ins/VST3 ~/Library/Audio/Plug-Ins/Components \

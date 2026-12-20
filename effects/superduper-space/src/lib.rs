@@ -280,6 +280,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         main.active = false;
         if let Some(layout) = main.pending_layout.take() {
             main.multichannel = layout;
+            // A restart alone is not enough: REAPER loads the state after the first
+            // activate and does not query the ports again on the restart it grants,
+            // so an old 12-channel project stayed stereo (seen 2026-12-20). Ask for
+            // a port rescan now that the plugin is inactive.
+            main.rescan_ports();
         }
     }
 
@@ -332,6 +337,35 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
     }
 }
 
+impl PluginMainThread<'_> {
+    /// Tell the host the output port changed (only valid while inactive); a host
+    /// without the rescan flags gets a restart request instead.
+    fn rescan_ports(&mut self) {
+        use clack_extensions::audio_ports::{AudioPortRescanFlags as Flags, HostAudioPorts};
+        slog!("rescan_ports (multichannel={})", self.multichannel);
+        self.track_watch.with_host(|host| {
+            if let Some(ports) = host.shared().get_extension::<HostAudioPorts>() {
+                if ports.is_rescan_flag_supported(host, Flags::CHANNEL_COUNT)
+                    && ports.is_rescan_flag_supported(host, Flags::PORT_TYPE)
+                {
+                    slog!("audio-ports rescan requested");
+                    ports.rescan(host, Flags::CHANNEL_COUNT | Flags::PORT_TYPE);
+                    return;
+                }
+                // REAPER 7 answers no to the two flags above but takes a full
+                // re-read of the port list (2026-12-20).
+                if ports.is_rescan_flag_supported(host, Flags::LIST) {
+                    slog!("audio-ports rescan LIST requested");
+                    ports.rescan(host, Flags::LIST);
+                    return;
+                }
+            }
+            slog!("audio-ports rescan not supported, restart requested");
+            host.shared().request_restart();
+        });
+    }
+}
+
 impl PluginAudioPortsConfigImpl for PluginMainThread<'_> {
     fn count(&mut self) -> u32 { 2 }
 
@@ -351,6 +385,7 @@ impl PluginAudioPortsConfigImpl for PluginMainThread<'_> {
     }
 
     fn select(&mut self, id: ClapId) -> Result<(), PluginError> {
+        slog!("ports-config select {} (active={})", id.get(), self.active);
         self.multichannel = match id.get() {
             0 => false,
             1 => true,
@@ -441,7 +476,6 @@ impl clack_extensions::state::PluginStateImpl for PluginMainThread<'_> {
     }
 
     fn load(&mut self, input: &mut clack_common::stream::InputStream) -> Result<(), PluginError> {
-        use clack_extensions::audio_ports::{AudioPortRescanFlags as Flags, HostAudioPorts};
         let SpaceState { common, multichannel } = serde_json::from_reader(input)
             .map_err(|_| PluginError::Message("state JSON read error"))?;
         common.restore_params(&self.shared.params).map_err(PluginError::Message)?;
@@ -449,6 +483,7 @@ impl clack_extensions::state::PluginStateImpl for PluginMainThread<'_> {
         self.shared.active_preset.store(common.active_preset, Ordering::Relaxed);
         *self.shared.scope.key_track.lock() = common.key_track;
 
+        slog!("state load: saved multichannel={} current={} active={}", multichannel, self.multichannel, self.active);
         self.pending_layout = None;
         if multichannel != self.multichannel {
             if self.active {
@@ -456,17 +491,7 @@ impl clack_extensions::state::PluginStateImpl for PluginMainThread<'_> {
                 self.track_watch.with_host(|host| host.shared().request_restart());
             } else {
                 self.multichannel = multichannel;
-                self.track_watch.with_host(|host| {
-                    if let Some(ports) = host.shared().get_extension::<HostAudioPorts>() {
-                        if ports.is_rescan_flag_supported(host, Flags::CHANNEL_COUNT)
-                            && ports.is_rescan_flag_supported(host, Flags::PORT_TYPE)
-                        {
-                            ports.rescan(host, Flags::CHANNEL_COUNT | Flags::PORT_TYPE);
-                            return;
-                        }
-                    }
-                    host.shared().request_restart();
-                });
+                self.rescan_ports();
             }
         }
         self.track_watch.rescan_param_values();

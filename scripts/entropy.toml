@@ -1,0 +1,114 @@
+# The structure sensor's data (scripts/entropy.py). First match wins: narrow each `**`, answer each `?`.
+extends = "entropy-base.toml"   # the shared base: what every repository holds; only this repository's own rules below
+
+place = [
+  { glob = "ARCHITECTURE.md", who = "people and agents: how the crates fit", whose = "docs" },
+  { glob = "SPEC.md", who = "people and agents: the plugin spec", whose = "docs" },
+  { glob = "INSTALL.md", who = "people installing the plugins", whose = "docs" },
+  { glob = "MASTERING.md", who = "people: the mastering chain", whose = "docs" },
+  { glob = "THIRD_PARTY.md", who = "people and the installers: third-party licences", whose = "docs" },
+  { glob = "Cargo.toml", who = "cargo: the workspace", whose = "tool" },
+  { glob = "Cargo.lock", who = "cargo", whose = "tool" },
+  { glob = "CMakeLists.txt", who = "cmake: the clap-wrapper builds (VST3/AU)", whose = "tool" },
+  { glob = "cmake/*", who = "CMakeLists.txt: the plugin list", whose = "tool" },
+  { glob = "Makefile", who = "a person or agent: build, bundle, test", whose = "tool" },
+  { glob = ".github/workflows/*.yml", who = "GitHub Actions: release builds", whose = "tool" },
+  { glob = ".claude-plugin/*", who = "Claude Code: the marketplace entry for agent-skills/", whose = "tool" },
+  # a runtime lock file of Claude Code that entered git; nobody reads it from git (a candidate to untrack)
+  { glob = ".claude/scheduled_tasks.lock", who = "Claude Code at run time, not from git", whose = "foreign" },
+  { glob = "agent-skills/**", who = "the Claude Code plugin: skills and their references (CLAUDE.md, scripts/build_skill_refs.py)", whose = "engine" },
+  { glob = "effects/*/**", who = "cargo: one CLAP plugin per folder (36: effects and instruments, CLAUDE.md Current state)", whose = "engine" },
+  { glob = "synth-core/**", who = "cargo: the shared DSP and GUI core of the plugins", whose = "engine" },
+  { glob = "dsp-core/**", who = "cargo: low-level DSP blocks", whose = "engine" },
+  { glob = "connectome-core/**", who = "cargo: the connectome crate", whose = "engine" },
+  { glob = "sdk/**", who = "cargo: the plugin SDK", whose = "engine" },
+  { glob = "sdk-build/**", who = "cargo: the SDK's build helper", whose = "engine" },
+  { glob = "sdk-macros/**", who = "cargo: the SDK's macros", whose = "engine" },
+  { glob = "plugin/**", who = "cargo: the shared plugin glue", whose = "engine" },
+  { glob = "protocol/**", who = "cargo: the daemon protocol", whose = "engine" },
+  { glob = "daemon/**", who = "cargo: the sdsp daemon", whose = "engine" },
+  { glob = "loudness/**", who = "cargo: loudness measurement (LUFS, dBTP)", whose = "engine" },
+  { glob = "restore/**", who = "cargo: audio restoration", whose = "engine" },
+  { glob = "transcribe/**", who = "cargo: audio to MIDI transcription, its model and parity tests", whose = "engine" },
+  { glob = "crates/soundtrack/**", who = "cargo: the soundtrack tool (a project's music)", whose = "engine" },
+  { glob = "tools/*/**", who = "cargo or python: the CLI tools (sdsp-chain, sdsp-mash, sdsp-runner, benches, patches)", whose = "tool" },
+  { glob = "tools/*", who = "a person or agent: mix judging and checking scripts, validate_claps.py (pre-commit)", whose = "tool" },
+  { glob = "mobile/**", who = "Xcode: the iOS apps (fly-ios, sdsp-ios)", whose = "engine" },
+  { glob = "installer/*/**", who = "the release build: per-OS installers", whose = "tool" },
+  { glob = "packs/*", who = "scripts/get-piano-pack.*: the piano sample pack manifest", whose = "data" },
+  { glob = "scripts/*", who = "Makefile, a person: bundle builds, release, hooks, local install, REAPER helpers", whose = "tool" },
+  { glob = "docs/screenshots/*", who = "README, docs: plugin GUIs", whose = "docs" },
+  { glob = "docs/plan/**", who = "solo:build: plan tracks as they were written", whose = "docs" },
+  { glob = "docs/*/**", who = "people and agents: design notes, examples, skill notes", whose = "docs" },
+  { glob = "docs/*", who = "people and agents", whose = "docs" },
+]
+folder = []
+listed = []
+crowded = [{ dir = "docs/screenshots", allowed = 36 }, { dir = "synth-core/src", allowed = 37 }]
+owned = []
+
+[repo]
+maps = []   # CLAUDE.md names paths inside agent-skills/ relative to it (`.claude-plugin/plugin.json`); the sensor reads a map from the root
+as_written = ["docs/plan/"]
+
+[repo.long]   # modules over the line limit today: debt that may not grow
+"crates/soundtrack/src/rpp.rs" = 1701
+"effects/superduper-compressor/src/lib.rs" = 1193
+"effects/superduper-drum/src/lib.rs" = 1083
+"effects/superduper-kubyz/src/lib.rs" = 1483
+"effects/superduper-pad/src/lib.rs" = 1195
+"effects/superduper-vocal/src/lib.rs" = 1169
+"effects/superduper-vocoder/src/dsp.rs" = 1041
+"effects/superduper-wave/src/gui.rs" = 1850
+"effects/superduper-wave/src/lib.rs" = 1576
+"effects/superduper-wind/src/lib.rs" = 1245
+"plugin/src/lib.rs" = 1119
+"synth-core/src/dsp_blocks.rs" = 1268
+"synth-core/src/gui.rs" = 1652
+"synth-core/src/nam.rs" = 1753
+"synth-core/src/pitch.rs" = 1274
+"synth-core/src/ui_kit.rs" = 1021
+"tools/sdsp-chain/src/main.rs" = 1778
+"tools/sdsp-mash/src/beats.rs" = 1044
+"crates/soundtrack/src/commands.rs::apply_inner" = 355
+"crates/soundtrack/src/fit.rs::fit_music" = 246
+"crates/soundtrack/src/generate.rs::build_keeping" = 185
+"crates/soundtrack/src/grid.rs::from_arrangement" = 170
+"crates/soundtrack/src/main.rs::run" = 383
+"crates/soundtrack/src/render.rs::render_once" = 232
+"crates/soundtrack/src/rpp.rs::import" = 431
+"crates/soundtrack/src/rpp.rs::read_item" = 199
+"effects/superduper-compressor/src/gui.rs::set_scope_visible" = 204
+"effects/superduper-compressor/src/lib.rs::shared_handle" = 195
+"effects/superduper-delay/src/lib.rs::finite" = 153
+"effects/superduper-drum/src/gui.rs::size" = 206
+"effects/superduper-formant/src/gui.rs::size" = 164
+"effects/superduper-kubyz/src/gui.rs::draw" = 309
+"effects/superduper-kubyz/src/lib.rs::init_logging" = 153
+"effects/superduper-kubyz/src/lib.rs::render_subblock" = 172
+"effects/superduper-limiter/src/lib.rs::process" = 157
+"effects/superduper-nam/src/gui.rs::draw_model_controls" = 485
+"effects/superduper-pitch/src/gui.rs::size" = 152
+"effects/superduper-reverb/tests/zipper_audit.rs::size_sweep_does_not_zipper" = 185
+"effects/superduper-sampler/src/gui.rs::size" = 473
+"effects/superduper-spectrum/src/gui.rs::size" = 177
+"effects/superduper-vocal/src/gui.rs::draw" = 186
+"effects/superduper-vocal/src/lib.rs::shared_handle" = 239
+"effects/superduper-vocal/src/lib.rs::step_sample" = 244
+"effects/superduper-vocoder/src/dsp.rs::process_stereo" = 203
+"effects/superduper-vocoder/src/gui.rs::size" = 152
+"effects/superduper-wave/src/gui.rs::draw_wave_canvas" = 197
+"effects/superduper-wave/src/lib.rs::init_logging" = 189
+"effects/superduper-wave/src/lib.rs::render_subblock" = 183
+"effects/superduper-wind/src/lib.rs::process" = 206
+"synth-core/src/formant_fx.rs::process_stereo" = 153
+"synth-core/src/mix_view.rs::ui" = 155
+"synth-core/src/nam.rs::from_nam_file" = 182
+"synth-core/src/paulstretch.rs::render_frame" = 151
+"synth-core/src/pvoc.rs::pitch_frame" = 191
+"synth-core/src/wave_osc.rs::process" = 177
+"tools/sdsp-chain/src/main.rs::real_main" = 420
+"tools/sdsp-mash/src/render.rs::prepare" = 255
+"tools/sdsp-mash/src/render.rs::apply_section_transitions" = 153
+"tools/sdsp-runner/src/audio.rs::run" = 166
+"tools/wave-inspect/src/main.rs::process_one" = 257

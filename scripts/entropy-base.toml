@@ -1,0 +1,43 @@
+# The shared base of the structure sensor (scripts/entropy.py): what every repository holds and the limits
+# every repository keeps. A repository's own data file starts with one line, `extends = "entropy-base.toml"`,
+# and keeps only what is its own. A copy of this file sits beside the script copy (`scripts/`), as the same
+# bytes, so the check runs without this repository; a weekly census compares the copies.
+#
+# Merging (entropy.py `merge`): this file first. Tables merge key by key. The places below go first (they name
+# exact files, so a broad glob of the repository cannot take them); a repository row with the same glob
+# replaces one. Other lists are joined. A value the repository sets differently replaces this one and is
+# printed by `--check` as "base overridden". Nothing here is dropped silently.
+
+# Files most repositories have. `optional`: a place no file takes is not an error here.
+place = [
+  { glob = "CLAUDE.md", who = "every agent session in this repository", whose = "docs", optional = true },
+  { glob = "AGENTS.md", who = "other coding agents (Codex, Cursor)", whose = "docs", optional = true },
+  { glob = "README.md", who = "people arriving at the repository", whose = "docs", optional = true },
+  { glob = "LICENSE*", who = "people and package indexes", whose = "docs", optional = true },
+  { glob = ".gitignore", who = "git", whose = "tool", optional = true },
+  { glob = ".gitattributes", who = "git", whose = "tool", optional = true },
+  { glob = ".gitmodules", who = "git (submodules)", whose = "tool", optional = true },
+  { glob = ".solo-verify", who = "the Stop gate (solo-verify), every turn: one command", whose = "tool", optional = true },
+  { glob = ".githooks/pre-commit", who = "git, through core.hooksPath", whose = "tool", optional = true },
+  { glob = ".pre-commit-config.yaml", who = "pre-commit, before every commit", whose = "tool", optional = true },
+  { glob = "scripts/entropy.py", who = "the structure sensor (.solo-verify, pre-commit); solo-factory's, kept as the same bytes", whose = "foreign", optional = true },
+  { glob = "scripts/entropy-base.toml", who = "scripts/entropy.py (extends); solo-factory's, kept as the same bytes", whose = "foreign", optional = true },
+  { glob = "scripts/entropy.toml", who = "scripts/entropy.py: this repository's own rules", whose = "tool", optional = true },
+  { glob = "entropy.toml", who = "scripts/entropy.py: this repository's own rules", whose = "tool", optional = true },
+]
+
+[repo]
+required = ["CLAUDE.md"]        # an agent working here reads the map first
+fn_lines = 150                  # no Rust function runs longer; known debt goes in `[repo] long` "<file>::<fn>"
+file_lines = 1000               # no module of ours runs longer; known debt goes in `[repo.long]` "<file>" = lines
+flat = 30                       # files of ours in one flat folder; known crowding goes in `crowded`
+deep = 8                        # folders down, at most
+docs_deep = 3                   # docs/ folders down, at most
+skip_folders = ["_work", "node_modules", ".venv", "dist", "build", "target", ".next", ".wrangler", "__pycache__"]
+
+[repo.banned]
+".env" = "an env file (keys live in env or the Keychain; `.env.example` is fine)"
+".pem" = "a private key or certificate"
+".p12" = "a certificate bundle with its key"
+".p8" = "an API signing key"
+".mobileprovision" = "a signing profile"

@@ -1,0 +1,2 @@
+# The Stop gate (solo-verify) runs the first command line here as one argv, without a shell: the structure sensor.
+python3 scripts/entropy.py --check

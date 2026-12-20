@@ -23,6 +23,10 @@ pub mod presets;
 
 use atomic_float::AtomicF32;
 use clack_common::utils::ClapId;
+use clack_extensions::note_ports::{
+    NoteDialect, NoteDialects, NotePortInfo, NotePortInfoWriter, PluginNotePorts,
+    PluginNotePortsImpl,
+};
 use clack_extensions::audio_ports::{
     AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts,
     PluginAudioPortsImpl,
@@ -218,6 +222,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // otherwise generate ≈10⁻³⁸ floats that murder CPU and cause
         // periodic ticks at the buffer rate. RAII restores host CSR.
         let _denormals = superduper_dsp_sdk::denormals::Guard::new();
+        // Drain all events, ignoring notes on the VST3 instrument input.
         apply_param_events(self.shared, events.input);
         superduper_dsp_sdk::clap_helpers::emit_dirty_param_events(
             &self.shared.params, &self.shared.dirty_params, events.output);
@@ -305,6 +310,25 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 // ---------------------------------------------------------------------------
 // CLAP extensions
 // ---------------------------------------------------------------------------
+
+impl PluginNotePortsImpl for PluginMainThread<'_> {
+    fn count(&mut self, is_input: bool) -> u32 {
+        if is_input { 1 } else { 0 }
+    }
+    fn get(&mut self, index: u32, is_input: bool, writer: &mut NotePortInfoWriter) {
+        if !is_input || index != 0 {
+            return;
+        }
+        writer.set(&NotePortInfo {
+            id: ClapId::new(0),
+            name: b"Notes",
+            // Advertise both — DAW can pick MIDI 1.0 if it doesn't speak
+            // native CLAP note events.
+            supported_dialects: NoteDialects::CLAP | NoteDialects::MIDI,
+            preferred_dialect: Some(NoteDialect::Clap),
+        });
+    }
+}
 
 impl PluginAudioPortsImpl for PluginMainThread<'_> {
     fn count(&mut self, is_input: bool) -> u32 {
@@ -439,6 +463,7 @@ impl Plugin for SuperDuperAmbient {
     fn declare_extensions(builder: &mut PluginExtensions<Self>, _: Option<&Self::Shared<'_>>) {
         builder
             .register::<PluginAudioPorts>()
+            .register::<PluginNotePorts>()
             .register::<PluginParams>()
             .register::<PluginState>()
             .register::<clack_extensions::gui::PluginGui>()

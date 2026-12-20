@@ -408,6 +408,10 @@ impl<'a> TrackInfoWatch<'a> {
         Self { host: std::cell::RefCell::new(host), scope }
     }
 
+    pub fn with_host(&self, f: impl FnOnce(&mut clack_plugin::host::HostMainThreadHandle<'a>)) {
+        f(&mut self.host.borrow_mut());
+    }
+
     /// Main thread, at the end of a state `load()`: CLAP wants
     /// `host.params.rescan(VALUES)` once a load has changed parameter values,
     /// and clap-validator 0.4 fails every state test without it (34 of 34

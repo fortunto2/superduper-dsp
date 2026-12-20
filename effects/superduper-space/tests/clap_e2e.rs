@@ -36,17 +36,33 @@ const OUT: usize = 12;
 /// Energy per output channel after `blocks` blocks of a 0.5 sine on both
 /// inputs, with `params` sent in the first block.
 fn render(params: &[(usize, f64)], blocks: usize) -> [f32; OUT] {
+    render_ports::<OUT>(params, blocks)
+}
+
+fn render_ports<const N: usize>(params: &[(usize, f64)], blocks: usize) -> [f32; N] {
+    use clack_extensions::audio_ports_config::PluginAudioPortsConfig;
+    use clack_extensions::audio_ports::{PluginAudioPorts, AudioPortInfoBuffer};
     let entry = PluginEntry::load_from_clack::<SinglePluginEntry<SuperDuperSpace>>(c"/in/process/test/superduper-space").expect("entry");
     let host_info = HostInfo::new("t", "t", "t", "0").unwrap();
     let mut plugin = PluginInstance::<TH>::new(|_| TS, |_| (), &entry, c"co.superduperai.space", &host_info).expect("instantiate");
+    let mut handle = plugin.plugin_handle();
+    if N == OUT {
+        let configs = handle.get_extension::<PluginAudioPortsConfig>().unwrap();
+        configs.select(&mut handle, ClapId::new(1)).unwrap();
+    }
+    let ports = handle.get_extension::<PluginAudioPorts>().unwrap();
+    let mut buffer = AudioPortInfoBuffer::default();
+    let output = ports.get(&mut handle, 0, false, &mut buffer).unwrap();
+    assert_eq!(output.channel_count as usize, N);
+    assert_eq!(output.port_type.is_some(), N == 2);
     let stopped = plugin.activate(|_, _| (), PluginAudioConfiguration { sample_rate: SR, min_frames_count: BLOCK, max_frames_count: BLOCK }).expect("activate");
-    let mut energy = [0.0f32; OUT];
+    let mut energy = [0.0f32; N];
     let e_ref = &mut energy;
     let stopped_back = std::thread::scope(|s| {
         s.spawn(move || {
             let mut proc = stopped.start_processing().expect("start");
             let mut in_ports = AudioPorts::with_capacity(2, 1);
-            let mut out_ports = AudioPorts::with_capacity(OUT, 1);
+            let mut out_ports = AudioPorts::with_capacity(N, 1);
             let mut phase = 0.0f32;
             for block in 0..blocks {
                 let mut in_buf = EventBuffer::new();
@@ -61,7 +77,7 @@ fn render(params: &[(usize, f64)], blocks: usize) -> [f32; OUT] {
                 let mut inp = vec![0.0f32; BLOCK as usize];
                 for x in inp.iter_mut() { *x = 0.5 * phase.sin(); phase += 2.0 * core::f32::consts::PI * 440.0 / SR as f32; }
                 let (mut inl, mut inr) = (inp.clone(), inp.clone());
-                let mut outs: Vec<Vec<f32>> = (0..OUT).map(|_| vec![0.0f32; BLOCK as usize]).collect();
+                let mut outs: Vec<Vec<f32>> = (0..N).map(|_| vec![0.0f32; BLOCK as usize]).collect();
                 let input_audio = in_ports.with_input_buffers([AudioPortBuffer {
                     latency: 0,
                     channels: AudioPortBufferType::f32_input_only([InputChannel::constant(&mut inl), InputChannel::constant(&mut inr)].into_iter()),
@@ -111,4 +127,33 @@ fn width_spreads_a_stereo_input_around_the_position() {
     assert!(db(e[2]) > db(e[0]) && db(e[2]) > db(e[1]), "{e:?}");
     assert!(db(e[0]) > -30.0 && db(e[1]) > -30.0, "the sides carry the image: {e:?}");
     assert!((db(e[0]) - db(e[1])).abs() < 0.5, "symmetric: {e:?}");
+}
+
+#[test]
+fn default_stereo_folds_the_centre_speaker_to_both_channels() {
+    let stereo = render_ports::<2>(&[(P_WIDTH, 0.0)], 40);
+    assert!(db(stereo[0]) > -20.0);
+    assert_eq!(stereo, render(&[(P_WIDTH, 0.0), (P_MONITOR, 1.0)], 40)[..2]);
+}
+
+#[test]
+fn restore_legacy_and_stereo_outputs() {
+    use clack_extensions::state::PluginState;
+    use clack_extensions::audio_ports::{PluginAudioPorts, AudioPortInfoBuffer};
+    let entry = PluginEntry::load_from_clack::<SinglePluginEntry<SuperDuperSpace>>(c"/in/process/test/superduper-space").expect("entry");
+    let host_info = HostInfo::new("t", "t", "t", "0").unwrap();
+    let mut plugin = PluginInstance::<TH>::new(|_| TS, |_| (), &entry, c"co.superduperai.space", &host_info).expect("instantiate");
+    let mut handle = plugin.plugin_handle();
+    let state = handle.get_extension::<PluginState>().unwrap();
+    let ports = handle.get_extension::<PluginAudioPorts>().unwrap();
+    let mut buffer = AudioPortInfoBuffer::default();
+    let mut stereo = Vec::new();
+    state.save(&mut handle, &mut stereo).unwrap();
+    let mut legacy: serde_json::Value = serde_json::from_slice(&stereo).unwrap();
+    assert_eq!(legacy.as_object_mut().unwrap().remove("multichannel"), Some(false.into()));
+    let legacy = serde_json::to_vec(&legacy).unwrap();
+    for (bytes, channels) in [(&legacy, 12), (&stereo, 2)] {
+        state.load(&mut handle, &mut bytes.as_slice()).unwrap();
+        assert_eq!(ports.get(&mut handle, 0, false, &mut buffer).unwrap().channel_count, channels);
+    }
 }

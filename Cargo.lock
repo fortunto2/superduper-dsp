@@ -4417,6 +4417,7 @@ name = "soundtrack"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "hound",
  "serde",
  "serde_json",
  "toml",
@@ -5200,6 +5201,7 @@ dependencies = [
  "parking_lot",
  "raw-window-handle 0.5.2",
  "sdsp-test-kit",
+ "serde",
  "serde_json",
  "superduper-dsp-sdk",
  "superduper-dsp-sdk-build",

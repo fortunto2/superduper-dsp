@@ -45,7 +45,7 @@ impl HostHandlers for TestHost {
     }
 }
 
-fn render(input_db: f32, ceiling_db: f32, input_gen: impl Fn(usize) -> f32) -> Vec<f32> {
+fn render(input_db: f32, ceiling_db: f32, input_gen: impl Fn(usize) -> f32) -> (Vec<f32>, usize) {
     let entry = PluginEntry::load_from_clack::<SinglePluginEntry<SuperDuperLimiter>>(
         c"/in/process/test/superduper-limiter-audit",
     )
@@ -62,6 +62,10 @@ fn render(input_db: f32, ceiling_db: f32, input_gen: impl Fn(usize) -> f32) -> V
     let stopped = plugin.activate(|_, _| (), PluginAudioConfiguration {
         sample_rate: SR as f64, min_frames_count: BLOCK, max_frames_count: BLOCK,
     }).expect("activate");
+
+    let mut handle = plugin.plugin_handle();
+    let latency = handle.get_extension::<clack_extensions::latency::PluginLatency>()
+        .unwrap().get(&mut handle) as usize;
 
     let signal: Vec<f32> = (0..total_frames).map(&input_gen).collect();
     let mut out_l = vec![0.0_f32; total_frames];
@@ -127,7 +131,7 @@ fn render(input_db: f32, ceiling_db: f32, input_gen: impl Fn(usize) -> f32) -> V
     });
     plugin.deactivate(stopped_back);
     // Return the L channel — mono signal anyway.
-    out_l
+    (out_l, latency)
 }
 
 fn db_to_amp(db: f32) -> f32 { 10f32.powf(db / 20.0) }
@@ -137,7 +141,7 @@ fn amp_to_db(a: f32) -> f32 { 20.0 * a.abs().max(1e-9).log10() }
 fn limiter_holds_sine_below_ceiling() {
     // Sine at -3 dBFS, push input +12 dB, ceiling at -1 dBFS.
     let amp = db_to_amp(-3.0);
-    let out = render(12.0, -1.0, |i| {
+    let (out, _) = render(12.0, -1.0, |i| {
         let t = i as f32 / SR;
         amp * (t * 440.0 * std::f32::consts::TAU).sin()
     });
@@ -157,7 +161,7 @@ fn limiter_holds_sine_below_ceiling() {
 fn limiter_catches_pulse_train_with_true_peak() {
     // 1-sample pulses every 200 samples (240 Hz) at +0.95 unity, push
     // input by +24 dB so without limiting we'd see ~+24 dBFS peaks.
-    let out = render(24.0, -1.0, |i| if i % 200 == 0 { 0.95 } else { 0.0 });
+    let (out, _) = render(24.0, -1.0, |i| if i % 200 == 0 { 0.95 } else { 0.0 });
     let skip = (SR * 0.10) as usize;
     let peak = out[skip..].iter().fold(0.0_f32, |a, x| a.max(x.abs()));
     let peak_db = amp_to_db(peak);
@@ -166,4 +170,10 @@ fn limiter_catches_pulse_train_with_true_peak() {
         peak_db <= -0.3,
         "Pulse peak {peak_db:.3} dBFS exceeds ceiling -0.3 dBFS tolerance — true-peak miss?"
     );
+}
+
+#[test]
+fn reported_latency_matches_the_audio_delay() {
+    let (out, latency) = render(0.0, -0.3, |i| if i == 0 { 0.25 } else { 0.0 });
+    assert_eq!(out.iter().position(|x| x.abs() > 0.1), Some(latency));
 }

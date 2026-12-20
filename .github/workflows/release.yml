@@ -426,6 +426,43 @@ jobs:
             dist/SHA256SUMS-linux.txt
 
   # ---------------------------------------------------------------------------
+  # Homebrew cask — moves fortunto2/homebrew-tap Casks/superduper-dsp.rb to this
+  # tag's .pkg (version + sha256). Needs secret TAP_TOKEN (contents:write on the
+  # tap); without it the job warns and passes, the cask then needs a hand bump.
+  # ---------------------------------------------------------------------------
+  homebrew-cask:
+    name: Bump Homebrew cask
+    needs: build-macos
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update Casks/superduper-dsp.rb in fortunto2/homebrew-tap
+        env:
+          GH_TOKEN: ${{ secrets.TAP_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::TAP_TOKEN is not set; bump the superduper-dsp cask by hand"
+            exit 0
+          fi
+          V="${TAG#v}"
+          PKG="SuperDuperDSP-${V}-macos-arm64.pkg"
+          curl -fsSL -o "$PKG" "https://github.com/${REPO}/releases/download/${TAG}/${PKG}"
+          SHA=$(sha256sum "$PKG" | cut -d' ' -f1)
+          F=Casks/superduper-dsp.rb
+          gh api "repos/fortunto2/homebrew-tap/contents/$F" > cur.json
+          jq -r .content cur.json | base64 -d \
+            | sed -E "s/^  version \".*\"/  version \"${V}\"/; s/^  sha256 \".*\"/  sha256 \"${SHA}\"/" > new.rb
+          grep -q "version \"${V}\"" new.rb && grep -q "$SHA" new.rb
+          gh api -X PUT "repos/fortunto2/homebrew-tap/contents/$F" \
+            -f message="superduper-dsp ${V}" \
+            -f content="$(base64 -w0 new.rb)" \
+            -f sha="$(jq -r .sha cur.json)" > /dev/null
+          echo "cask -> ${V} (${SHA})"
+
+  # ---------------------------------------------------------------------------
   # Release notes — populates the body of the GitHub Release after both
   # build jobs finish. Skipped on workflow_dispatch.
   # ---------------------------------------------------------------------------
@@ -458,6 +495,10 @@ jobs:
             - macOS: `SuperDuperDSP-macos-arm64.pkg`
             - Windows: `SuperDuperDSP-windows-x64-Setup.exe`
             - Linux: `SuperDuperDSP-linux-x64.tar.gz`, unpack and run `./install.sh`
+
+            **From a terminal:**
+            - macOS: `brew install --cask fortunto2/tap/superduper-dsp`
+            - Linux: `curl -fsSL https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/installer/linux/install.sh | bash`
 
             **Plugin formats:**
             - **CLAP** (`*-macos-arm64.zip`, `*-windows-x64.zip`, Linux tarball) — native CLAP hosts (REAPER, Bitwig, …).

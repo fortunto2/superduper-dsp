@@ -1582,7 +1582,7 @@ git tag -a v0.1.0 -m "Release 0.1.0"
 git push origin v0.1.0
 ```
 GitHub Actions `.github/workflows/release.yml` runs:
-1. `build-macos` on `macos-14` runner — produces arm64 .clap bundles, ad-hoc
+1. `build-macos` on `macos-15` runner — produces arm64 .clap bundles, ad-hoc
    signs them, zips per-plugin + combined.
 2. `build-windows` on `windows-latest` — produces .clap files (single .dll
    each), zips them.
@@ -1663,7 +1663,7 @@ Build flow on a workstation:
 ./scripts/build_wrappers.sh --install  # also copies to ~/Library/Audio/Plug-Ins/VST3
 ```
 
-CI release.yml runs both steps on macos-14 and uploads two zips per
+CI release.yml runs both steps on macos-15 and uploads two zips per
 plugin (CLAP + VST3) plus combined zips. Windows currently ships CLAP
 only — VST3 on Windows is plumbing-ready but not in CI scope yet.
 

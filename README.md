@@ -12,6 +12,13 @@ theme, factory presets, sidechain ducking, automation write, MIDI CC
 
 **Download, one click:** [macOS installer (.pkg)](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-macos-arm64.pkg) · [Windows installer (.exe)](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-windows-x64-Setup.exe) · [Linux (.tar.gz)](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-linux-x64.tar.gz). CLAP + VST3 everywhere, AU on macOS.
 
+**Or from a terminal:**
+
+```bash
+brew install --cask fortunto2/tap/superduper-dsp      # macOS
+curl -fsSL https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/installer/linux/install.sh | bash   # Linux
+```
+
 [All downloads](https://github.com/fortunto2/superduper-dsp/releases/latest)
 · [Install instructions](INSTALL.md) · [Project notes](CLAUDE.md)
 

@@ -13,11 +13,15 @@ path = "src/lib.rs"
 name = "soundtrack"
 path = "src/main.rs"
 
+[[bin]]
+name = "soundtrack-restem"
+path = "src/bin/restem.rs"
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 toml = "0.8"
 anyhow = "1"
+hound = "3.5"
 
 [dev-dependencies]
-hound = "3.5"

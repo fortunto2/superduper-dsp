@@ -45,7 +45,7 @@ pub fn chain_bin() -> PathBuf {
 
 /// A path as the inside of a TOML basic string. Windows paths carry backslashes
 /// (and `\\?\` verbatim prefixes), which TOML reads as escapes unless doubled.
-fn toml_str(p: &Path) -> String {
+pub fn toml_str(p: &Path) -> String {
     p.display().to_string().replace('\\', "\\\\").replace('"', "\\\"")
 }
 
@@ -207,7 +207,7 @@ fn with_follow(st: &Stage, secs: &[(f64, f64, String)], glide: f64) -> Stage {
     s
 }
 
-fn run_chain(bin: &Path, toml: &Path) -> anyhow::Result<String> {
+pub fn run_chain(bin: &Path, toml: &Path) -> anyhow::Result<String> {
     let o = Command::new(bin)
         .arg(toml)
         .output()

@@ -381,7 +381,10 @@ jobs:
               case "$patch" in *macos*) continue ;; esac
               git -C tools/clap-wrapper apply "$PWD/$patch"
           done
+          # PIC: the static VST3 SDK and wrapper libs go into shared modules
+          # (ld: relocation R_X86_64_PC32 ... recompile with -fPIC).
           cmake -B build-wrappers -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
             -DCLAP_WRAPPER_DOWNLOAD_DEPENDENCIES=ON -DCLAP_WRAPPER_BUILD_AUV2=OFF
           cmake --build build-wrappers --config Release
           P="dist/SuperDuperDSP-${V}-linux-x64"

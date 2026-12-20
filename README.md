@@ -10,7 +10,9 @@ community `.nam` files), custom egui GUIs with a retro phosphor-green
 theme, factory presets, sidechain ducking, automation write, MIDI CC
 / pitch-bend, tempo sync, and CLAP state persistence across the family.
 
-[**Download the latest release**](https://github.com/fortunto2/superduper-dsp/releases/latest)
+**Download, one click:** [macOS installer (.pkg)](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-macos-arm64.pkg) · [Windows installer (.exe)](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-windows-x64-Setup.exe) · [Linux (.tar.gz)](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-linux-x64.tar.gz). CLAP + VST3 everywhere, AU on macOS.
+
+[All downloads](https://github.com/fortunto2/superduper-dsp/releases/latest)
 · [Install instructions](INSTALL.md) · [Project notes](CLAUDE.md)
 
 **Agent skills.** Eleven skills for Claude Code that write music and game audio, mix and master by measurement, build songs in REAPER on these instruments,
@@ -122,11 +124,14 @@ All 37 share:
 
 ### Install
 
-Grab the latest zip from
-[Releases](https://github.com/fortunto2/superduper-dsp/releases/latest),
-unzip, drop the `.clap` bundles into your CLAP folder, and rescan your
-host. Full step-by-step + macOS Gatekeeper notes in
-[INSTALL.md](INSTALL.md).
+| Platform | Installer | Formats |
+|---|---|---|
+| macOS (Apple Silicon) | [SuperDuperDSP-macos-arm64.pkg](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-macos-arm64.pkg) | CLAP, VST3, AU |
+| Windows x64 | [SuperDuperDSP-windows-x64-Setup.exe](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-windows-x64-Setup.exe) | CLAP, VST3 |
+| Linux x64 | [SuperDuperDSP-linux-x64.tar.gz](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-linux-x64.tar.gz), then `./install.sh` | CLAP, VST3 |
+
+Run it, then rescan plugins in your DAW. Per-plugin zips, checksums and the
+macOS Gatekeeper note: [INSTALL.md](INSTALL.md).
 
 ### Vocal-send-ducked pattern
 
@@ -145,7 +150,7 @@ Delay) is the classic pop-vocal trick:
 
 Prerequisites:
 - Rust stable (`rustup install stable`)
-- Apple Silicon Mac, Windows x64, or Linux for CLAP
+- Apple Silicon Mac, Windows x64 or Linux x64
 - CMake ≥ 3.21 (for VST3 / AU wrappers, macOS only)
 
 ### Quick path — Makefile

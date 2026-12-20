@@ -1,31 +1,23 @@
 # Installing SuperDuper DSP plugins
 
-Thirteen plugins ship from this repo — a full mix/master chain plus
-four instruments.
+37 plugins (30 effects, 7 instruments); what each one does is in the
+[README](README.md#the-plugins).
 
-**Effects (audio in → audio out):**
+## One click
 
-- **SuperDuper EQ** — 3-band parametric (low shelf, mid peak, high shelf) + HP/LP
-- **SuperDuper Compressor** — soft-knee feed-forward with lookahead, sidechain HPF and external sidechain port, live GR meter, PDC
-- **SuperDuper Saturator** — tape / tube / soft-clip analog warmth + Tilt EQ, 2×/4× polyphase oversampling
-- **SuperDuper Delay** — Lagrange-interp stereo delay with tape-style feedback saturation, ping-pong + slap modes, sidechain ducking
-- **SuperDuper Reverb** — Dattorro plate reverb with sidechain ducking
-- **SuperDuper Supermass** — Valhalla-style cascade reverb (chorus + double tail), sidechain ducking
-- **SuperDuper Limiter** — lookahead brickwall with 4× true-peak detection, live GR meter, PDC
-- **SuperDuper Vocal** — split-band de-esser + mouth de-clicker tuned for rap vocals
-- **SuperDuper Spectrum** — pass-through analyzer (Spectrum / Spectrogram / Split view, 3 colour palettes)
+| Platform | Installer | What it installs |
+|---|---|---|
+| macOS (Apple Silicon) | [SuperDuperDSP-macos-arm64.pkg](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-macos-arm64.pkg) | CLAP, VST3, AU (choose in the installer) into `/Library/Audio/Plug-Ins/` |
+| Windows x64 | [SuperDuperDSP-windows-x64-Setup.exe](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-windows-x64-Setup.exe) | CLAP + VST3 into `C:\Program Files\Common Files\` |
+| Linux x64 | [SuperDuperDSP-linux-x64.tar.gz](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-linux-x64.tar.gz) | unpack, run `./install.sh`: CLAP into `~/.clap`, VST3 into `~/.vst3` (`--clap` for CLAP only, `--uninstall` to remove) |
 
-**Instruments (MIDI in or autonomous → audio out):**
-
-- **SuperDuper Ambient** — autonomous 4-voice chord-drone generator
-- **SuperDuper Pad** — polyphonic MIDI synth, 8-voice PadVoice + per-voice ADSR + TPT/ZDF SVF, click-free voice steal
-- **SuperDuper Wave** — wavetable bass/lead with mouse-editable curve editor, mip-mapped anti-aliasing, per-voice unison + sub + noise + filter envelope + LFO + 2-slot mod matrix + Undo/Redo
-- **SuperDuper Kubyz** — physical-model jaw-harp / khomus, 16-harmonic additive engine + 3-band bandpass formant + interactive IPA vowel pad + animated mouth trajectory + tempo-sync mouth rate
+Then rescan plugins in your DAW. The rest of this page is the manual route
+(per-plugin zips) and troubleshooting.
 
 ## Plugin formats
 
-- **CLAP** — native for REAPER 7+, Bitwig 4.3+, Studio One 6.5+, FL Studio 21+, MultitrackStudio. Ships for macOS arm64 + Windows x64.
-- **VST3** (macOS only for now) — for DaVinci Resolve, Cubase, Ableton Live, FL Studio, Studio One, Logic Pro.
+- **CLAP** — native for REAPER 7+, Bitwig 4.3+, Studio One 6.5+, FL Studio 21+, MultitrackStudio. Ships for macOS arm64, Windows x64 and Linux x64.
+- **VST3** (macOS, Windows, Linux) — for Ableton Live, Cubase, FL Studio, Studio One, DaVinci Resolve.
 - **Audio Unit v2** (macOS only) — for Logic Pro, GarageBand, MainStage and any AU host.
 
 VST3 and AU wrappers dynamically load the matching `.clap` from
@@ -121,8 +113,9 @@ common cause is that you forgot the CLAP zip — see step 2.
 
 ## Windows
 
-> CLAP only for now. VST3 wrappers on Windows are plumbing-ready but
-> not in CI yet — open a GitHub issue if you need them.
+> Easiest: the Setup.exe above installs CLAP and VST3. Manual route below;
+> VST3 is in `superduper-dsp-<version>-windows-x64-vst3.zip` (copy the
+> `.vst3` folders into `C:\Program Files\Common Files\VST3\`).
 
 ### 1. Download
 
@@ -147,9 +140,9 @@ C:\Program Files\Common Files\CLAP\          (all users, needs admin)
 
 ## Linux
 
-CLAP-only Linux builds aren't published yet. To build from source see
-the [README build section](README.md#build-from-source). Drop the
-resulting `.so` files into `~/.clap/` or `/usr/lib/clap/`.
+Use the tarball above: `tar xzf SuperDuperDSP-linux-x64.tar.gz && cd SuperDuperDSP-*-linux-x64 && ./install.sh`.
+By hand: copy `clap/*.clap` into `~/.clap/` and `vst3/*.vst3` into `~/.vst3/`.
+The VST3 wrappers load the matching `.clap`, so install both.
 
 ---
 
@@ -163,6 +156,10 @@ rm -rf ~/Library/Audio/Plug-Ins/Components/SuperDuper*.component
 
 # Windows
 del "C:\Program Files\Common Files\CLAP\SuperDuper*.clap"
+rmdir /s "C:\Program Files\Common Files\VST3\SuperDuper*.vst3"   (or uninstall from Settings → Apps)
+
+# Linux
+./install.sh --uninstall
 ```
 
 Then rescan in your DAW.

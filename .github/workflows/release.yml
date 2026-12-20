@@ -315,6 +315,114 @@ jobs:
             dist/SHA256SUMS-windows.txt
 
   # ---------------------------------------------------------------------------
+  # Linux x86_64 — CLAP (.so renamed to .clap) + VST3 wrappers + install.sh,
+  # one tarball. Not in release-notes' needs: a Linux failure must not hold
+  # back the macOS and Windows assets.
+  # ---------------------------------------------------------------------------
+  build-linux:
+    name: Linux x86_64
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive   # clap-wrapper — needed for the VST3 build step
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: System libraries (X11/GL for the GUI, GTK for file dialogs)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libx11-xcb-dev libxcb1-dev libxcb-icccm4-dev libxcb-dri2-0-dev \
+            libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libglu1-mesa-dev \
+            libgtk-3-dev libasound2-dev libjack-jackd2-dev pkg-config cmake ninja-build
+
+      - name: Resolve version
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            V="${GITHUB_REF_NAME#v}"
+          else
+            V="${{ inputs.version || '0.0.0-dev' }}"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Build plugins
+        run: |
+          crates=$(grep -oE '^\s+"superduper-[a-z0-9-]+\|' cmake/plugin_list.cmake | tr -d ' "|' | sed 's/^/-p /' | tr '\n' ' ')
+          cargo build --release $crates
+
+      - name: Run tests
+        run: |
+          crates=$(grep -oE '^\s+"superduper-[a-z0-9-]+\|' cmake/plugin_list.cmake | tr -d ' "|' | sed 's/^/-p /' | tr '\n' ' ')
+          cargo test --release --no-fail-fast $crates -p superduper-synth-core
+
+      - name: Package .clap files
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          P="dist/SuperDuperDSP-${V}-linux-x64"
+          mkdir -p "$P/clap"
+          grep -oE '^\s+"superduper-[a-z0-9-]+\|[A-Za-z0-9]+\|' cmake/plugin_list.cmake | tr -d ' "' | \
+          while IFS='|' read -r crate name _; do
+            cp "target/release/lib${crate//-/_}.so" "$P/clap/${name}.clap"
+          done
+          ls "$P/clap" | wc -l
+
+      - name: Build VST3 wrappers
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          for patch in tools/clap-wrapper-patches/*.patch; do
+              case "$patch" in *macos*) continue ;; esac
+              git -C tools/clap-wrapper apply "$PWD/$patch"
+          done
+          cmake -B build-wrappers -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCLAP_WRAPPER_DOWNLOAD_DEPENDENCIES=ON -DCLAP_WRAPPER_BUILD_AUV2=OFF
+          cmake --build build-wrappers --config Release
+          P="dist/SuperDuperDSP-${V}-linux-x64"
+          mkdir -p "$P/vst3"
+          found=0
+          while IFS= read -r -d '' v; do
+            cp -R "$v" "$P/vst3/$(basename "$v")"; found=1
+          done < <(find build-wrappers -type d -name '*.vst3' -prune -print0)
+          [[ $found == 1 ]] || { echo "no VST3 bundles built under build-wrappers"; exit 1; }
+          ls "$P/vst3"
+
+      - name: Tarball with installer
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          N="SuperDuperDSP-${V}-linux-x64"
+          cp installer/linux/install.sh INSTALL.md "dist/$N/"
+          (cd dist && tar czf "$N.tar.gz" "$N")
+          # Stable name for releases/latest/download.
+          cp "dist/$N.tar.gz" dist/SuperDuperDSP-linux-x64.tar.gz
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS-linux.txt)
+          ls -la dist
+
+      - name: Upload artifact (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: dist/*.tar.gz
+
+      - name: Upload to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: |
+            dist/*.tar.gz
+            dist/SHA256SUMS-linux.txt
+
+  # ---------------------------------------------------------------------------
   # Release notes — populates the body of the GitHub Release after both
   # build jobs finish. Skipped on workflow_dispatch.
   # ---------------------------------------------------------------------------
@@ -343,9 +451,14 @@ jobs:
             list with what each one does is in the README:
             https://github.com/fortunto2/superduper-dsp#the-plugins
 
+            **One-click installers** (CLAP + VST3, AU on macOS; pick formats in the installer):
+            - macOS: `SuperDuperDSP-macos-arm64.pkg`
+            - Windows: `SuperDuperDSP-windows-x64-Setup.exe`
+            - Linux: `SuperDuperDSP-linux-x64.tar.gz`, unpack and run `./install.sh`
+
             **Plugin formats:**
-            - **CLAP** (`*-macos-arm64.zip`, `*-windows-x64.zip`) — native CLAP hosts (REAPER, Bitwig, …).
-            - **VST3** (`*-macos-arm64-vst3.zip`) — wrapped via clap-wrapper for DaVinci, Cubase, Ableton, FL, Studio One.
+            - **CLAP** (`*-macos-arm64.zip`, `*-windows-x64.zip`, Linux tarball) — native CLAP hosts (REAPER, Bitwig, …).
+            - **VST3** (`*-macos-arm64-vst3.zip`, `*-windows-x64-vst3.zip`, Linux tarball) — wrapped via clap-wrapper for Ableton, Cubase, FL, Studio One, DaVinci.
             - **Audio Unit v2** (`*-macos-arm64-au.zip`) — wrapped via clap-wrapper for Logic Pro and any AU host.
 
             Install: download the platform zip and follow `INSTALL.md`.

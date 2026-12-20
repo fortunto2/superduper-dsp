@@ -216,7 +216,8 @@ pub fn scan_packs(root: &Path) -> Vec<PackEntry> {
 
 /// `~/Music/SFZ` — where packs go.
 pub fn default_pack_root() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join("Music").join("SFZ")
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(home).map(PathBuf::from).unwrap_or_default().join("Music").join("SFZ")
 }
 
 #[cfg(test)]

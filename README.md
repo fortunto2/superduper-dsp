@@ -92,7 +92,7 @@ click the name to read.
 | [**Kubyz**](effects/superduper-kubyz/README.md) | jaw-harp / khomus | 16-harmonic additive + 3-band formant + IPA vowel pad + tempo-sync mouth trajectory + Bashkir / Khomus / Real-D2 presets. |
 | [**Drum**](effects/superduper-drum/README.md) | drum machine | 6 analog-synthesis voices on consecutive white keys C-A. MIDI passthrough so one clip can drive Drum + bass synth together. |
 | [**Sampler**](effects/superduper-sampler/README.md) | polyphonic WAV player | Recursive sample folder scan + Pack picker, per-voice SVF filter, Reverse, Velocity→Amp/Cutoff, YIN pitch detection. |
-| **Piano** | SFZ multisample player | Any SFZ pack dropped into `~/Music/SFZ/` (Salamander Grand by default): velocity layers, sustain pedal, release samples, keyswitches. Matches sfizz within 0.3 dB. |
+| **Piano** | SFZ multisample player | Samples not bundled. [One command](#piano-samples) fetches Salamander Grand V3 by Alexander Holm (CC-BY 3.0, ~715 MB). Supports SFZ packs in `~/Music/SFZ/` with velocity layers, sustain pedal, release samples, keyswitches. Matches sfizz within 0.3 dB. |
 
 All 37 share:
 
@@ -146,6 +146,25 @@ curl -fsSL https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/insta
 
 Then rescan plugins in your DAW. Per-plugin zips, checksums and the
 macOS Gatekeeper note: [INSTALL.md](INSTALL.md).
+
+### Piano samples
+
+Samples are not bundled. One command fetches [Salamander Grand V3](https://github.com/sfzinstruments/SalamanderGrandPiano)
+by Alexander Holm ([CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/), ~715 MB).
+
+**macOS and Linux**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/scripts/get-piano-pack.sh | bash
+```
+
+**Windows PowerShell**
+
+```powershell
+irm https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/scripts/get-piano-pack.ps1 | iex
+```
+
+In an open Piano instance, click **Rescan** and select **Salamander Grand Piano V3**.
 
 ### Vocal-send-ducked pattern
 

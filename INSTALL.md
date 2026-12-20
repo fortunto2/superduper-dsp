@@ -21,6 +21,34 @@ curl -fsSL https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/insta
 Then rescan plugins in your DAW. The rest of this page is the manual route
 (per-plugin zips) and troubleshooting.
 
+## Piano samples
+
+Samples are not bundled. One command fetches [Salamander Grand V3](https://github.com/sfzinstruments/SalamanderGrandPiano)
+by Alexander Holm ([CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/), ~715 MB).
+
+**macOS and Linux**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/scripts/get-piano-pack.sh | bash
+```
+
+**Windows PowerShell**
+
+```powershell
+irm https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/scripts/get-piano-pack.ps1 | iex
+```
+
+In an open Piano instance, click **Rescan** and select **Salamander Grand Piano V3**.
+
+The macOS and Windows installers also offer an unchecked **Piano samples**
+option. Linux asks on interactive installs. Use `--piano` to download or
+`--no-piano` to skip. Piped installs skip by default.
+
+The scripts install into `~/Music/SFZ/SalamanderGrandPiano` (under
+`%USERPROFILE%` on Windows). To change the library folder, set
+`SUPERDUPER_PIANO_ROOT` for both the downloader and your DAW.
+Rerun the command after an interruption to resume where supported.
+
 ## Plugin formats
 
 - **CLAP** — native for REAPER 7+, Bitwig 4.3+, Studio One 6.5+, FL Studio 21+, MultitrackStudio. Ships for macOS arm64, Windows x64 and Linux x64.

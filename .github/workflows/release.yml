@@ -83,7 +83,6 @@ jobs:
           done
           # Every plugin, not a hand-typed 27 of 36 (that list stopped at Tune).
           (cd dist/macos && zip -qry "../superduper-dsp-${V}-macos-arm64.zip" $(printf '%s.clap ' "${names[@]}"))
-          (cd dist && shasum -a 256 *.zip > SHA256SUMS-macos.txt)
           ls -la dist/
 
       # The wrapper build is 30 plugins x (VST3 SDK + AudioUnit SDK) of C++.
@@ -150,7 +149,10 @@ jobs:
           done
           (cd dist/vst3 && zip -qry "../superduper-dsp-${V}-macos-arm64-vst3.zip" SuperDuper*.vst3)
           (cd dist/au && zip -qry "../superduper-dsp-${V}-macos-arm64-au.zip" SuperDuper*.component)
-          (cd dist && shasum -a 256 *vst3*.zip *au*.zip >> SHA256SUMS-macos.txt)
+          for archive in dist/SuperDuperPiano-*.zip dist/superduper-dsp-*.zip; do
+            zip -qj "$archive" scripts/get-piano-pack.sh
+          done
+          (cd dist && shasum -a 256 *.zip > SHA256SUMS-macos.txt)
 
       - name: Build .pkg installer (CLAP / VST3 / AU chooser)
         env:
@@ -179,6 +181,7 @@ jobs:
           path: |
             dist/*.zip
             dist/*.pkg
+            scripts/get-piano-pack.sh
 
       - name: Upload to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
@@ -188,6 +191,7 @@ jobs:
           files: |
             dist/*.zip
             dist/*.pkg
+            scripts/get-piano-pack.sh
             dist/SHA256SUMS-macos.txt
 
   # ---------------------------------------------------------------------------
@@ -245,9 +249,12 @@ jobs:
             $clap = "dist/$($p.name).clap"
             Copy-Item -Path $src -Destination $clap -Force
             Copy-Item -Path $clap -Destination "dist/clap/$($p.name).clap" -Force  # installer payload
-            Compress-Archive -Path $clap -DestinationPath "dist/$($p.name)-$env:V-windows-x64.zip" -Force
+            $files = @($clap)
+            if ($p.name -eq 'SuperDuperPiano') { $files += 'scripts/get-piano-pack.ps1' }
+            Compress-Archive -Path $files -DestinationPath "dist/$($p.name)-$env:V-windows-x64.zip" -Force
           }
           $combined = $plugins | ForEach-Object { "dist/$($_.name).clap" }
+          $combined += 'scripts/get-piano-pack.ps1'
           Compress-Archive -Path $combined -DestinationPath "dist/superduper-dsp-$env:V-windows-x64.zip" -Force
           Get-FileHash -Algorithm SHA256 dist/*.zip | Format-Table -AutoSize | Out-File -FilePath dist/SHA256SUMS-windows.txt -Encoding ascii
           Get-ChildItem dist/
@@ -280,6 +287,7 @@ jobs:
             cp -R "$v" "dist/vst3/$(basename "$v")"; found=1
           done < <(find build-wrappers -type d -name '*.vst3' -prune -print0)
           [[ $found == 1 ]] || { echo "no VST3 bundles built under build-wrappers"; exit 1; }
+          cp scripts/get-piano-pack.ps1 dist/vst3/
           (cd dist/vst3 && 7z a -tzip "../superduper-dsp-${V}-windows-x64-vst3.zip" . >/dev/null)
           ls -la dist/vst3
 
@@ -303,6 +311,7 @@ jobs:
           path: |
             dist/*.zip
             dist/*.exe
+            scripts/get-piano-pack.ps1
 
       - name: Upload to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
@@ -312,6 +321,7 @@ jobs:
           files: |
             dist/*.zip
             dist/*.exe
+            scripts/get-piano-pack.ps1
             dist/SHA256SUMS-windows.txt
 
   # ---------------------------------------------------------------------------
@@ -402,7 +412,7 @@ jobs:
         run: |
           set -euo pipefail
           N="SuperDuperDSP-${V}-linux-x64"
-          cp installer/linux/install.sh INSTALL.md "dist/$N/"
+          cp installer/linux/install.sh scripts/get-piano-pack.sh INSTALL.md "dist/$N/"
           (cd dist && tar czf "$N.tar.gz" "$N")
           # Stable name for releases/latest/download.
           cp "dist/$N.tar.gz" dist/SuperDuperDSP-linux-x64.tar.gz

@@ -95,6 +95,29 @@ EOF2
         --install-location "/" "$PKGS/agent.pkg" && HAVE_AGENT=1
 fi
 
+# Keep the downloader available for retries after an interrupted install.
+rootd="$WORK/root-piano"
+scriptd="$WORK/scripts-piano"
+mkdir -p "$rootd$AGENT_HOME" "$scriptd"
+ditto --noextattr --norsrc scripts/get-piano-pack.sh "$rootd$AGENT_HOME/get-piano-pack.sh"
+cat > "$scriptd/postinstall" <<'POSTINSTALL'
+#!/bin/bash
+# The samples are optional: a failed download must not fail the plugin install.
+script="/Library/Application Support/SuperDuperDSP/get-piano-pack.sh"
+user="$(stat -f%Su /dev/console)"
+case "$user" in
+    ""|root|loginwindow|_mbsetupuser)
+        echo "No console user; run later: bash \"$script\"" >&2; exit 0 ;;
+esac
+sudo -H -u "$user" /bin/bash "$script" ||
+    echo "Piano samples not downloaded; run later: bash \"$script\"" >&2
+exit 0
+POSTINSTALL
+chmod +x "$scriptd/postinstall"
+COPYFILE_DISABLE=1 pkgbuild --root "$rootd" --scripts "$scriptd" \
+    --identifier co.superduperai.pkg.piano --version "$V" \
+    --install-location "/" "$PKGS/piano.pkg"
+
 # --- distribution: chooser UI -------------------------------------------
 DIST="$WORK/distribution.xml"
 {
@@ -108,7 +131,14 @@ DIST="$WORK/distribution.xml"
     [[ $HAVE_VST3 == 1 ]] && echo '    <line choice="vst3"/>'
     [[ $HAVE_AU   == 1 ]] && echo '    <line choice="au"/>'
     [[ $HAVE_AGENT == 1 ]] && echo '    <line choice="agent"/>'
+    echo '    <line choice="piano"/>'
     echo '  </choices-outline>'
+    cat <<XML
+  <choice id="piano" title="Piano samples (downloads ~715 MB)" start_selected="false">
+    <pkg-ref id="co.superduperai.pkg.piano"/>
+  </choice>
+  <pkg-ref id="co.superduperai.pkg.piano" version="$V">piano.pkg</pkg-ref>
+XML
     # CLAP required (wrappers depend on it); pre-selected + not unselectable.
     [[ $HAVE_CLAP == 1 ]] && cat <<XML
   <choice id="clap" title="CLAP (REAPER, Bitwig)" enabled="false" selected="true">

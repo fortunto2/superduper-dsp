@@ -47,7 +47,11 @@ Name: "clap"; Description: "CLAP plugins (REAPER, Bitwig, Studio One)"; Types: f
 ; VST3 is a wrapper that loads the CLAP at runtime → depends on clap.
 Name: "vst3"; Description: "VST3 plugins (Cubase, Ableton, FL, DaVinci) — also installs CLAP"; Types: full custom
 
+[Tasks]
+Name: "piano"; Description: "Piano samples (downloads ~715 MB)"; Flags: unchecked checkedonce
+
 [Files]
+Source: "{#SourcePath}..\..\scripts\get-piano-pack.ps1"; DestDir: "{app}"; Flags: ignoreversion
 ; --- CLAP: single-file .dll renamed .clap ---
 Source: "{#SourcePath}..\..\dist\clap\*.clap"; DestDir: "{commoncf}\CLAP"; Components: clap; Flags: ignoreversion
 ; --- VST3: bundle folders (Name.vst3\Contents\x86_64-win\Name.vst3) ---
@@ -56,6 +60,7 @@ Source: "{#SourcePath}..\..\dist\vst3\*";      DestDir: "{commoncf}\VST3"; Compo
 Source: "{#SourcePath}..\..\dist\clap\*.clap"; DestDir: "{commoncf}\CLAP"; Components: vst3; Flags: ignoreversion
 
 [Run]
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\get-piano-pack.ps1"""; Tasks: piano; Flags: runasoriginaluser; StatusMsg: "Downloading Salamander Grand Piano V3..."
 Filename: "https://github.com/fortunto2/superduper-dsp"; Description: "Open project page"; Flags: postinstall shellexec skipifsilent unchecked
 
 [UninstallDelete]

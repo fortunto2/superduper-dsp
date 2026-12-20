@@ -22,7 +22,20 @@ if [[ "${1:-}" != "--uninstall" && ! -d "$here/clap" ]]; then
     exit 0
 fi
 
-if [[ "${1:-}" == "--uninstall" ]]; then
+piano=ask
+clap_only=false
+uninstall=false
+for arg in "$@"; do
+    case "$arg" in
+        --piano) piano=yes ;;
+        --no-piano) piano=no ;;
+        --clap) clap_only=true ;;
+        --uninstall) uninstall=true ;;
+        *) echo "Unknown option: $arg" >&2; exit 2 ;;
+    esac
+done
+
+if "$uninstall"; then
     rm -rf "$clap_dir"/SuperDuper*.clap "$vst3_dir"/SuperDuper*.vst3
     echo "Removed SuperDuper plugins from $clap_dir and $vst3_dir"
     exit 0
@@ -32,7 +45,7 @@ mkdir -p "$clap_dir"
 cp -f "$here"/clap/*.clap "$clap_dir"/
 echo "CLAP: $(ls "$here"/clap/*.clap | wc -l) plugins -> $clap_dir"
 
-if [[ "${1:-}" != "--clap" && -d "$here/vst3" ]]; then
+if ! "$clap_only" && [[ -d "$here/vst3" ]]; then
     mkdir -p "$vst3_dir"
     for v in "$here"/vst3/*.vst3; do
         rm -rf "${vst3_dir:?}/$(basename "$v")"
@@ -41,3 +54,16 @@ if [[ "${1:-}" != "--clap" && -d "$here/vst3" ]]; then
     echo "VST3: $(ls -d "$here"/vst3/*.vst3 | wc -l) plugins -> $vst3_dir"
 fi
 echo "Done. Rescan plugins in your DAW."
+
+if [[ $piano == ask && -t 0 ]]; then
+    if read -r -p "Download the Salamander piano samples (~715 MB)? [y/N] " answer &&
+        [[ $answer =~ ^[Yy]([Ee][Ss])?$ ]]; then
+        piano=yes
+    fi
+fi
+if [[ $piano == yes ]]; then
+    bash "$here/get-piano-pack.sh"
+elif [[ $piano == ask && ! -t 0 ]]; then
+    echo "To download Piano samples later:"
+    echo "curl -fsSL https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/scripts/get-piano-pack.sh | bash"
+fi

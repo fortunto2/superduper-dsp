@@ -111,7 +111,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 let lib = s.library.lock().clone();
                 let cur = s.current_index.load(Ordering::Relaxed);
                 if lib.is_empty() {
-                    ui.label(format!("No .sfz found in {}. Drop a pack folder there and press Rescan.", s.pack_root.display()));
+                    ui.label(format!("No SFZ pack found: run get-piano-pack or drop a pack into {}, then Rescan", s.pack_root.display()));
                 }
                 let q = state.search.to_lowercase();
                 egui::ScrollArea::vertical().id_salt("piano_lib").max_height(220.0).show(ui, |ui| {

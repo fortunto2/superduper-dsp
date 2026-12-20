@@ -415,26 +415,46 @@ pub struct Mix {
     pub limit_in_db: f64,
     pub ceiling_db: f64,
     pub ducks: Vec<Duck>,
+    /// Tracks already in the cut's time (parts made for the new arrangement),
+    /// mixed at the stems' headroom plus their own gain, before the master.
+    pub adds: Vec<Added>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Added {
+    pub wav: PathBuf,
+    pub gain_db: f64,
+}
+
+/// `part.wav[:gain dB]` (the gain is over the stems' headroom).
+pub fn parse_add(s: &str) -> Result<Added> {
+    if let Some((path, g)) = s.rsplit_once(':') {
+        if let Ok(gain_db) = g.trim().parse::<f64>() {
+            return Ok(Added { wav: PathBuf::from(path), gain_db });
+        }
+    }
+    Ok(Added { wav: PathBuf::from(s), gain_db: 0.0 })
 }
 
 impl Default for Mix {
     /// The trailer bed's mix (kubiz.RPP, 2026-12-20): -8 dB a stem, light
     /// tape saturation, limiter at +4.5 dB in, -1 dBTP: about -15 LUFS.
     fn default() -> Self {
-        Mix { headroom_db: -8.0, saturate_drive: 2.0, saturate_mix: 0.35, limit_in_db: 4.5, ceiling_db: -1.0, ducks: vec![] }
+        Mix { headroom_db: -8.0, saturate_drive: 2.0, saturate_mix: 0.35, limit_in_db: 4.5, ceiling_db: -1.0, ducks: vec![], adds: vec![] }
     }
 }
 
 /// The sdsp-chain recipe: one track per cut stem, keys before the tracks
 /// they duck (a key must be rendered before its user), then the master.
-pub fn chain_toml(stems: &[(String, PathBuf)], mix: &Mix, sr: u32, out: &Path) -> Result<String> {
+/// Each stem is (id, wav, gain over the headroom).
+pub fn chain_toml(stems: &[(String, PathBuf, f64)], mix: &Mix, sr: u32, out: &Path) -> Result<String> {
     let q = |p: &Path| soundtrack::render::toml_str(p);
     let keys: Vec<&str> = mix.ducks.iter().map(|d| d.key.as_str()).collect();
-    let mut order: Vec<&(String, PathBuf)> = stems.iter().collect();
-    order.sort_by_key(|(id, _)| !keys.contains(&id.as_str()));
+    let mut order: Vec<&(String, PathBuf, f64)> = stems.iter().collect();
+    order.sort_by_key(|(id, _, _)| !keys.contains(&id.as_str()));
     for d in &mix.ducks {
         for id in [&d.track, &d.key] {
-            if !stems.iter().any(|(s, _)| s == id) {
+            if !stems.iter().any(|(s, _, _)| s == id) {
                 bail!("--duck names {id}, which has no stem");
             }
         }
@@ -443,8 +463,8 @@ pub fn chain_toml(stems: &[(String, PathBuf)], mix: &Mix, sr: u32, out: &Path) -
         }
     }
     let mut t = format!("sample_rate = {sr}\nout = \"{}\"\n", q(out));
-    for (id, wav) in order {
-        let _ = write!(t, "\n[[track]]\nname = \"{id}\"\ninput = \"{}\"\ngain_db = {:?}\n", q(wav), mix.headroom_db);
+    for (id, wav, gain) in order {
+        let _ = write!(t, "\n[[track]]\nname = \"{id}\"\ninput = \"{}\"\ngain_db = {:?}\n", q(wav), mix.headroom_db + gain);
         if let Some(d) = mix.ducks.iter().find(|d| &d.track == id) {
             let _ = write!(t, "duck_from = \"{}\"\nduck_db = {:?}\nduck_release_ms = {:?}\n", d.key, d.db, d.release_ms);
         }
@@ -573,6 +593,8 @@ pub struct Opts {
     /// Write stems, recipe and grid; do not run sdsp-chain.
     pub dry: bool,
     pub chain: Option<PathBuf>,
+    /// Tracks silent through the whole cut (an instrumental: the vocals).
+    pub mute: Vec<String>,
 }
 
 pub struct Report {
@@ -614,7 +636,9 @@ pub fn run(o: &Opts) -> Result<Report> {
     // mutes resolve to track ids up front, so a typo fails before any audio work
     let mut muted: Vec<Vec<String>> = vec![];
     for e in &edits {
-        muted.push(e.mute.iter().map(|m| p.track(m).map(|t| t.id.clone())).collect::<Result<_>>()?);
+        let mut m: Vec<String> = e.mute.iter().chain(&o.mute).map(|m| p.track(m).map(|t| t.id.clone())).collect::<Result<_>>()?;
+        m.dedup();
+        muted.push(m);
     }
     let mut mix = o.mix.clone();
     for d in &mut mix.ducks {
@@ -631,7 +655,25 @@ pub fn run(o: &Opts) -> Result<Report> {
         let cut = splice(&chans, sr as f64, &lay, &gains, xfade);
         let dst = stem_dir.join(format!("{}.wav", t.id));
         write_wav(&dst, &cut, sr)?;
-        stems.push((t.id.clone(), dst.canonicalize()?));
+        stems.push((t.id.clone(), dst.canonicalize()?, 0.0));
+    }
+    // added parts are already in the cut's time: fitted to its length, not cut
+    let frames = (length_s * sr as f64).round() as usize;
+    for a in &mix.adds {
+        let (mut chans, asr) = read_wav(&a.wav)?;
+        if asr != sr {
+            bail!("{}: {asr} Hz, the stems {sr} Hz", a.wav.display());
+        }
+        let id = format!("add-{}", slug(a.wav.file_stem().and_then(|s| s.to_str()).unwrap_or("part")));
+        if stems.iter().any(|(s, _, _)| *s == id) {
+            bail!("two added parts named {id}");
+        }
+        for c in &mut chans {
+            c.resize(frames, 0.0);
+        }
+        let dst = stem_dir.join(format!("{id}.wav"));
+        write_wav(&dst, &chans, sr)?;
+        stems.push((id, dst.canonicalize()?, a.gain_db));
     }
     let out_abs = std::fs::canonicalize(&o.out)?;
     let mix_wav = out_abs.join("mix.wav");

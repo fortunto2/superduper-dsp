@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use anyhow::{anyhow, bail, Result};
 
 const HELP: &str = "soundtrack-restem <project.rpp> (--edits \"…\" | --length S | both) --out DIR
-    [--duck track:key[:dB[:release ms]]]… [--headroom dB] [--limit-in dB] [--ceiling dB]
+    [--duck track:key[:dB[:release ms]]]… [--add part.wav[:dB]]… [--mute tracks] [--headroom dB] [--limit-in dB] [--ceiling dB]
     [--drive X] [--sat-mix X] [--xfade-ms 4] [--fps 24] [--dry]
 
   The stems are the ones REAPER rendered beside the project (RENDER_PATTERN-NNN.wav).
@@ -18,6 +18,8 @@ const HELP: &str = "soundtrack-restem <project.rpp> (--edits \"…\" | --length 
   --length  target seconds: checks the edit list (half a bar), or builds one by
             repeating / cutting whole phrases at the song's middle
   --duck    a track ducks under another: \"7:12:5:110\" (sub under kick, 5 dB, 110 ms)
+  --mute    tracks silent through the whole cut: \"1,18\" makes the instrumental
+  --add     a part already in the cut's time, mixed at the headroom plus dB before the master
   Writes DIR/stems/*.wav, DIR/mix.toml, DIR/mix.wav, DIR/grid.json, DIR/grid.otio.";
 
 fn main() {
@@ -44,6 +46,7 @@ fn real_main() -> Result<()> {
         fps: 24.0,
         dry: false,
         chain: None,
+        mute: vec![],
     };
     let mut out = None;
     let mut it = args.into_iter();
@@ -55,6 +58,8 @@ fn real_main() -> Result<()> {
             "--length" => o.length = Some(num(val()?)?),
             "--out" => out = Some(PathBuf::from(val()?)),
             "--duck" => o.mix.ducks.push(restem::parse_duck(&val()?)?),
+            "--mute" => o.mute.extend(val()?.split([',', ' ']).filter(|x| !x.is_empty()).map(String::from)),
+            "--add" => o.mix.adds.push(restem::parse_add(&val()?)?),
             "--headroom" => o.mix.headroom_db = num(val()?)?,
             "--limit-in" => o.mix.limit_in_db = num(val()?)?,
             "--ceiling" => o.mix.ceiling_db = num(val()?)?,

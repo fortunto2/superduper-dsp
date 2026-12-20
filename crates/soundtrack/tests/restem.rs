@@ -97,6 +97,7 @@ fn splice_keeps_samples_and_sums_fades_to_one() {
 #[test]
 fn dry_run_writes_stems_recipe_and_grid() {
     let d = fixture_dir("run");
+    restem::write_wav(&d.join("part.wav"), &[vec![0.25; 5_000], vec![0.25; 5_000]], SR).unwrap();
     let o = restem::Opts {
         project: d.join("song.RPP"),
         edits: Some("intro=0-4; again=0-4 mute vocal; rest=4-end".into()),
@@ -104,15 +105,20 @@ fn dry_run_writes_stems_recipe_and_grid() {
         out: d.join("out"),
         mix: restem::Mix {
             ducks: vec![restem::parse_duck("sub bass:3:6").unwrap()],
+            adds: vec![restem::parse_add(&format!("{}:4.5", d.join("part.wav").display())).unwrap()],
             ..Default::default()
         },
         xfade_ms: 4.0,
         fps: 24.0,
         dry: true,
         chain: None,
+        mute: vec![],
     };
     let r = restem::run(&o).unwrap();
     assert_eq!(r.length_s, 28.0);
+    let (part, _) = restem::read_wav(&d.join("out/stems/add-part.wav")).unwrap();
+    assert_eq!(part[0].len(), 28_000, "an added part is fitted to the cut, not cut");
+    assert_eq!((part[0][4_999], part[0][5_000]), (0.25, 0.0));
     let (voc, sr) = restem::read_wav(&d.join("out/stems/001-vocal.wav")).unwrap();
     assert_eq!((sr, voc[0].len()), (SR, 28_000));
     assert_eq!(voc[0][12_000], 0.0, "vocal muted in the repeat");
@@ -124,7 +130,9 @@ fn dry_run_writes_stems_recipe_and_grid() {
     assert!(toml.contains("duck_from = \"003-track\"\nduck_db = 6.0"));
     assert!(toml.contains("plugin = \"limiter\""));
     let v: toml::Value = toml::from_str(&toml).unwrap();
-    assert_eq!(v["track"].as_array().unwrap().len(), 3);
+    let tracks = v["track"].as_array().unwrap();
+    assert_eq!(tracks.len(), 4);
+    assert_eq!(tracks[3]["gain_db"].as_float(), Some(-8.0 + 4.5), "headroom plus the part's own gain");
     // the grid: a bar every 2 s, a section per edit, a splice hit at each join
     let g = &r.grid;
     assert_eq!(g.length_bars, 14);
@@ -152,10 +160,33 @@ fn a_length_the_edits_miss_fails_before_any_audio() {
         fps: 24.0,
         dry: true,
         chain: None,
+        mute: vec![],
     };
     let e = restem::run(&o).err().expect("20 s of edits for a 30 s target");
     assert!(e.to_string().contains("target"), "{e}");
     assert!(!d.join("out/stems").exists());
     let bad = restem::Opts { edits: Some("0-4 mute nobody".into()), length: None, ..o };
     assert!(restem::run(&bad).is_err());
+}
+
+#[test]
+fn global_mute_makes_the_instrumental() {
+    let d = fixture_dir("mute");
+    let o = restem::Opts {
+        project: d.join("song.RPP"),
+        edits: Some("0-4; 4-end".into()),
+        length: None,
+        out: d.join("out"),
+        mix: restem::Mix::default(),
+        xfade_ms: 4.0,
+        fps: 24.0,
+        dry: true,
+        chain: None,
+        mute: vec!["vocal".into()],
+    };
+    restem::run(&o).unwrap();
+    let (voc, _) = restem::read_wav(&d.join("out/stems/001-vocal.wav")).unwrap();
+    assert!(voc[0].iter().all(|&v| v == 0.0));
+    let (sub, _) = restem::read_wav(&d.join("out/stems/002-sub-bass.wav")).unwrap();
+    assert_eq!(sub[0][10_000], 0.5);
 }

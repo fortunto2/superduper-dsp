@@ -1,6 +1,6 @@
 # SuperDuper DSP
 
-Open-source CLAP plugin suite — 31 focused effects and synths written in
+Open-source CLAP plugin suite — 37 focused effects and synths written in
 Rust. Full vocal chain (de-esser + plosive + hum + de-click + Sub-Mode
 for 2-band setups), four original synths (wavetable bass, jaw-harp
 physical model, drum machine, polyphonic sampler), Mobius-style live
@@ -69,7 +69,9 @@ click the name to read.
 | [**Formant**](effects/superduper-formant/README.md) | formant filter / articulator | Three vocal-tract resonances (F1/F2/F3) imposed on any sound — a *mouth* for your drone. Articulated three ways (**Mode**): **Manual** (IPA vowel pad — F2 across, F1 down; also automatable and gesture-CC driven), **Follow** (a formant tracker reads the vowels out of a voice on the `Voice` sidechain and imposes them on the input), **Motion** (a trajectory walks the pad by itself — free or host-synced, `Stereo` runs L/R anti-phase). Unlike a vocoder it models the mechanism, so it articulates with **nobody singing** — and when the singing stops the tracker gates and the **last vowel freezes**, handing a sung phrase over to the instrument. Width / Shift / Glide / Drive / Mix / Output. Presets: 5 vowels, Bashkir Kubyz, Voice → Kubyz, Talking Drone, Wah in Time, Wide Mouth, Growl. |
 | [**Granular**](effects/superduper-granular/README.md) | granular cloud / texture | Chops the incoming audio into hundreds of short windowed grains and reassembles them as a living texture — our Emergence. Per-grain pitch, pan, direction and window (Hann / Tukey / Perc); Density × Size sets the overlap (level-compensated by √overlap). **Freeze** stops the capture so the cloud chews the last seconds forever — sing one note, freeze it, get an endless pad (map it to a sustain pedal, CC 64). **Feedback** granulates its own output. **Sync** locks the spawn rate to the host grid for beat-repeat stutter. Presets: Freeze Pad, Voice Cloud, Shimmer +12, Sub Drone −12, Pointillist, Grid Stutter, Reverse Wash, Smear, Texture Bloom. |
 | [**Stretch**](effects/superduper-stretch/README.md) | extreme time-stretch / ambient | PaulStretch, live: long-window FFT, magnitudes kept, **phases randomised**, overlap-added at a bigger hop than they were read with — which is why 20× sounds glassy instead of metallic. **Tonal** blends the phase back toward the original, covering everything from a plain slow-down to a full wash. **Window** (85 ms…1.37 s) is the "how smeared" control; **Smooth** blurs timbre, **Pitch** shifts the spectrum ±24 st. **Freeze** circles the last Length seconds forever. Reports zero latency by design. Presets: Paulstretch Classic, Freeze Pad, Voice → Pad, Slow Motion, Glacier, Octave Wash, Sub Bed. |
-| [**Denoise**](effects/superduper-denoise/README.md) *(planned)* | noise / breath suppression | Stub for RNNoise / nnnoiseless port — coming in a future release. |
+| [**Denoise**](effects/superduper-denoise/README.md) | noise / room removal | Three modes on one latency: Spectral (STFT gating on an adaptive floor, or a Learned noise profile that keeps held tones), Dereverb (late-reverb subtraction with an RT60 knob), Neural (RNNoise, pure Rust, 48 kHz). Learned profile saved with the project. |
+| **Tune** | autotune / pitch correction | Snap to a key and scale, to notes played on MIDI, or to the pitch of a sidechain voice. Retune 0 ms = hard tune, higher = natural glide; formant kept. Auto engine: PSOLA on voiced material, phase vocoder on smooth or breathy material. |
+| **Audio2MIDI** | audio to MIDI | Play or sing into it and get MIDI notes out (local Basic Pitch port); notes are saved as `.mid` and published to agents. |
 
 ### Instruments
 
@@ -83,14 +85,18 @@ click the name to read.
 | [**Sampler**](effects/superduper-sampler/README.md) | polyphonic WAV player | Recursive sample folder scan + Pack picker, per-voice SVF filter, Reverse, Velocity→Amp/Cutoff, YIN pitch detection. |
 | **Piano** | SFZ multisample player | Any SFZ pack dropped into `~/Music/SFZ/` (Salamander Grand by default): velocity layers, sustain pedal, release samples, keyswitches. Matches sfizz within 0.3 dB. |
 
-All twenty-three share:
+All 37 share:
 
 - **Sidechain ports** wherever it makes sense (Reverb, Supermass, Delay,
   Saturator, Compressor). Classic use case — route plugin on an aux/send,
   feed dry vocal into the Sidechain port, plugin wet ducks under vocal
   phrases for a clear, modern mix.
-- **Custom egui GUI** with shared retro-phosphor theme, monospace
-  layout, ASCII section headers, and factory presets.
+- **One design** on every window: knobs with live readouts, a live
+  display per plugin, dark and daylight themes; 33 of them carry the
+  shared preset bar (search, categories, favourites, user presets as
+  files, A/B, undo/redo, Init), while Wave, Kubyz, Drum and Spectrum keep
+  their own preset rows. Windows follow the host's size and open inside
+  a laptop screen.
 - **`[bNNNNN]` build-number suffix** in the display name so you always
   know which build is loaded.
 - **Three formats** — CLAP (REAPER, Bitwig, Studio One, FL Studio,
@@ -250,13 +256,13 @@ synth-core/           — shared DSP blocks (Biquad, DelayLine, Ducker,
                         measurement) + GUI helpers (theme, section, param_row,
                         learn_param_row_g, MidiLearnState, LiveScope,
                         AbSnapshot, top_bar, ab_init_bar, presets)
-effects/superduper-*/ — 17 plugins (11 effects + 6 instruments)
+effects/superduper-*/ — 37 plugins (30 effects + 7 instruments)
 cmake/                — plugin_list.cmake (VST3/AU build manifest)
 CMakeLists.txt        — drives the clap-wrapper VST3/AU build
 Makefile              — single entry point: `make all` / `make wave` / `make test`
 scripts/
-  build_*_bundle.sh   — per-plugin .clap packagers
-  build_all_bundles.sh — all 17 in one shot
+  build_plugin_bundle.sh — build + install any plugin by name (`--all` for every one)
+  build_all_bundles.sh — every plugin in cmake/plugin_list.cmake
   build_release.sh    — versioned signed release zips
   build_wrappers.sh   — VST3 + AU wrappers via clap-wrapper (macOS)
 tools/sdsp-runner/    — standalone CLAP host (effects only, file → cpal)

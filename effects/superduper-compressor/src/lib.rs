@@ -334,15 +334,7 @@ impl<'a> clack_plugin::plugin::PluginMainThread<'a, PluginShared> for PluginMain
 
 pub struct PluginAudioProcessor<'a> {
     shared: &'a PluginShared,
-    detector: detector::Detector,
-    /// HPF on the **raw signed** sidechain audio so low-end (kick / boomy
-    /// fundamentals) doesn't pump the comp. One state per channel; the
-    /// filter has to sit BEFORE rectification — applying it to `|x|`
-    /// only subtracts the DC mean of the rectifier output and crushes
-    /// the detected envelope by 6-10 dB on broadband music (see
-    /// `tests/sc_hpf_repro.rs`).
-    sc_hpf_state_l: f32,
-    sc_hpf_state_r: f32,
+    reduction: Reduction,
     /// Lookahead buffers — main signal is delayed so we can react before
     /// the transient hits the gain stage. 2 ms typical.
     look_l: DelayLine,
@@ -371,17 +363,6 @@ pub struct PluginAudioProcessor<'a> {
     smooth_link: SmoothedParam,
     /// Used by the GUI meter — peak-hold smoothing so the bar doesn't flicker.
     meter_smooth: f32,
-    /// Slow envelope tracking how sustained the current compression is.
-    /// Drives the program-dependent release multiplier.
-    sustained_gr_env: f32,
-    /// Hold-stage state — when the static curve says "release allowed"
-    /// (input below threshold), we freeze the previous GR for this many
-    /// remaining samples before letting the detector envelope cool down.
-    hold_remaining_samples: f32,
-    /// Latched GR value used while `hold_remaining_samples > 0`. Sample-
-    /// accurate latch on the per-sample compressor output, not an extra
-    /// smoothed value.
-    hold_gr_db: f32,
     /// Running scope accumulator — collects peak input / peak output / max
     /// GR across SCOPE_HOP samples then emits one scope frame.
     scope_acc_in: f32,
@@ -470,9 +451,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
         Ok(Self {
             shared,
-            detector: detector::Detector::default(),
-            sc_hpf_state_l: 0.0,
-            sc_hpf_state_r: 0.0,
+            reduction: Reduction::default(),
             look_l: DelayLine::new(cap),
             look_r: DelayLine::new(cap),
             lookahead_samples: initial_look_samples,
@@ -494,7 +473,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             smooth_ceiling: SmoothedParam::new(load(P_CEILING)),
             smooth_link: SmoothedParam::new(load(P_LINK)),
             meter_smooth: 0.0,
-            sustained_gr_env: 0.0,
             scope_acc_in: 0.0,
             scope_acc_out: 0.0,
             scope_acc_gr: 0.0,
@@ -508,8 +486,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             peak_gain: GainSmoother::default(),
             peak_delay_l: LatencyDelay::new(LIM_DELAY),
             peak_delay_r: LatencyDelay::new(LIM_DELAY),
-            hold_remaining_samples: 0.0,
-            hold_gr_db: 0.0,
             sample_rate: sr,
             blk_gr_rms: 0.0,
             blk_gr_peak: 0.0,
@@ -522,9 +498,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
     /// Transport jump / host reset: drop the delayed audio and every
     /// envelope, or the next block plays up to 15 ms of the old position.
     fn reset(&mut self) {
-        self.detector = detector::Detector::default();
-        self.sc_hpf_state_l = 0.0;
-        self.sc_hpf_state_r = 0.0;
+        self.reduction = Reduction::default();
         self.look_l.clear();
         self.look_r.clear();
         self.os1_l = Oversampler2x::default();
@@ -536,9 +510,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         self.peak_gain = GainSmoother::default();
         self.peak_delay_l.reset();
         self.peak_delay_r.reset();
-        self.hold_remaining_samples = 0.0;
-        self.hold_gr_db = 0.0;
-        self.sustained_gr_env = 0.0;
         self.meter_smooth = 0.0;
     }
 
@@ -675,18 +646,25 @@ impl PluginAudioProcessor<'_> {
         let load = |i: usize| self.shared.params[i].load(Ordering::Relaxed);
         let key_db = detector::key_level_db(&self.shared.scope, load(P_KEY_LO), load(P_KEY_HI));
         self.shared.key_level_db.store(key_db, Ordering::Relaxed);
-        let dual = load(P_DETECTOR) >= 0.5;
-        // The key is a band RMS. Classic's detector is peak-ish, so the key is
-        // lifted by a sine's crest to read on its scale; Dual's RMS stage
-        // squares it and wants the RMS as is (+3 dB there ducked early).
-        let crest = if dual { 0.0 } else { detector::KEY_CREST_DB };
-        DualBlock {
-            dual,
+        let mut d = DualBlock::from_params(self.shared);
+        // Bus key levels are RMS. Classic expects peak, Dual expects RMS.
+        let crest = if d.dual { 0.0 } else { detector::KEY_CREST_DB };
+        d.key_amt = load(P_KEY).clamp(0.0, 1.0);
+        d.key_lin = 10f32.powf((key_db + crest) / 20.0);
+        d
+    }
+}
+
+impl DualBlock {
+    fn from_params(params: &SharedParamsInner) -> Self {
+        let load = |i: usize| params.params[i].load(Ordering::Relaxed);
+        Self {
+            dual: load(P_DETECTOR) >= 0.5,
             crest_db: load(P_PEAK_CREST).max(0.0),
             release_peak_ms: load(P_RELEASE_PEAK).max(1.0),
             release_rms_ms: load(P_RELEASE_RMS).max(1.0),
-            key_amt: load(P_KEY).clamp(0.0, 1.0),
-            key_lin: 10f32.powf((key_db + crest) / 20.0),
+            key_amt: 0.0,
+            key_lin: 0.0,
         }
     }
 }
@@ -735,7 +713,7 @@ fn process_stereo_block(
         let threshold = p.smooth_threshold.step(threshold_target, sr);
         let ratio = p.smooth_ratio.step(ratio_target, sr);
         let attack = p.smooth_attack.step(attack_target, sr);
-        let mut release = p.smooth_release.step(release_target, sr);
+        let release = p.smooth_release.step(release_target, sr);
         let knee = p.smooth_knee.step(knee_target, sr);
         let makeup = p.smooth_makeup.step(makeup_target, sr);
         let mix = p.smooth_mix.step(mix_target, sr);
@@ -746,40 +724,20 @@ fn process_stereo_block(
         let look_samples = 1.0 + (sr * 0.001 * lookahead_ms).min(look_max_samples);
         p.lookahead_samples = look_samples;
 
-        let mut release_rms = d.release_rms_ms;
-        if auto_rel {
-            let stretch = 1.0 + 3.0 * p.sustained_gr_env.min(1.0);
-            release *= stretch;
-            release_rms *= stretch;
-        }
-
-        let sc = detector_input(p, i, dry_l, dry_r, sc_present, sc_hpf_freq, link, sr);
-        let sc = detector::blend_key(sc, d.key_lin, d.key_amt);
-        let cfg = detector::DetCfg {
-            threshold, ratio, knee, curve, attack_ms: attack, release_ms: release,
-            dual: d.dual, crest_db: d.crest_db,
-            release_peak_ms: d.release_peak_ms, release_rms_ms: release_rms,
+        let key = if sc_present {
+            (
+                finite_or_zero(p.sc.l.get(i).copied().unwrap_or(0.0)),
+                finite_or_zero(p.sc.r.get(i).copied().unwrap_or(0.0)),
+            )
+        } else {
+            (dry_l, dry_r)
         };
-        let det = p.detector.process(sc, &cfg, sr);
+        let det = p.reduction.process(key, sr, sc_hpf_freq, link, threshold, ratio,
+            knee, curve, attack, release, auto_rel, d, range_target, hold_target);
         p.blk_gr_rms = p.blk_gr_rms.min(det.rms_gr_db);
         p.blk_gr_peak = p.blk_gr_peak.min(det.peak_gr_db);
-        let mut gr_db = det.gr_db;
-
-        // Range — hard floor on GR. Single source of the rule (incl. the
-        // 0.05 dB deadband): synth_core::dsp_blocks::apply_range.
-        gr_db = superduper_synth_core::dsp_blocks::apply_range(gr_db, range_target);
-
-        gr_db = apply_hold(p, gr_db, hold_target, sr);
-
+        let gr_db = det.gr_db;
         if gr_db < *max_gr_db { *max_gr_db = gr_db; }
-
-        let gr_norm = (-gr_db / 6.0).clamp(0.0, 1.0);
-        let coef = if gr_norm > p.sustained_gr_env {
-            (-1.0 / (0.3 * sr)).exp()
-        } else {
-            (-1.0 / (0.6 * sr)).exp()
-        };
-        p.sustained_gr_env = gr_norm + (p.sustained_gr_env - gr_norm) * coef;
 
         let gain_lin = 10f32.powf((gr_db + makeup) / 20.0);
 
@@ -853,6 +811,83 @@ fn process_stereo_block(
 #[inline]
 fn finite_or_zero(x: f32) -> f32 { if x.is_finite() { x } else { 0.0 } }
 
+/// Stateful gain computer shared by live processing and offline key metering.
+#[derive(Default)]
+pub struct Reduction {
+    detector: detector::Detector,
+    /// HPF on the **raw signed** sidechain audio so low-end (kick / boomy
+    /// fundamentals) doesn't pump the comp. One state per channel; the
+    /// filter has to sit BEFORE rectification — applying it to `|x|`
+    /// only subtracts the DC mean of the rectifier output and crushes
+    /// the detected envelope by 6-10 dB on broadband music (see
+    /// `tests/sc_hpf_repro.rs`).
+    sc_hpf_state_l: f32,
+    sc_hpf_state_r: f32,
+    /// Slow envelope tracking how sustained the current compression is.
+    /// Drives the program-dependent release multiplier.
+    sustained_gr_env: f32,
+    /// Hold-stage state — when the static curve says "release allowed"
+    /// (input below threshold), we freeze the previous GR for this many
+    /// remaining samples before letting the detector envelope cool down.
+    hold_remaining_samples: f32,
+    /// Latched GR value used while `hold_remaining_samples > 0`. Sample-
+    /// accurate latch on the per-sample compressor output, not an extra
+    /// smoothed value.
+    hold_gr_db: f32,
+}
+
+impl Reduction {
+    /// Meter a routed audio key at the current control values (no bus blend).
+    pub fn keyed(&mut self, key: (f32, f32), sr: f32, params: &SharedParamsInner) -> detector::DetOut {
+        let load = |i: usize| params.params[i].load(Ordering::Relaxed);
+        let d = DualBlock::from_params(params);
+        self.process(key, sr, sc_hpf_hz(load(P_SC_HPF).round() as u32), load(P_LINK),
+            load(P_THRESHOLD), load(P_RATIO), load(P_KNEE),
+            CompressorCurve::from_index(load(P_CURVE).round() as u32),
+            load(P_ATTACK), load(P_RELEASE), load(P_AUTO_REL) > 0.5, d, load(P_RANGE), load(P_HOLD))
+    }
+
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn process(&mut self, key: (f32, f32), sr: f32, sc_hpf_freq: Option<f32>, link: f32,
+        threshold: f32, ratio: f32, knee: f32, curve: CompressorCurve, attack: f32,
+        mut release: f32, auto_rel: bool, d: DualBlock, range_target: f32, hold_target: f32,
+    ) -> detector::DetOut {
+        let mut release_rms = d.release_rms_ms;
+        if auto_rel {
+            let stretch = 1.0 + 3.0 * self.sustained_gr_env.min(1.0);
+            release *= stretch;
+            release_rms *= stretch;
+        }
+
+        let sc = detector_input(self, key, sc_hpf_freq, link, sr);
+        let sc = detector::blend_key(sc, d.key_lin, d.key_amt);
+        let cfg = detector::DetCfg {
+            threshold, ratio, knee, curve, attack_ms: attack, release_ms: release,
+            dual: d.dual, crest_db: d.crest_db,
+            release_peak_ms: d.release_peak_ms, release_rms_ms: release_rms,
+        };
+        let det = self.detector.process(sc, &cfg, sr);
+        let mut gr_db = det.gr_db;
+
+        // Range — hard floor on GR. Single source of the rule (incl. the
+        // 0.05 dB deadband): synth_core::dsp_blocks::apply_range.
+        gr_db = superduper_synth_core::dsp_blocks::apply_range(gr_db, range_target);
+
+        gr_db = apply_hold(self, gr_db, hold_target, sr);
+
+        let gr_norm = (-gr_db / 6.0).clamp(0.0, 1.0);
+        let coef = if gr_norm > self.sustained_gr_env {
+            (-1.0 / (0.3 * sr)).exp()
+        } else {
+            (-1.0 / (0.6 * sr)).exp()
+        };
+        self.sustained_gr_env = gr_norm + (self.sustained_gr_env - gr_norm) * coef;
+
+        detector::DetOut { gr_db, ..det }
+    }
+}
+
 /// Hold stage on the per-sample GR. Returns the GR to apply.
 ///
 /// A peak hold on the reduction: whenever the detector asks for at least as
@@ -865,7 +900,7 @@ fn finite_or_zero(x: f32) -> f32 { if x.is_finite() { x } else { 0.0 } }
 /// deadband of the latch, i.e. on the sample after arming — Hold never held
 /// (review 2026-12-02). Pinned by tests/review_fixes.rs::hold_*.
 #[inline]
-fn apply_hold(p: &mut PluginAudioProcessor<'_>, gr_db: f32, hold_target: f32, sr: f32) -> f32 {
+fn apply_hold(p: &mut Reduction, gr_db: f32, hold_target: f32, sr: f32) -> f32 {
     if hold_target <= 0.05 {
         p.hold_gr_db = gr_db;
         p.hold_remaining_samples = 0.0;
@@ -887,22 +922,11 @@ fn apply_hold(p: &mut PluginAudioProcessor<'_>, gr_db: f32, hold_target: f32, sr
     gr_db.min(p.hold_gr_db)
 }
 
-/// The detector's input for sample `i`: sidechain port (when routed) or the
-/// dry signal, SC HPF on the signed audio, then rectified and stereo-linked.
-#[allow(clippy::too_many_arguments)]
 #[inline]
 fn detector_input(
-    p: &mut PluginAudioProcessor<'_>, i: usize, dry_l: f32, dry_r: f32,
-    sc_present: bool, sc_hpf_freq: Option<f32>, link: f32, sr: f32,
+    p: &mut Reduction, (mut key_l, mut key_r): (f32, f32),
+    sc_hpf_freq: Option<f32>, link: f32, sr: f32,
 ) -> f32 {
-    let (mut key_l, mut key_r) = if sc_present {
-        (
-            finite_or_zero(p.sc.l.get(i).copied().unwrap_or(0.0)),
-            finite_or_zero(p.sc.r.get(i).copied().unwrap_or(0.0)),
-        )
-    } else {
-        (dry_l, dry_r)
-    };
     // SC HPF on raw signed audio — see sc_hpf_repro.rs for the
     // rationale (must precede rectification or it crushes detection).
     if let Some(hp_hz) = sc_hpf_freq {

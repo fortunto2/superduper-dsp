@@ -11,6 +11,13 @@
 | Windows x64 | [SuperDuperDSP-windows-x64-Setup.exe](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-windows-x64-Setup.exe) | CLAP + VST3 into `C:\Program Files\Common Files\` |
 | Linux x64 | [SuperDuperDSP-linux-x64.tar.gz](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-linux-x64.tar.gz) | unpack, run `./install.sh`: CLAP into `~/.clap`, VST3 into `~/.vst3` (`--clap` for CLAP only, `--uninstall` to remove) |
 
+From a terminal:
+
+```bash
+brew install --cask fortunto2/tap/superduper-dsp      # macOS: the same .pkg; brew uninstall removes it
+curl -fsSL https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/installer/linux/install.sh | bash   # Linux: latest release; add `-s -- --clap` for CLAP only
+```
+
 Then rescan plugins in your DAW. The rest of this page is the manual route
 (per-plugin zips) and troubleshooting.
 
@@ -140,7 +147,7 @@ C:\Program Files\Common Files\CLAP\          (all users, needs admin)
 
 ## Linux
 
-Use the tarball above: `tar xzf SuperDuperDSP-linux-x64.tar.gz && cd SuperDuperDSP-*-linux-x64 && ./install.sh`.
+Use the one-line `curl … | bash` above, or the tarball: `tar xzf SuperDuperDSP-linux-x64.tar.gz && cd SuperDuperDSP-*-linux-x64 && ./install.sh`.
 By hand: copy `clap/*.clap` into `~/.clap/` and `vst3/*.vst3` into `~/.vst3/`.
 The VST3 wrappers load the matching `.clap`, so install both.
 
@@ -158,8 +165,11 @@ rm -rf ~/Library/Audio/Plug-Ins/Components/SuperDuper*.component
 del "C:\Program Files\Common Files\CLAP\SuperDuper*.clap"
 rmdir /s "C:\Program Files\Common Files\VST3\SuperDuper*.vst3"   (or uninstall from Settings → Apps)
 
+# Homebrew (macOS)
+brew uninstall --cask superduper-dsp
+
 # Linux
-./install.sh --uninstall
+curl -fsSL https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/installer/linux/install.sh | bash -s -- --uninstall
 ```
 
 Then rescan in your DAW.

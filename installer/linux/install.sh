@@ -4,10 +4,23 @@
 #   ./install.sh            CLAP + VST3
 #   ./install.sh --clap     CLAP only
 #   ./install.sh --uninstall
+# Without the unpacked release next to it (run as
+#   curl -fsSL https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/installer/linux/install.sh | bash
+# ) it downloads the latest Linux release into a temp folder and installs from there.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+here="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null; pwd)"
 clap_dir="${CLAP_DIR:-$HOME/.clap}"
 vst3_dir="${VST3_DIR:-$HOME/.vst3}"
+
+if [[ "${1:-}" != "--uninstall" && ! -d "$here/clap" ]]; then
+    url="https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-linux-x64.tar.gz"
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "${tmp:?}"' EXIT
+    echo "Downloading $url"
+    curl -fL --progress-bar "$url" | tar xz -C "$tmp"
+    bash "$tmp"/SuperDuperDSP-*-linux-x64/install.sh "$@"
+    exit 0
+fi
 
 if [[ "${1:-}" == "--uninstall" ]]; then
     rm -rf "$clap_dir"/SuperDuper*.clap "$vst3_dir"/SuperDuper*.vst3

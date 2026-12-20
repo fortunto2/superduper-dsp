@@ -130,7 +130,14 @@ All 37 share:
 | Windows x64 | [SuperDuperDSP-windows-x64-Setup.exe](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-windows-x64-Setup.exe) | CLAP, VST3 |
 | Linux x64 | [SuperDuperDSP-linux-x64.tar.gz](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-linux-x64.tar.gz), then `./install.sh` | CLAP, VST3 |
 
-Run it, then rescan plugins in your DAW. Per-plugin zips, checksums and the
+From a terminal instead:
+
+```bash
+brew install --cask fortunto2/tap/superduper-dsp      # macOS
+curl -fsSL https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/installer/linux/install.sh | bash   # Linux, into ~/.clap and ~/.vst3
+```
+
+Then rescan plugins in your DAW. Per-plugin zips, checksums and the
 macOS Gatekeeper note: [INSTALL.md](INSTALL.md).
 
 ### Vocal-send-ducked pattern

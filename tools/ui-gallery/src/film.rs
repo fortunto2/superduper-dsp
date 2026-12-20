@@ -112,7 +112,7 @@ pub(super) const WINDOWS: &[(&str, Factory)] = &[
     plugin!("formant", superduper_formant, |s| d::apply_preset_idx(s, 1); analyze formant),
     plugin!("granular", superduper_granular, crate::shots::granular),
     plugin!("harmonic", superduper_harmonic; crate::shots::harmonic),
-    plugin!("kubyz", superduper_kubyz, |s| d::apply_preset_idx(s, 1), d::apply_preset_idx),
+    plugin!("kubyz", superduper_kubyz, |s| d::apply_preset_idx(s, 1), d::apply_preset_idx; analyze kubyz_mouth),
     ("limiter", limiter),
     plugin!("lineq", superduper_lineq),
     plugin!("looper", superduper_looper, crate::shots::looper),
@@ -156,6 +156,17 @@ fn formant(shared: superduper_formant::SharedParams) -> Analyze {
         let mut out = vec![0.0; dry.len()];
         fx.process_stereo(dry, dry, &mut out, &mut [], key, key, &shared.dsp_params());
         shared.publish_activity(&fx);
+    })
+}
+
+/// The mouth's trajectory phase, advanced at Mouth Rate as the audio thread does: the vowel pad's
+/// cursor runs its circle or figure eight on film (it stood still: nothing advanced the phase).
+fn kubyz_mouth(shared: superduper_kubyz::SharedParams) -> Analyze {
+    Box::new(move |dry, _| {
+        let sr = RATE.load(Ordering::Relaxed) as f32;
+        let rate = shared.params[superduper_kubyz::P_MOUTH_RATE].load(Ordering::Relaxed);
+        let phase = shared.mouth_phase.load(Ordering::Relaxed) + rate * dry.len() as f32 / sr;
+        shared.mouth_phase.store(phase.fract(), Ordering::Relaxed);
     })
 }
 
@@ -471,6 +482,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let (set, push, tick, style) = (w.set, w.push, w.tick, w.style);
     let mut analyze = w.analyze.filter(|_| match plugin.as_str() {
         "vocoder" => dry.is_some(),
+        "kubyz" => true, // its "analysis" is the mouth's phase, no key needed
         _ => key.is_some(),
     });
     let mut main_block = Vec::new();

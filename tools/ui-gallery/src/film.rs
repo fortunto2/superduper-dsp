@@ -77,7 +77,7 @@ pub(super) const WINDOWS: &[(&str, Factory)] = &[
     plugin!("granular", superduper_granular, crate::shots::granular),
     plugin!("harmonic", superduper_harmonic; crate::shots::harmonic),
     plugin!("kubyz", superduper_kubyz, |s| d::apply_preset_idx(s, 1)),
-    plugin!("limiter", superduper_limiter; crate::shots::limiter),
+    ("limiter", limiter),
     plugin!("lineq", superduper_lineq),
     plugin!("looper", superduper_looper, crate::shots::looper),
     plugin!("midside", superduper_midside),
@@ -203,6 +203,65 @@ fn compressor(demo: bool) -> Window {
     }
 }
 
+/// The sample rate of the render being filmed: a meter that integrates over time (the limiter's
+/// BS.1770 loudness) has to know it, and the window is built before the render is read.
+static RATE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(48_000);
+
+/// The limiter's readouts come from its processor (BS.1770 loudness and true peak of the output,
+/// the gain it takes, the headroom left). Off a render the film measures them itself: loudness and
+/// true peak of the render as it plays, the gain reduction as the ratio of the output's envelope to
+/// the input's (10 ms) less the input gain, never above 0 dB, and the headroom from the output's peak
+/// to the ceiling, each published every 100 ms as the plugin does.
+fn limiter(demo: bool) -> Window {
+    use std::cell::RefCell;
+    use superduper_limiter as d;
+    use superduper_synth_core::loudness::{LoudnessMeter, TruePeakDetector};
+    let shared = d::PluginShared::new().shared_handle();
+    if demo {
+        d::presets::apply(&shared, &d::presets::PRESETS[1]);
+        shared.active_preset.store(1, Ordering::Relaxed);
+        crate::shots::limiter(&shared);
+    }
+    let (s1, s2) = (shared.clone(), shared.clone());
+    let mut gui = d::gui::Headless::new(shared);
+    let sr = RATE.load(Ordering::Relaxed) as f32;
+    let hop = (sr * 0.1) as usize;
+    let k = (-1.0f32 / (0.010 * sr)).exp();
+    let db = |x: f32| 20.0 * x.max(1e-7).log10();
+    // meter, true peak, envelope in, envelope out, deepest GR this hop, peak out this hop, samples
+    let acc = RefCell::new((LoudnessMeter::new(sr), TruePeakDetector::new(), 0f32, 0f32, 0f32, 0f32, 0usize));
+    Window {
+        defs: d::PARAMS,
+        set: Box::new(move |i, v| s1.params[i].store(v, Ordering::Relaxed)),
+        push: Box::new(move |wet, dry| {
+            let mut a = acc.borrow_mut();
+            a.0.process_mono(wet);
+            a.1.process_mono(wet);
+            a.2 = dry.abs().max(a.2 * k);
+            a.3 = wet.abs().max(a.3 * k);
+            let input = s2.params[d::P_INPUT].load(Ordering::Relaxed);
+            let gr = if a.2 > 1e-4 { (db(a.3) - db(a.2) - input).min(0.0) } else { 0.0 };
+            a.4 = a.4.min(gr);
+            a.5 = a.5.max(wet.abs());
+            a.6 += 1;
+            s2.scope.push(wet);
+            if a.6 >= hop {
+                let ceiling = s2.params[d::P_CEILING].load(Ordering::Relaxed);
+                s2.gain_reduction_db.store(a.4, Ordering::Relaxed);
+                s2.headroom_db.store((ceiling - db(a.5)).max(0.0), Ordering::Relaxed);
+                s2.lufs_short_term.store(a.0.short_term_lufs(), Ordering::Relaxed);
+                s2.lufs_integrated.store(a.0.integrated_lufs(), Ordering::Relaxed);
+                s2.true_peak_dbtp.store(a.1.dbtp(), Ordering::Relaxed);
+                (a.4, a.5, a.6) = (0.0, 0.0, 0);
+            }
+        }),
+        tick: Box::new(|_, _| {}),
+        draw: Box::new(move |ctx| gui.draw(ctx)),
+        style: d::gui::Headless::style,
+        size: d::gui::Headless::size(),
+    }
+}
+
 /// `[[seconds, value]]` breakpoints, linear, clamped outside — as sdsp-chain applies them.
 fn at(points: &[(f32, f32)], t: f32) -> f32 {
     let (first, last) = (points[0], points[points.len() - 1]);
@@ -268,6 +327,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let dry = rest.get(1).map(|d| parse_wav_file(Path::new(d)).map_err(|e| format!("{d}: {e}"))).transpose()?;
     let sr = audio.sample_rate as f32;
     let seconds = audio.frame_count() as f32 / sr;
+    RATE.store(audio.sample_rate, Ordering::Relaxed);
     let w = window(plugin, false)?;
     let defs = w.defs;
     let (fixed, curves) = stage(Path::new(recipe), plugin, defs)?;

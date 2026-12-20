@@ -11,8 +11,8 @@ use crate::{P_DYN_GAIN, P_DYN_RANGE, P_DYN_SOURCE, P_HIGH_FREQ, P_HIGH_GAIN, P_H
 use std::sync::atomic::Ordering;
 use superduper_synth_core::dsp_blocks::Biquad;
 
-pub const DEFAULT_WIDTH: u32 = 560;
-pub const DEFAULT_HEIGHT: u32 = 660;
+pub const DEFAULT_WIDTH: u32 = 820;
+pub const DEFAULT_HEIGHT: u32 = 730;
 pub const MIN_WIDTH: u32 = 400;
 pub const MIN_HEIGHT: u32 = 380;
 pub const MAX_WIDTH: u32 = 1400;
@@ -76,7 +76,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             }
         }
         // The curve over the live analyzer — the EQ's main display.
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 150.0), egui::Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ui.available_height().clamp(180.0, 250.0) - 100.0), egui::Sense::hover());
         core_gui::draw_spectrum_strip(ui, &sh.scope, rect, 48_000.0);
         draw_eq_curve_overlay(ui, sh, rect.shrink(3.0), 48_000.0);
         ui.add_space(6.0);

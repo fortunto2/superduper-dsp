@@ -11,8 +11,8 @@ use crate::{
     P_SENS, SharedParams,
 };
 
-pub const DEFAULT_WIDTH: u32 = 640;
-pub const DEFAULT_HEIGHT: u32 = 560;
+pub const DEFAULT_WIDTH: u32 = 760;
+pub const DEFAULT_HEIGHT: u32 = 720;
 pub const MIN_WIDTH: u32 = 480;
 pub const MIN_HEIGHT: u32 = 400;
 pub const MAX_WIDTH: u32 = 1400;
@@ -145,19 +145,22 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         let sh = &state.shared;
         let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            card(ui, "Suppression", |ui| {
-                ctl.knobs_lead(ui, 1, &[P_AMOUNT, P_SENS, P_Q]);
-                const MODE_NAMES: [&str; 3] = ["Soft", "Sharp", "Hard"];
-                ctl.chips_row(ui, P_MODE, &MODE_NAMES);
+            superduper_synth_core::ui_kit::card_columns(ui, 330.0, |ui| {
+                card(ui, "Suppression", |ui| {
+                    ctl.knobs_lead(ui, 1, &[P_AMOUNT, P_SENS, P_Q]);
+                    const MODE_NAMES: [&str; 3] = ["Soft", "Sharp", "Hard"];
+                    ctl.chips_row(ui, P_MODE, &MODE_NAMES);
+                });
+                card(ui, "Spectral Range", |ui| ctl.knobs(ui, &[P_LO, P_HI]));
+                card(ui, "Key (duck under another track)", |ui| {
+                    superduper_synth_core::mix_view::key_picker(ui, &state.shared.scope);
+                    ctl.slider(ui, P_KEY_DEPTH);
+                    ctl.slider(ui, P_KEY_RANGE);
+                });
+            }, |ui| {
+                card(ui, "Dynamics", |ui| ctl.knobs(ui, &[P_ATTACK, P_RELEASE]));
+                card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
             });
-            card(ui, "Spectral Range", |ui| ctl.knobs(ui, &[P_LO, P_HI]));
-            card(ui, "Key (duck under another track)", |ui| {
-                superduper_synth_core::mix_view::key_picker(ui, &state.shared.scope);
-                ctl.slider(ui, P_KEY_DEPTH);
-                ctl.slider(ui, P_KEY_RANGE);
-            });
-            card(ui, "Dynamics", |ui| ctl.knobs(ui, &[P_ATTACK, P_RELEASE]));
-            card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
             core_gui::help_block(
                 ui,
                 "soothe_help",

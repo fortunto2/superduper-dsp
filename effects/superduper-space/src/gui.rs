@@ -14,7 +14,7 @@ use crate::presets::PRESETS;
 use crate::{PARAMS, P_DISTANCE, P_LAYOUT, P_LFE, P_MONITOR, P_OUTPUT, P_SPREAD, P_WIDTH, P_X, P_Y, P_Z, SharedParams};
 
 pub const DEFAULT_WIDTH: u32 = 520;
-pub const DEFAULT_HEIGHT: u32 = 620;
+pub const DEFAULT_HEIGHT: u32 = 740;
 pub const MIN_WIDTH: u32 = 380;
 pub const MIN_HEIGHT: u32 = 420;
 pub const MAX_WIDTH: u32 = 1200;
@@ -86,8 +86,10 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         ctl.chips_row(ui, P_LAYOUT, &LAYOUT_NAMES);
 
-        let side = ui.available_width().min(ui.available_height() - 230.0).max(160.0);
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click_and_drag());
+        let side = ui.available_width().min(ui.available_height() - 350.0).max(128.0);
+        let (rect, resp) = ui.vertical_centered(|ui| {
+            ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click_and_drag())
+        }).inner;
         draw_map(ui, rect, &resp, &state.shared, &mut state.dragging);
 
         egui::ScrollArea::vertical().show(ui, |ui| {

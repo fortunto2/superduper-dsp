@@ -715,7 +715,7 @@ pub fn loudness_row(
     let fmt = |v: f32| {
         if !v.is_finite() || v <= -99.0 { "  −∞".to_string() } else { format!("{v:>5.1}") }
     };
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if let Some(m) = momentary {
             ui.label(egui::RichText::new(format!("M {} LUFS", fmt(m))).color(crate::ui_kit::tokens().text2).monospace());
             ui.add_space(8.0);
@@ -1343,18 +1343,10 @@ pub fn draw_spectrum_marker_colored(
     } else {
         format!("{} {:.0} Hz", label, freq_hz)
     };
-    let anchor = if x > rect.right() - 80.0 {
-        egui::Align2::RIGHT_TOP
-    } else {
-        egui::Align2::LEFT_TOP
-    };
-    painter.text(
-        egui::pos2(x + 4.0, rect.top() + 2.0),
-        anchor,
-        f_text,
-        egui::FontId::monospace(11.0),
-        color,
-    );
+    let caption = painter.layout_no_wrap(f_text, egui::FontId::monospace(11.0), color);
+    let width = caption.size().x;
+    let left = if x + 4.0 + width <= rect.right() { x + 4.0 } else { x - 4.0 - width };
+    painter.galley(egui::pos2(left.max(rect.left()), rect.top() + 2.0), caption, color);
 }
 
 /// Highlight a frequency band on a spectrum strip — translucent fill from

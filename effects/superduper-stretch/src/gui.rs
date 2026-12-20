@@ -19,8 +19,8 @@ use crate::{
     SharedParams,
 };
 
-pub const DEFAULT_WIDTH: u32 = 500;
-pub const DEFAULT_HEIGHT: u32 = 560;
+pub const DEFAULT_WIDTH: u32 = 520;
+pub const DEFAULT_HEIGHT: u32 = 690;
 pub const MIN_WIDTH: u32 = 380;
 pub const MIN_HEIGHT: u32 = 420;
 pub const MAX_WIDTH: u32 = 1400;
@@ -105,10 +105,11 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 ctl.knob(ui, P_LENGTH);
             });
 
-            card(ui, "Colour", |ui| ctl.knobs(ui, &[P_SMOOTH, P_PITCH]));
-
-            card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
-
+            superduper_synth_core::ui_kit::card_columns(ui, 200.0, |ui| {
+                card(ui, "Colour", |ui| ctl.knobs(ui, &[P_SMOOTH, P_PITCH]));
+            }, |ui| {
+                card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
+            });
             core_gui::help_block(
                 ui,
                 "stretch_help",

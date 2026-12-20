@@ -11,7 +11,7 @@ use crate::{
 };
 
 pub const DEFAULT_WIDTH: u32 = 580;
-pub const DEFAULT_HEIGHT: u32 = 760;
+pub const DEFAULT_HEIGHT: u32 = 780;
 pub const MIN_WIDTH: u32 = 420;
 pub const MIN_HEIGHT: u32 = 460;
 pub const MAX_WIDTH: u32 = 1400;

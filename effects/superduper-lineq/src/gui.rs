@@ -13,7 +13,7 @@ use crate::{
     P_MID_GAIN, P_MID_Q, P_OUTPUT, SharedParams, FIR_LEN,
 };
 
-pub const DEFAULT_WIDTH: u32 = 520;
+pub const DEFAULT_WIDTH: u32 = 820;
 pub const DEFAULT_HEIGHT: u32 = 460;
 pub const MIN_WIDTH: u32 = 420;
 pub const MIN_HEIGHT: u32 = 360;

@@ -400,7 +400,8 @@ pub fn key_picker(ui: &mut egui::Ui, scope: &crate::gui::LiveScope) {
         ui.label(egui::RichText::new("key:").color(GREEN).monospace());
         egui::ComboBox::from_id_salt("sdsp_key_track")
             .selected_text(if current.is_empty() { "none" } else { current.as_str() })
-            .width(220.0)
+            .width((ui.available_width() - 60.0).clamp(100.0, 220.0))
+            .truncate()
             .height(360.0)
             .show_ui(ui, |ui| {
                 if ui.selectable_label(current.is_empty(), "none").clicked() { pick = Some(String::new()); }

@@ -21,7 +21,7 @@ use crate::{
 };
 
 pub const DEFAULT_WIDTH: u32 = 780;
-pub const DEFAULT_HEIGHT: u32 = 720;
+pub const DEFAULT_HEIGHT: u32 = 840;
 pub const MIN_WIDTH: u32 = 560;
 pub const MIN_HEIGHT: u32 = 420;
 pub const MAX_WIDTH: u32 = 1800;
@@ -108,14 +108,14 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             }
         }
 
-        crate::gui_spectrum::draw(ui, state);
-        ui.add_space(4.0);
-        band_tabs(ui, state);
-        ui.add_space(2.0);
-
-        let sh = &state.shared;
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
+            crate::gui_spectrum::draw(ui, state);
+            ui.add_space(4.0);
+            band_tabs(ui, state);
+            ui.add_space(2.0);
+
+            let sh = &state.shared;
+            let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
             band_section(ui, &ctl, state.selected_band);
             card(ui, "Key (bus track — one per instance)", |ui| {
                 superduper_synth_core::mix_view::key_picker(ui, &state.shared.scope);
@@ -135,7 +135,7 @@ fn band_tabs(ui: &mut egui::Ui, state: &mut GuiState) {
     let sh = &state.shared;
     let s = settings_from(&sh.params);
     if state.selected_band >= s.bands { state.selected_band = s.bands - 1; }
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         for b in 0..s.bands {
             let gr = sh.meters.gr_db[b].load(Ordering::Relaxed);
             let (lo, hi) = band_range(s.bands, &s.xover_hz, b);
@@ -183,8 +183,11 @@ fn global_section(ui: &mut egui::Ui, sh: &crate::SharedParamsInner, ctl: &Ctl<'_
         let bands = sh.params[P_BANDS].load(Ordering::Relaxed).round() as usize;
         // Ctl uses the logarithmic scale for these 20 Hz–20 kHz controls.
         let crossovers = bands.saturating_sub(1).min(P_XOVER.len());
-        ctl.knobs(ui, &P_XOVER[..crossovers]);
-        ctl.knobs(ui, &[P_MIX, P_OUTPUT]);
+        ui.horizontal_wrapped(|ui| {
+            for &i in P_XOVER[..crossovers].iter().chain(&[P_MIX, P_OUTPUT]) {
+                ctl.knob(ui, i);
+            }
+        });
     });
 }
 

@@ -12,8 +12,8 @@ use crate::presets::PRESETS;
 use crate::{P_DRIVE, P_DUCK_AMOUNT, P_DUCK_ATTACK, P_DUCK_RELEASE, P_MIX, P_TILT, P_WIDTH,
             PARAMS, SharedParams};
 
-pub const DEFAULT_WIDTH: u32 = 460;
-pub const DEFAULT_HEIGHT: u32 = 380;
+pub const DEFAULT_WIDTH: u32 = 500;
+pub const DEFAULT_HEIGHT: u32 = 500;
 pub const MIN_WIDTH: u32 = 360;
 pub const MIN_HEIGHT: u32 = 320;
 pub const MAX_WIDTH: u32 = 1400;

@@ -26,8 +26,8 @@ use crate::{
     SharedParams,
 };
 
-pub const DEFAULT_WIDTH: u32 = 760;
-pub const DEFAULT_HEIGHT: u32 = 640;
+pub const DEFAULT_WIDTH: u32 = 1000;
+pub const DEFAULT_HEIGHT: u32 = 940;
 pub const MIN_WIDTH: u32 = 540;
 pub const MIN_HEIGHT: u32 = 380;
 pub const MAX_WIDTH: u32 = 1600;
@@ -161,52 +161,52 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         // Compressor has its own dedicated scope view further down — no
         // spectrum strip here.
 
-        // Scope on/off; the GR history is always there (it is the
-        // compressor's heartbeat: 4 s of gain reduction, scrolling).
-        let gr_db = state.shared.gain_reduction_db.load(Ordering::Relaxed).clamp(-24.0, 0.0);
-        state.gr_history.push(-gr_db / 24.0);
-        ui.horizontal(|ui| {
-            if superduper_synth_core::ui_kit::switch(ui, state.show_scope, "scope").clicked() {
-                state.show_scope = !state.show_scope;
-            }
-        });
-        if state.show_scope {
-            draw_scope(ui, state);
-            ui.add_space(2.0);
-            draw_gr_meter(ui, &state.shared);
-            ui.add_space(4.0);
-        }
-        state.gr_history.draw(ui, 56.0, true, "GAIN REDUCTION", &format!("{gr_db:>5.1} DB"));
-        ui.add_space(4.0);
-
-        let sh = state.shared.clone();
-        let ctl = superduper_synth_core::ui_kit::Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
-        use superduper_synth_core::ui_kit::card;
         egui::ScrollArea::vertical().show(ui, |ui| {
-            card(ui, "Compression", |ui| {
-                ctl.knobs_lead(ui, 2, &[P_THRESHOLD, P_RATIO, P_KNEE, P_ATTACK, P_RELEASE]);
-                ctl.chips_row(ui, P_CURVE, &CURVE_NAMES);
+            // Scope on/off; the GR history is always there (it is the
+            // compressor's heartbeat: 4 s of gain reduction, scrolling).
+            let gr_db = state.shared.gain_reduction_db.load(Ordering::Relaxed).clamp(-24.0, 0.0);
+            state.gr_history.push(-gr_db / 24.0);
+            ui.horizontal(|ui| {
+                if superduper_synth_core::ui_kit::switch(ui, state.show_scope, "scope").clicked() {
+                    state.show_scope = !state.show_scope;
+                }
             });
-            ui.columns(2, |c| {
-                card(&mut c[0], "Envelope", |ui| {
+            if state.show_scope {
+                draw_scope(ui, state);
+                ui.add_space(2.0);
+                draw_gr_meter(ui, &state.shared);
+                ui.add_space(4.0);
+            }
+            state.gr_history.draw(ui, 56.0, true, "GAIN REDUCTION", &format!("{gr_db:>5.1} DB"));
+            ui.add_space(4.0);
+
+            let sh = state.shared.clone();
+            let ctl = superduper_synth_core::ui_kit::Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
+            use superduper_synth_core::ui_kit::card;
+            superduper_synth_core::ui_kit::card_columns(ui, 452.0, |ui| {
+                card(ui, "Compression", |ui| {
+                    ctl.knobs_lead(ui, 2, &[P_THRESHOLD, P_RATIO, P_KNEE, P_ATTACK, P_RELEASE]);
+                    ctl.chips_row(ui, P_CURVE, &CURVE_NAMES);
+                });
+                card(ui, "Envelope", |ui| {
                     ctl.knobs(ui, &[P_HOLD, P_RANGE]);
                     ctl.toggle(ui, P_AUTO_REL);
                 });
-                card(&mut c[1], "Output", |ui| ctl.knobs(ui, &[P_MAKEUP, P_MIX, P_CEILING]));
-            });
-            card(ui, "Detector", |ui| {
-                ctl.chips_row(ui, P_SC_HPF, &HPF_NAMES);
-                ui.horizontal_wrapped(|ui| {
-                    ctl.toggle(ui, P_LINK);
-                    ui.add_space(12.0);
-                    ctl.toggle(ui, P_MS_MODE);
+                card(ui, "Output", |ui| ctl.knobs(ui, &[P_MAKEUP, P_MIX, P_CEILING]));
+            }, |ui| {
+                card(ui, "Detector", |ui| {
+                    ctl.chips_row(ui, P_SC_HPF, &HPF_NAMES);
+                    ui.horizontal_wrapped(|ui| {
+                        ctl.toggle(ui, P_LINK);
+                        ui.add_space(12.0);
+                        ctl.toggle(ui, P_MS_MODE);
+                    });
+                    ctl.slider(ui, P_LOOKAHEAD);
+                    ctl.chips_row(ui, P_OS, &OS_NAMES);
                 });
-                ctl.slider(ui, P_LOOKAHEAD);
-                ctl.chips_row(ui, P_OS, &OS_NAMES);
+
+                draw_dual_and_key(ui, state);
             });
-
-            draw_dual_and_key(ui, state);
-
             core_gui::help_block(
                 ui,
                 "comp_help",

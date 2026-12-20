@@ -12,8 +12,8 @@ use crate::{
     P_TARGET, P_TILT, P_VOWELS, SOURCE_NAMES,
 };
 
-pub const DEFAULT_WIDTH: u32 = 640;
-pub const DEFAULT_HEIGHT: u32 = 620;
+pub const DEFAULT_WIDTH: u32 = 660;
+pub const DEFAULT_HEIGHT: u32 = 800;
 pub const MIN_WIDTH: u32 = 480;
 pub const MIN_HEIGHT: u32 = 420;
 pub const MAX_WIDTH: u32 = 1400;

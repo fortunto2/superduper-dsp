@@ -10,8 +10,8 @@ use superduper_synth_core::ui_kit::{card, Ctl};
 use crate::presets::PRESETS;
 use crate::{PARAMS, P_MB_SLOPE, P_MID, P_MODE, P_MONO_BELOW, P_OUTPUT, P_SIDE, P_WIDTH, SharedParams};
 
-pub const DEFAULT_WIDTH: u32 = 460;
-pub const DEFAULT_HEIGHT: u32 = 340;
+pub const DEFAULT_WIDTH: u32 = 500;
+pub const DEFAULT_HEIGHT: u32 = 480;
 pub const MIN_WIDTH: u32 = 360;
 pub const MIN_HEIGHT: u32 = 260;
 pub const MAX_WIDTH: u32 = 1000;

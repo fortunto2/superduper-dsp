@@ -12,8 +12,8 @@ use crate::{
     P_TRANSPOSE, P_TUNE, P_VEL_CURVE, P_WIDTH,
 };
 
-pub const DEFAULT_WIDTH: u32 = 640;
-pub const DEFAULT_HEIGHT: u32 = 700;
+pub const DEFAULT_WIDTH: u32 = 680;
+pub const DEFAULT_HEIGHT: u32 = 860;
 pub const MIN_WIDTH: u32 = 480;
 pub const MIN_HEIGHT: u32 = 480;
 pub const MAX_WIDTH: u32 = 1400;
@@ -102,7 +102,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         let ctl = Ctl::new(&s.params, PARAMS, &s.dirty_params, &s.gesture_begin, &s.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
             card(ui, "Instruments", |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Find:");
                     ui.text_edit_singleline(&mut state.search);
                     if ui.button("Rescan").clicked() { refresh_library(&s); }

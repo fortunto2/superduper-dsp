@@ -21,8 +21,8 @@ fn target_name(v: usize) -> &'static str {
     }
 }
 
-pub const DEFAULT_WIDTH: u32 = 460;
-pub const DEFAULT_HEIGHT: u32 = 420;
+pub const DEFAULT_WIDTH: u32 = 520;
+pub const DEFAULT_HEIGHT: u32 = 580;
 pub const MIN_WIDTH: u32 = 360;
 pub const MIN_HEIGHT: u32 = 320;
 pub const MAX_WIDTH: u32 = 1200;

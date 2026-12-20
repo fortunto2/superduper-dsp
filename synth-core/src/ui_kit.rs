@@ -305,7 +305,7 @@ fn style_ctx(ctx: &egui::Context, fam: Family) {
     v.override_text_color = None;
     v.window_fill = t.bg;
     v.panel_fill = t.bg;
-    v.extreme_bg_color = t.lcd; // text fields + slider rails: LCD glass
+    v.extreme_bg_color = t.lcd; // text fields
     v.faint_bg_color = t.surface;
     v.code_bg_color = t.raised;
     v.window_stroke = Stroke::new(1.0_f32, t.border_hi);
@@ -325,12 +325,12 @@ fn style_ctx(ctx: &egui::Context, fam: Family) {
     w.noninteractive.fg_stroke = Stroke::new(1.0_f32, t.text2);
     w.noninteractive.corner_radius = r;
 
-    // Slider: weak_bg_fill is the rail, selection.bg_fill the trailing fill,
-    // bg_fill the handle.
-    w.inactive.bg_fill = t.text;
+    // egui paints both the rail and idle handle with inactive.bg_fill.
+    // Keep the rail neutral so selection.bg_fill shows the value.
+    w.inactive.bg_fill = t.raised;
     w.inactive.weak_bg_fill = t.raised;
     w.inactive.bg_stroke = Stroke::new(1.0_f32, t.border);
-    w.inactive.fg_stroke = Stroke::new(1.0_f32, t.text);
+    w.inactive.fg_stroke = Stroke::new(2.0_f32, t.text);
     w.inactive.corner_radius = r;
 
     w.hovered.bg_fill = t.text;
@@ -368,6 +368,7 @@ pub fn format_value(def: &ParamDef, v: f32) -> String {
     let a = v.abs();
     match u {
         "Hz" if a >= 1000.0 => format!("{:.2} kHz", v / 1000.0),
+        "Hz" if a < 10.0 && v.fract() != 0.0 => format!("{v:.2} Hz"),
         "Hz" => format!("{v:.0} Hz"),
         "ms" if a >= 1000.0 => format!("{:.2} s", v / 1000.0),
         "ms" if a >= 100.0 => format!("{v:.0} ms"),
@@ -830,6 +831,24 @@ pub fn bevel(painter: &egui::Painter, rect: egui::Rect, sunken: bool) {
     painter.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0_f32, hi));
     painter.line_segment([r.right_top(), r.right_bottom()], Stroke::new(1.0_f32, lo));
     painter.line_segment([r.right_bottom(), r.left_bottom()], Stroke::new(1.0_f32, lo));
+}
+
+/// Stack related card groups when either column would be too narrow.
+pub fn card_columns(
+    ui: &mut egui::Ui,
+    min_width: f32,
+    left: impl FnOnce(&mut egui::Ui),
+    right: impl FnOnce(&mut egui::Ui),
+) {
+    if ui.available_width() >= 2.0 * min_width + ui.spacing().item_spacing.x {
+        ui.columns(2, |cols| {
+            left(&mut cols[0]);
+            right(&mut cols[1]);
+        });
+    } else {
+        left(ui);
+        right(ui);
+    }
 }
 
 /// Section card: a bevelled panel, mono caps title + engraved rule.

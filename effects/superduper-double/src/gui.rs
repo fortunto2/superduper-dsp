@@ -15,8 +15,8 @@ use crate::{
     P_SPREAD, P_TIMING, P_VOICES,
 };
 
-pub const DEFAULT_WIDTH: u32 = 480;
-pub const DEFAULT_HEIGHT: u32 = 560;
+pub const DEFAULT_WIDTH: u32 = 960;
+pub const DEFAULT_HEIGHT: u32 = 680;
 pub const MIN_WIDTH: u32 = 380;
 pub const MIN_HEIGHT: u32 = 380;
 pub const MAX_WIDTH: u32 = 1200;
@@ -89,21 +89,24 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         let sh = &state.shared;
         let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            card(ui, "Doubles", |ui| {
-                ctl.chips_row(ui, P_MODE, &MODE_NAMES);
-                ctl.knobs_lead(ui, 1, &[P_VOICES, P_TIMING, P_PITCH_VAR, P_FORMANT, P_SEED]);
-            });
-            let names = state.scale_names.clone();
-            card(ui, "Tuning (Tuned / Tuned Lead)", |ui| {
-                ctl.chips_row(ui, P_KEY, &scale::KEY_NAMES);
-                ctl.chips_row(ui, P_SCALE, &names);
-                ctl.knob_l(ui, P_RETUNE);
-            });
-            card(ui, "Output", |ui| ctl.knobs(ui, &[P_SPREAD, P_LEVEL, P_MIX, P_DRY, P_OUTPUT]));
-            card(ui, "Key (doubles swell with another track)", |ui| {
-                superduper_synth_core::mix_view::key_picker(ui, &state.shared.scope);
-                ctl.slider(ui, P_KEY_OPEN);
-                ctl.slider(ui, P_KEY_RANGE);
+            superduper_synth_core::ui_kit::card_columns(ui, 440.0, |ui| {
+                card(ui, "Doubles", |ui| {
+                    ctl.chips_row(ui, P_MODE, &MODE_NAMES);
+                    ctl.knobs_lead(ui, 1, &[P_VOICES, P_TIMING, P_PITCH_VAR, P_FORMANT, P_SEED]);
+                });
+                let names = state.scale_names.clone();
+                card(ui, "Tuning (Tuned / Tuned Lead)", |ui| {
+                    ctl.chips_row(ui, P_KEY, &scale::KEY_NAMES);
+                    ctl.chips_row(ui, P_SCALE, &names);
+                    ctl.knob_l(ui, P_RETUNE);
+                });
+            }, |ui| {
+                card(ui, "Output", |ui| ctl.knobs(ui, &[P_SPREAD, P_LEVEL, P_MIX, P_DRY, P_OUTPUT]));
+                card(ui, "Key (doubles swell with another track)", |ui| {
+                    superduper_synth_core::mix_view::key_picker(ui, &state.shared.scope);
+                    ctl.slider(ui, P_KEY_OPEN);
+                    ctl.slider(ui, P_KEY_RANGE);
+                });
             });
             help(ui);
         });

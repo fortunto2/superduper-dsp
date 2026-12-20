@@ -14,8 +14,8 @@ use crate::{
     SharedParams,
 };
 
-pub const DEFAULT_WIDTH: u32 = 560;
-pub const DEFAULT_HEIGHT: u32 = 540;
+pub const DEFAULT_WIDTH: u32 = 840;
+pub const DEFAULT_HEIGHT: u32 = 900;
 pub const MIN_WIDTH: u32 = 420;
 pub const MIN_HEIGHT: u32 = 400;
 pub const MAX_WIDTH: u32 = 1400;
@@ -184,37 +184,39 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         ui.add_space(4.0);
 
         egui::ScrollArea::vertical().show(ui, |ui| {
-            card(ui, "De-Esser", |ui| {
-                ctl.knobs_lead(ui, 1, &[P_ESS_THR, P_ESS_FREQ, P_ESS_AMT, P_ESS_RANGE]);
-                ctl.toggle(ui, P_ESS_TRACK);
-                let track_on = state.shared.params[P_ESS_TRACK].load(std::sync::atomic::Ordering::Relaxed) >= 0.5;
-                let listen_on = state.shared.params[P_ESS_LISTEN].load(std::sync::atomic::Ordering::Relaxed) >= 0.5;
-                let hint = match (track_on, listen_on) {
-                    (true, true)   => "TRACK: cut follows the loudest sibilance band. LISTEN: monitoring removed signal.",
-                    (true, false)  => "TRACK: HPF cutoff steers between 4.5-9 kHz based on energy ratio.",
-                    (false, true)  => "LISTEN: output = sibilance × gain reduction only. Tune Thr & Amt by ear.",
-                    (false, false) => "",
-                };
-                if !hint.is_empty() {
-                    ui.label(egui::RichText::new(hint).color(core_gui::GREEN_DIM).monospace().small());
-                }
+            superduper_synth_core::ui_kit::card_columns(ui, 375.0, |ui| {
+                card(ui, "De-Esser", |ui| {
+                    ctl.knobs_lead(ui, 1, &[P_ESS_THR, P_ESS_FREQ, P_ESS_AMT, P_ESS_RANGE]);
+                    ctl.toggle(ui, P_ESS_TRACK);
+                    let track_on = state.shared.params[P_ESS_TRACK].load(std::sync::atomic::Ordering::Relaxed) >= 0.5;
+                    let listen_on = state.shared.params[P_ESS_LISTEN].load(std::sync::atomic::Ordering::Relaxed) >= 0.5;
+                    let hint = match (track_on, listen_on) {
+                        (true, true)   => "TRACK: cut follows the loudest sibilance band. LISTEN: monitoring removed signal.",
+                        (true, false)  => "TRACK: HPF cutoff steers between 4.5-9 kHz based on energy ratio.",
+                        (false, true)  => "LISTEN: output = sibilance × gain reduction only. Tune Thr & Amt by ear.",
+                        (false, false) => "",
+                    };
+                    if !hint.is_empty() {
+                        ui.label(egui::RichText::new(hint).color(core_gui::GREEN_DIM).monospace().small());
+                    }
+                });
+                card(ui, "Low Band (plosives)", |ui| ctl.knobs(ui, &[P_LO_THR, P_LO_FREQ, P_LO_AMT]));
+                card(ui, "Sidechain", |ui| {
+                    ctl.toggle(ui, P_EXT_KEY);
+                });
+                card(ui, "Plosive Killer (sub <250 Hz)", |ui| {
+                    ctl.toggle(ui, P_PLOS_ON);
+                    ctl.knobs(ui, &[P_PLOS_THR, P_PLOS_AMT, P_PLOS_FREQ]);
+                });
+            }, |ui| {
+                card(ui, "Hum Remover (50/60 Hz + 5 harmonics)", |ui| {
+                    ctl.toggle(ui, P_HUM_ON);
+                    ctl.knobs(ui, &[P_HUM_FREQ, P_HUM_STR]);
+                });
+                card(ui, "De-Clicker", |ui| ctl.knobs(ui, &[P_CLK_SENS, P_CLK_AMT, P_CLK_FLOOR]));
+                card(ui, "Output", |ui| ctl.knobs(ui, &[P_OUTPUT, P_MIX]));
+                rider_section(ui, state, &ctl);
             });
-            card(ui, "Low Band (plosives)", |ui| ctl.knobs(ui, &[P_LO_THR, P_LO_FREQ, P_LO_AMT]));
-            card(ui, "Sidechain", |ui| {
-                ctl.toggle(ui, P_EXT_KEY);
-            });
-            card(ui, "Plosive Killer (sub <250 Hz)", |ui| {
-                ctl.toggle(ui, P_PLOS_ON);
-                ctl.knobs(ui, &[P_PLOS_THR, P_PLOS_AMT, P_PLOS_FREQ]);
-            });
-            card(ui, "Hum Remover (50/60 Hz + 5 harmonics)", |ui| {
-                ctl.toggle(ui, P_HUM_ON);
-                ctl.knobs(ui, &[P_HUM_FREQ, P_HUM_STR]);
-            });
-            card(ui, "De-Clicker", |ui| ctl.knobs(ui, &[P_CLK_SENS, P_CLK_AMT, P_CLK_FLOOR]));
-            card(ui, "Output", |ui| ctl.knobs(ui, &[P_OUTPUT, P_MIX]));
-            rider_section(ui, state, &ctl);
-
             core_gui::help_block(
                 ui,
                 "vocal_help",

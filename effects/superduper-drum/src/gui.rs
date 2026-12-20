@@ -14,10 +14,10 @@ use std::path::PathBuf;
 
 use crate::{pads, voice_name, voice_param_idx, P_DRIVE, P_MASTER, P_NOTE_MAP, P_NOTE_OUT, P_SMP0, P_SRC0, P_TOM0, PARAMS, SharedParams};
 
-pub const DEFAULT_WIDTH: u32 = 900;
+pub const DEFAULT_WIDTH: u32 = 980;
 pub const DEFAULT_HEIGHT: u32 = 720;
 pub const MIN_WIDTH: u32 = 600;
-pub const MIN_HEIGHT: u32 = 420;
+pub const MIN_HEIGHT: u32 = 460;
 pub const MAX_WIDTH: u32 = 1600;
 pub const MAX_HEIGHT: u32 = 1100;
 
@@ -142,7 +142,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 
         let avail = ui.available_width();
         ui.horizontal_top(|ui| {
-            ui.allocate_ui(egui::vec2(avail * 0.42, ui.available_height()), |ui| {
+            ui.allocate_ui_with_layout(egui::vec2(avail * 0.42, ui.available_height()), egui::Layout::top_down(egui::Align::Min), |ui| {
                 egui::ScrollArea::vertical().id_salt("drum_editor").show(ui, |ui| draw_editor(ui, state));
             });
             ui.separator();
@@ -174,9 +174,9 @@ fn draw_kit_bar(ui: &mut egui::Ui, state: &mut GuiState) {
         state.selected_preset.and_then(|i| state.preset_names.get(i)).map_or("synth".into(), |n| format!("{n} (synth)"))
     };
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new("Kit").color(core_gui::GREEN_BRIGHT).strong());
-        egui::ComboBox::from_id_salt("drum_kit").selected_text(current).width(300.0).height(420.0).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("drum_kit").selected_text(current).width(300.0).truncate().height(420.0).show_ui(ui, |ui| {
             ui.label(egui::RichText::new("SYNTH KITS").color(core_gui::GREEN_DIM).small());
             for (i, name) in state.preset_names.clone().iter().enumerate() {
                 if ui.selectable_label(false, format!("   {name}")).clicked() {
@@ -289,7 +289,7 @@ fn draw_editor(ui: &mut egui::Ui, state: &mut GuiState) {
     let s = state.shared.clone();
     let v = state.selected;
     ui.label(egui::RichText::new(format!("{}  —  {}", voice_name(v), pad_sound(&s, v))).color(core_gui::GREEN_BRIGHT).strong());
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let src = pad_src(&s, v);
         for (val, name) in SRC_NAMES.iter().enumerate() {
             if ui.selectable_label(src == val as u8, *name).clicked() && src != val as u8 {
@@ -344,10 +344,10 @@ fn draw_editor(ui: &mut egui::Ui, state: &mut GuiState) {
 fn draw_browser(ui: &mut egui::Ui, state: &mut GuiState) {
     let s = state.shared.clone();
     let v = state.selected;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new(format!("Sounds for {}", voice_name(v))).color(core_gui::GREEN_BRIGHT).strong());
         egui::ComboBox::from_id_salt("drum_pack_filter")
-            .selected_text(state.pack_filter.clone().unwrap_or_else(|| "all packs".into())).width(160.0)
+            .selected_text(state.pack_filter.clone().unwrap_or_else(|| "all packs".into())).width(160.0).truncate()
             .show_ui(ui, |ui| {
                 if ui.selectable_label(state.pack_filter.is_none(), "all packs").clicked() { state.pack_filter = None; }
                 for p in pads::packs(&s) {
@@ -408,12 +408,12 @@ fn draw_browser(ui: &mut egui::Ui, state: &mut GuiState) {
     let cur = s.params[P_SMP0 + v].load(Ordering::Relaxed).round() as usize;
     let on_sample = pad_src(&s, v) != pads::src::SYNTH;
     ui.label(egui::RichText::new(format!("{} sounds", rows.len())).color(core_gui::GREEN_DIM).small());
-    egui::ScrollArea::vertical().id_salt("drum_browser").auto_shrink([false, false]).show_rows(ui, 18.0, rows.len(), |ui, range| {
+    egui::ScrollArea::vertical().id_salt("drum_browser").auto_shrink([false, false]).show_rows(ui, ui.spacing().interact_size.y, rows.len(), |ui, range| {
         for (i, e) in &rows[range] {
             let key = e.key.map_or(String::new(), |k| format!("  {}{}", KEYS[k as usize % 12], if e.key_guessed { "~" } else { "" }));
             let key = match shift_of(e) { Some(0) => format!("{key} ✓"), Some(d) => format!("{key} {d:+}"), None => key };
             let text = format!("{}{}   {:.2}s   · {}", short_name(&e.name), key, e.duration_s, e.pack);
-            if ui.selectable_label(on_sample && *i == cur, text).clicked() {
+            if ui.add(egui::Button::selectable(on_sample && *i == cur, &text).truncate()).on_hover_text(text).clicked() {
                 pads::assign(&s, v, *i);
             }
         }

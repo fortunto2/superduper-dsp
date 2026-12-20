@@ -18,8 +18,8 @@ use crate::{
     P_PITCH_SOURCE, P_RELEASE, P_SOURCE, P_UNVOICED, P_WAVE, PARAMS, SharedParams,
 };
 
-pub const DEFAULT_WIDTH: u32 = 500;
-pub const DEFAULT_HEIGHT: u32 = 560;
+pub const DEFAULT_WIDTH: u32 = 780;
+pub const DEFAULT_HEIGHT: u32 = 740;
 pub const MIN_WIDTH: u32 = 380;
 pub const MIN_HEIGHT: u32 = 420;
 pub const MAX_WIDTH: u32 = 1400;
@@ -103,34 +103,35 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         let sh = &state.shared;
         let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            card(ui, "Engine", |ui| {
-                ctl.chips_row(ui, P_MODE, &MODE_NAMES);
+            superduper_synth_core::ui_kit::card_columns(ui, 350.0, |ui| {
+                card(ui, "Engine", |ui| {
+                    ctl.chips_row(ui, P_MODE, &MODE_NAMES);
+                });
+
+                // In Spectral mode the band bank is replaced by an FFT, so the
+                // 11/16/20 "bands" choice becomes a formant-envelope Detail control.
+                let spectral =
+                    state.shared.params[P_MODE].load(std::sync::atomic::Ordering::Relaxed) >= 0.5;
+                card(ui, "Modulator", |ui| {
+                    ctl.knobs(ui, &[P_ATTACK, P_RELEASE]);
+                    if spectral {
+                        ctl.chips_row(ui, P_DETAIL, &DETAIL_NAMES);
+                    } else {
+                        ctl.chips_row(ui, P_BANDS, &BAND_NAMES);
+                    }
+                });
+            }, |ui| {
+                card(ui, "Carrier", |ui| {
+                    ctl.chips_row(ui, P_SOURCE, &SOURCE_NAMES);
+                    ctl.chips_row(ui, P_PITCH_SOURCE, &PITCH_SRC_NAMES);
+                    ctl.chips_row(ui, P_WAVE, &WAVE_NAMES);
+                    ctl.knobs_lead(ui, 1, &[P_PITCH, P_DETUNE]);
+                });
+
+                card(ui, "Character", |ui| ctl.knobs(ui, &[P_FORMANT, P_UNVOICED, P_DRIVE]));
+
+                card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
             });
-
-            // In Spectral mode the band bank is replaced by an FFT, so the
-            // 11/16/20 "bands" choice becomes a formant-envelope Detail control.
-            let spectral =
-                state.shared.params[P_MODE].load(std::sync::atomic::Ordering::Relaxed) >= 0.5;
-            card(ui, "Modulator", |ui| {
-                ctl.knobs(ui, &[P_ATTACK, P_RELEASE]);
-                if spectral {
-                    ctl.chips_row(ui, P_DETAIL, &DETAIL_NAMES);
-                } else {
-                    ctl.chips_row(ui, P_BANDS, &BAND_NAMES);
-                }
-            });
-
-            card(ui, "Carrier", |ui| {
-                ctl.chips_row(ui, P_SOURCE, &SOURCE_NAMES);
-                ctl.chips_row(ui, P_PITCH_SOURCE, &PITCH_SRC_NAMES);
-                ctl.chips_row(ui, P_WAVE, &WAVE_NAMES);
-                ctl.knobs_lead(ui, 1, &[P_PITCH, P_DETUNE]);
-            });
-
-            card(ui, "Character", |ui| ctl.knobs(ui, &[P_FORMANT, P_UNVOICED, P_DRIVE]));
-
-            card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
-
             core_gui::help_block(
                 ui,
                 "vocoder_help",

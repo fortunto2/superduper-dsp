@@ -18,8 +18,8 @@ use crate::{
     P_REVERSE, P_SHAPE, P_SIZE, P_SPRAY, P_SPREAD, P_SYNC, PARAMS, SharedParams,
 };
 
-pub const DEFAULT_WIDTH: u32 = 520;
-pub const DEFAULT_HEIGHT: u32 = 640;
+pub const DEFAULT_WIDTH: u32 = 700;
+pub const DEFAULT_HEIGHT: u32 = 620;
 pub const MIN_WIDTH: u32 = 400;
 pub const MIN_HEIGHT: u32 = 460;
 pub const MAX_WIDTH: u32 = 1400;
@@ -103,26 +103,27 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 _ => None,
             });
         egui::ScrollArea::vertical().show(ui, |ui| {
-            card(ui, "Capture", |ui| {
-                ctl.toggle(ui, P_FREEZE);
-                ctl.knobs_lead(ui, 1, &[P_POSITION, P_SPRAY, P_FEEDBACK]);
+            superduper_synth_core::ui_kit::card_columns(ui, 310.0, |ui| {
+                card(ui, "Capture", |ui| {
+                    ctl.toggle(ui, P_FREEZE);
+                    ctl.knobs_lead(ui, 1, &[P_POSITION, P_SPRAY, P_FEEDBACK]);
+                });
+
+                card(ui, "Grains", |ui| {
+                    ctl.chips_row(ui, P_SYNC, &SYNC_NAMES);
+                    if state.shared.params[P_SYNC].load(Ordering::Relaxed) >= 0.5 {
+                        ctl.slider(ui, P_DIV);
+                        ctl.knobs(ui, &[P_SIZE, P_REVERSE]);
+                    } else {
+                        ctl.knobs(ui, &[P_DENSITY, P_SIZE, P_REVERSE]);
+                    }
+                    ctl.chips_row(ui, P_SHAPE, &SHAPE_NAMES);
+                });
+            }, |ui| {
+                card(ui, "Pitch & Space", |ui| ctl.knobs_lead(ui, 1, &[P_PITCH, P_JITTER, P_SPREAD]));
+
+                card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
             });
-
-            card(ui, "Grains", |ui| {
-                ctl.chips_row(ui, P_SYNC, &SYNC_NAMES);
-                if state.shared.params[P_SYNC].load(Ordering::Relaxed) >= 0.5 {
-                    ctl.slider(ui, P_DIV);
-                    ctl.knobs(ui, &[P_SIZE, P_REVERSE]);
-                } else {
-                    ctl.knobs(ui, &[P_DENSITY, P_SIZE, P_REVERSE]);
-                }
-                ctl.chips_row(ui, P_SHAPE, &SHAPE_NAMES);
-            });
-
-            card(ui, "Pitch & Space", |ui| ctl.knobs_lead(ui, 1, &[P_PITCH, P_JITTER, P_SPREAD]));
-
-            card(ui, "Output", |ui| ctl.knobs(ui, &[P_MIX, P_OUTPUT]));
-
             core_gui::help_block(
                 ui,
                 "granular_help",

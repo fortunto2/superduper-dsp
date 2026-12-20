@@ -15,8 +15,8 @@ use crate::{
     SharedParams,
 };
 
-pub const DEFAULT_WIDTH: u32 = 560;
-pub const DEFAULT_HEIGHT: u32 = 600;
+pub const DEFAULT_WIDTH: u32 = 800;
+pub const DEFAULT_HEIGHT: u32 = 750;
 pub const MIN_WIDTH: u32 = 460;
 pub const MIN_HEIGHT: u32 = 480;
 pub const MAX_WIDTH: u32 = 1400;
@@ -106,32 +106,34 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 _ => None,
             });
         egui::ScrollArea::vertical().show(ui, |ui| {
-            card(ui, "Filter", |ui| {
-                ctl.chips_row(ui, P_TYPE, &TYPE_NAMES);
-                ctl.knobs_lead(ui, 1, &[P_CUTOFF, P_RESO]);
+            superduper_synth_core::ui_kit::card_columns(ui, 360.0, |ui| {
+                card(ui, "Filter", |ui| {
+                    ctl.chips_row(ui, P_TYPE, &TYPE_NAMES);
+                    ctl.knobs_lead(ui, 1, &[P_CUTOFF, P_RESO]);
+                });
+
+                card(ui, "Drive", |ui| {
+                    ctl.chips_row(ui, P_DRV_TYPE, &DRV_NAMES);
+                    ctl.knob_l(ui, P_DRIVE);
+                });
+
+                card(ui, "LFO", |ui| {
+                    ctl.chips_row(ui, P_LFO_SHP, &SHAPE_NAMES);
+                    ctl.toggle(ui, P_LFO_SYNC);
+                    if ctl.get(P_LFO_SYNC) >= 0.5 {
+                        ctl.slider(ui, P_LFO_DIV);
+                        ctl.knob(ui, P_LFO_DPT);
+                    } else {
+                        ctl.knobs(ui, &[P_LFO_RATE, P_LFO_DPT]);
+                    }
+                });
+            }, |ui| {
+                card(ui, "Env Follow", |ui| ctl.knobs(ui, &[P_ENV_DPT, P_ENV_ATK, P_ENV_REL]));
+
+                key_section(ui, state, &ctl);
+
+                card(ui, "Output", |ui| ctl.knobs(ui, &[P_OUTPUT, P_MIX]));
             });
-
-            card(ui, "Drive", |ui| {
-                ctl.chips_row(ui, P_DRV_TYPE, &DRV_NAMES);
-                ctl.knob_l(ui, P_DRIVE);
-            });
-
-            card(ui, "LFO", |ui| {
-                ctl.chips_row(ui, P_LFO_SHP, &SHAPE_NAMES);
-                ctl.toggle(ui, P_LFO_SYNC);
-                if ctl.get(P_LFO_SYNC) >= 0.5 {
-                    ctl.slider(ui, P_LFO_DIV);
-                    ctl.knob(ui, P_LFO_DPT);
-                } else {
-                    ctl.knobs(ui, &[P_LFO_RATE, P_LFO_DPT]);
-                }
-            });
-
-            card(ui, "Env Follow", |ui| ctl.knobs(ui, &[P_ENV_DPT, P_ENV_ATK, P_ENV_REL]));
-
-            key_section(ui, state, &ctl);
-
-            card(ui, "Output", |ui| ctl.knobs(ui, &[P_OUTPUT, P_MIX]));
             core_gui::help_block(
                 ui,
                 "filter_help",

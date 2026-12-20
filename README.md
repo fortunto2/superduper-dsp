@@ -92,7 +92,7 @@ click the name to read.
 | [**Kubyz**](effects/superduper-kubyz/README.md) | jaw-harp / khomus | 16-harmonic additive + 3-band formant + IPA vowel pad + tempo-sync mouth trajectory + Bashkir / Khomus / Real-D2 presets. |
 | [**Drum**](effects/superduper-drum/README.md) | drum machine | 6 analog-synthesis voices on consecutive white keys C-A. MIDI passthrough so one clip can drive Drum + bass synth together. |
 | [**Sampler**](effects/superduper-sampler/README.md) | polyphonic WAV player | Recursive sample folder scan + Pack picker, per-voice SVF filter, Reverse, Velocity→Amp/Cutoff, YIN pitch detection. |
-| **Piano** | SFZ multisample player | Samples not bundled. [One command](#piano-samples) fetches Salamander Grand V3 by Alexander Holm (CC-BY 3.0, ~715 MB). Supports SFZ packs in `~/Music/SFZ/` with velocity layers, sustain pedal, release samples, keyswitches. Matches sfizz within 0.3 dB. |
+| [**Piano**](effects/superduper-piano/README.md) | SFZ multisample player | Samples not bundled. [One command](#piano-samples) fetches Salamander Grand V3 by Alexander Holm (CC-BY 3.0, ~715 MB); [5 more free packs](effects/superduper-piano/README.md#more-free-packs) in [`packs/piano.json`](packs/piano.json). Supports SFZ packs in `~/Music/SFZ/` with velocity layers, sustain pedal, release samples, keyswitches. Matches sfizz within 0.3 dB. |
 
 All 37 share:
 

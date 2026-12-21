@@ -31,6 +31,7 @@ place = [
   { glob = "restore/**", who = "cargo: audio restoration", whose = "engine" },
   { glob = "transcribe/**", who = "cargo: audio to MIDI transcription, its model and parity tests", whose = "engine" },
   { glob = "crates/soundtrack/**", who = "cargo: the soundtrack tool (a project's music)", whose = "engine" },
+  { glob = "examples/agent-daw/**", who = "sdsp-studio and docs/agent-daw.md: the worked agent session (takes, stems, grid)", whose = "docs" },
   { glob = "tools/*/**", who = "cargo or python: the CLI tools (sdsp-chain, sdsp-mash, sdsp-runner, benches, patches)", whose = "tool" },
   { glob = "tools/*", who = "a person or agent: mix judging and checking scripts, validate_claps.py (pre-commit)", whose = "tool" },
   { glob = "mobile/**", who = "Xcode: the iOS apps (fly-ios, sdsp-ios)", whose = "engine" },
@@ -105,7 +106,6 @@ as_written = ["docs/plan/"]
 "synth-core/src/paulstretch.rs::render_frame" = 151
 "synth-core/src/pvoc.rs::pitch_frame" = 191
 "synth-core/src/wave_osc.rs::process" = 177
-"tools/sdsp-chain/src/main.rs::real_main" = 420
 "tools/sdsp-mash/src/render.rs::prepare" = 255
 "tools/sdsp-mash/src/render.rs::apply_section_transitions" = 153
 "tools/sdsp-runner/src/audio.rs::run" = 166

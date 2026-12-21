@@ -17,7 +17,7 @@ target/release/sdsp-studio shot examples/agent-daw studio.png --at 4.12 --take B
 
 Space toggles playback. Click or drag in the overview or lanes to seek. Loop repeats the take. Double-click a fader to reset its trim. Mute overrides solo. Switch takes with A–F and enable LUFS Match to compare against the first loaded render, with correction limited to ±18 dB. Switching beyond the end of a shorter take stops at its end, even in loop mode. Trims and solos belong to each take. Lower OUT before comparing loud material. The theme button uses the shared plugin theme preference.
 
-The header shows whole-render integrated loudness and true peak. The master panel measures playback after OUT, restarting on seek or take change. The playhead follows frames sent to the device. The overview shows the original render. The MIDI monitor shows the written keys at the playhead.
+The header shows whole-render integrated loudness and true peak. The Live output panel measures playback after OUT, restarting on seek or take change. The playhead follows frames sent to the device. The overview shows the original render. The MIDI monitor shows the written keys at the playhead.
 
 ## Write a session
 
@@ -29,7 +29,7 @@ Track effects, ducking, gain automation and pan are printed into the stems. A se
 
 Optional `grid.json` and `notes.md` or `notes.txt` live beside the TOML or in the parent session folder. The grid accepts restem downbeats in seconds, section IDs and start times, and a key string or tonic/mode pair. Section times must fall within the arrangement. Studio divides each interval between consecutive downbeats into equal beats using one optional `beats_per_bar` for the whole take (default 4). It cannot model tempo changes within a bar or meter changes. The last listed bar uses the preceding interval, or BPM for a single downbeat. Include the closing downbeat for an accurate final interval. Without downbeats Studio generates a constant grid from beat0 and BPM, defaulting to 120 BPM.
 
-Track `gain_db` and gain automation accept −60 to +12 dB. Pan accepts −1 to +1. Automation times must fall within the render and plugin values must stay within the parameter’s range.
+Track `gain_db` and gain automation accept −60 to +12 dB. Pan accepts −1 to +1. Automation times must be finite and nonnegative. Hold points may extend beyond the render. Plugin values must stay within the parameter’s range.
 
 ```json
 {"bpm":120,"beat0":0,"key":"D minor","sections":[{"id":"Call","t0":0},{"id":"Answer","t0":4}]}
@@ -60,4 +60,4 @@ Call `studio_read` with `{}` for take letters, position, notes, track names, pea
 
 Track names must be exact and unique in the selected take. Gains range from −60 to +12 dB. Read again after playback advances. Masking is an instantaneous mixmap estimate from the latest 4096 samples in the 32 logarithmic bus bands spanning 20 Hz to 20 kHz. Pause holds the last meter readings.
 
-For automation without a display or device, `inspect` advances the same mixer from zero to the requested time and prints one JSON snapshot. `shot` seeks directly to `--at` on the selected take and paints the paused window via egui_kittest at 1440 × 900 without accumulating playback meters. The time must be finite and between zero and the end of the take, inclusive. It needs a wgpu adapter.
+For automation without a display or device, `inspect` advances the same mixer from zero to the requested time and prints one JSON snapshot. `shot` paints the paused window at `--at` on the selected take via egui_kittest at 1440 × 900. Its live meters cover up to 0.4 seconds immediately before that position. The time must be finite and between zero and the end of the take, inclusive. It needs a wgpu adapter.

@@ -77,8 +77,14 @@ impl Studio {
             .collect();
         Self { deck, name, waves }
     }
-    pub fn draw(&self, ui: &mut Ui) {
-        kit::apply_style(ui.ctx(), kit::Family::Instrument);
+    pub fn show(&self, ctx: &Context) {
+        kit::apply_style(ctx, kit::Family::Instrument);
+        CentralPanel::default().show(ctx, |ui| {
+            ScrollArea::vertical().show(ui, |ui| self.draw(ui));
+        });
+    }
+
+    fn draw(&self, ui: &mut Ui) {
         let t = kit::tokens();
         let d = &self.deck;
         let index = d.selected.load(Relaxed);
@@ -91,7 +97,6 @@ impl Studio {
         let seconds = (d.pos.load(Relaxed) as f64 / s.mix.sr).min(end);
         let (bar, beat) = grid.position(seconds);
         let progress = (seconds / end) as f32;
-        let playing = d.playing.load(Relaxed);
         if ui.input(|i| i.key_pressed(Key::Space)) && !ui.ctx().wants_keyboard_input() {
             d.playing.fetch_xor(true, Relaxed);
         }
@@ -107,7 +112,7 @@ impl Studio {
             ui.heading(&self.name);
             ui.separator();
             ui.monospace(format!(
-                "{} BPM    {}    {} BARS     {:.1} LUFS-I    {:.1} dBTP",
+                "{} BPM    {}    {} BARS     RENDER  {:.1} LUFS-I    {:.1} dBTP",
                 grid.bpm,
                 grid.key(),
                 grid.downbeats.len(),
@@ -131,7 +136,21 @@ impl Studio {
             .corner_radius(4)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    switch(ui, if playing { "PAUSE" } else { "PLAY" }, &d.playing);
+                    let playing = d.playing.load(Relaxed);
+                    let transport = Button::new(if playing { "▶ PLAYING" } else { "⏸ PAUSED" })
+                        .selected(playing)
+                        .min_size(vec2(96., 30.));
+                    if ui
+                        .add(transport)
+                        .on_hover_text(if playing {
+                            "Pause (Space)"
+                        } else {
+                            "Play (Space)"
+                        })
+                        .clicked()
+                    {
+                        d.playing.fetch_xor(true, Relaxed);
+                    }
                     switch(ui, "LOOP", &d.looping);
                     if ui.button("|<").clicked() {
                         d.jump(0.)
@@ -351,6 +370,9 @@ fn sidebar(ui: &mut Ui, d: &Deck, bank: &Bank, seconds: f64) {
                             .selected(ch == take.letter)
                             .min_size(vec2(38., 31.)),
                     )
+                    .on_disabled_hover_text(format!(
+                        "Take {ch} is unavailable. Open a session folder containing take{ch}/mix.toml or take{ch}.toml."
+                    ))
                     .clicked()
                 {
                     let _ = d.select(ch);
@@ -359,7 +381,7 @@ fn sidebar(ui: &mut Ui, d: &Deck, bank: &Bank, seconds: f64) {
         });
         switch(ui, "LUFS MATCH", &d.matched);
     });
-    kit::card(ui, "Master   /   spectrum", |ui| {
+    kit::card(ui, "Live output   /   spectrum", |ui| {
         let r = kit::lcd_frame(ui, 170.);
         draw_spectrum_strip(ui, &d.scope, r, s.mix.sr as f32);
         let r = kit::lcd_frame(ui, 64.);

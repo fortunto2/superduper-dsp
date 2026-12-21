@@ -11,9 +11,7 @@ use ui::{Studio, SIZE};
 
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| self.draw(ui));
-        });
+        self.show(ctx);
         ctx.request_repaint_after(Duration::from_millis(33));
     }
 }
@@ -80,7 +78,7 @@ fn main() -> Result<(), String> {
             let mut h = egui_kittest::Harness::builder()
                 .with_size(SIZE)
                 .wgpu()
-                .build_ui_state(|ui, app: &mut Studio| app.draw(ui), app);
+                .build_state(|ctx, app: &mut Studio| app.show(ctx), app);
             h.run_steps(12);
             h.render()?.save(out).map_err(|e| e.to_string())
         }

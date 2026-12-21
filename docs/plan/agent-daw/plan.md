@@ -63,3 +63,52 @@ Co-Authored-By: GPT-6.3 Astra <noreply@openai.com>
 ```
 
 Final checks passed with four Cargo jobs and a private target directory. Ran `cargo build --release -p sdsp-studio`, `cargo test -p sdsp-studio`, `cargo clippy -p sdsp-studio --all-targets --no-deps -- -D warnings`, `cargo fmt --check -p sdsp-studio`, `git diff --check`, and release inspect for both sessions. Existing dependencies emit warnings. Removed the private target directory.
+
+## Round 2 · 2026-12-21
+
+Reviewed b1cc2b6 against each original finding. Retained its audio and session policies.
+
+| Finding | Code review and regression coverage |
+| --- | --- |
+| A1 | Preview validates the selected bank's inclusive time range, seeks to the start of the meter window and plays into the rounded frame. `shot_lands_on_at_with_live_meters` checks B at 36,000 frames, exact EOF and invalid times. |
+| A2 | Equal sample rates preserve seconds. `mix_switch_and_realtime` checks the first B sample and cursor. `shorter_take_stops_even_when_looping` checks silence and stop at shorter EOF. |
+| A3 | The public stem contract describes processed audio available for audition. `session_ranges_and_muted_stem` checks that a written mute preserves that audio and contributes silence. |
+| A4 | Engine, snapshot and UI use the same master bypass rule. `snapshot_mirrors_engine_master_bypass` compares samples and flags for mute, trim, solo and reset. |
+| A5 | Control resolves gains, bank, seek and unique track before any store. `invalid_control_is_atomic` checks rejected requests leave controls untouched. Separate atomic stores do not guarantee simultaneous observation across threads. |
+| A6 | `session_ranges_and_muted_stem` covers gain, pan, automation and legal hold points. `grid_rejects_invalid_times` covers beat origin, downbeats and section bounds. |
+| A7 | `grid_uses_actual_intervals_and_meter` checks unequal bar lengths and generated three-beat bars. One meter per take and uniform beats within each bar are documented. |
+| A8 | `device_selects_rate_format_and_channels` covers format negotiation, unsupported rates and extra channels. Startup propagates device errors before opening the window. |
+
+C is covered by these tests plus `mute_solo_gain_against_chain` (relative error power below 1e-6), and the LUFS and allocation checks in `mix_switch_and_realtime` (under 0.2 LU, zero allocations during playback and switching).
+
+### Critic log
+
+1. Ran `git diff | swarm second-opinion`. Swarm selected Codex but the in-process app server failed with EPERM. Written review found the missing-take hint assumed a directory session. A direct TOML opens only A. Changed the hint to explain opening a session folder and added a headless canvas and transport regression.
+2. Retried the same command after that change. Same sandbox error. B1 uses the full central panel for both paths, avoiding the harness's content-sized frame. B2 identifies render and live output separately. B3 reads state after handling Space and names the action in the tooltip. B4 keeps unavailable buttons disabled and provides both accepted layouts. No serious issue found in source review.
+
+### Verification and handoff
+
+The sandbox exposed no wgpu adapter for the lead's shot command. Used a temporary CPU rasterizer on the same egui meshes for B at 4.12 s. Inspected the 1440 × 900 composition and verified every pixel on the last row and column had the dark background. The button read PAUSED, the render measured −13.6 dBTP and live output measured −14.3 dBTP. Removed temporary test code. GPU output and hardware playback remain unverified here.
+
+Git refused a write probe in the linked worktree metadata directory (EPERM). No commit or push. Suggested milestone messages for `git commit --no-verify` follow.
+
+```
+Keep Studio shots consistent with the desktop transport
+
+Share the full-window panel, distinguish render levels from live output,
+show playback state and explain how to load missing takes. Correct the
+guide's meter window and automation timing.
+
+Co-Authored-By: GPT-6.3 Astra <noreply@openai.com>
+```
+
+```
+Catch uncovered Studio edges and stale playback labels without a GPU
+
+Check full-frame paint coverage and Space toggling in the headless view.
+Record the review and regression checks in the plan.
+
+Co-Authored-By: GPT-6.3 Astra <noreply@openai.com>
+```
+
+Final checks passed with locked dependencies. Studio passed 13/13 tests. Chain passed 42/42 after building the CLI required by seven end-to-end tests. Studio fmt and Clippy (all targets, no dependencies, warnings denied) and git diff --check passed. Existing dependencies emit warnings.

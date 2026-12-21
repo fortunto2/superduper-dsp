@@ -362,3 +362,24 @@ fn device_selects_rate_format_and_channels() {
     engine.write(&mut signed, 3);
     assert_eq!(signed, [i16::MAX, i16::MIN, 0]);
 }
+
+#[test]
+fn studio_fills_canvas_and_shows_transport_state() {
+    use super::{egui, Studio, SIZE};
+    let app = Studio::new(short_deck(), "Session".into());
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(SIZE)
+        .build_state(|ctx, app: &mut Studio| app.show(ctx), app);
+    h.run_steps(3);
+    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE);
+    assert!(h.output().shapes.iter().any(|s| matches!(&s.shape,
+        egui::Shape::Rect(r) if r.rect.contains_rect(canvas) && s.clip_rect.contains_rect(canvas)
+            && r.fill == superduper_synth_core::ui_kit::tokens().bg)));
+    for (playing, label) in [(false, "PAUSED"), (true, "PLAYING")] {
+        assert_eq!(h.state().deck.playing.load(Relaxed), playing);
+        assert!(h.output().shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Text(t) if t.galley.text().ends_with(label))));
+        h.key_press(egui::Key::Space);
+        h.run_steps(2);
+    }
+}

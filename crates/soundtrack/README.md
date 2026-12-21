@@ -1,5 +1,7 @@
 # OpenSoundtrack
 
+[![crates.io](https://img.shields.io/crates/v/opensoundtrack.svg)](https://crates.io/crates/opensoundtrack) [![docs.rs](https://img.shields.io/docsrs/opensoundtrack)](https://docs.rs/opensoundtrack)
+
 **Music that knows where the cuts are.** Describe what your film does (intro, build, hit, drop, outro) and OpenSoundtrack writes the music for it. The cut plan comes straight out of that music, so every shot lands on a downbeat. Already have a cut? It bends the music to fit the film.
 
 ![How OpenSoundtrack works: plan, music, cuts](../../docs/opensoundtrack-flow.svg)
@@ -16,6 +18,7 @@ Outputs: `mix.wav`, `score.mid`, `arrangement.json`, `grid.otio` / `plan.otio` f
 ## Try it
 
 ```bash
+cargo install opensoundtrack                                         # the soundtrack CLI
 git clone https://github.com/fortunto2/superduper-dsp && cd superduper-dsp
 cargo run -p opensoundtrack -- templates                                   # ad-15, ad-30, product-reveal, reel-60
 cargo run -p opensoundtrack -- realise ad-30 --theme theme.json --length 30 --out out/

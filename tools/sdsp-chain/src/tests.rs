@@ -105,7 +105,7 @@ fn the_piano_plays_a4_at_440_and_velocity_is_dynamics() {
     }
     let sr = 48_000.0;
     let n = |on: f64, off: f64, vel: f64| NoteEv { on: (on * sr) as usize, off: (off * sr) as usize, key: 69, vel };
-    let a = inst_piano(&vec![], &vec![], &InstrumentMotion::default(), &[n(0.0, 1.0, 100.0 / 127.0), n(1.5, 2.5, 20.0 / 127.0)], (3.5 * sr) as usize, sr);
+    let a = inst_piano(&vec![], &vec![], &InstrumentMotion::default(), &[n(0.0, 1.0, 100.0 / 127.0), n(1.5, 2.5, 20.0 / 127.0)], (3.5 * sr) as usize, sr).unwrap();
     // the strongest bin of the loud note
     let seg = &a.l[(0.1 * sr) as usize..(0.9 * sr) as usize];
     let best = (400..480)
@@ -183,7 +183,7 @@ fn wave_preset_changes_only_after_step() {
 
 fn wave_render(motion: &InstrumentMotion) -> Audio {
     let note = NoteEv { on: 0, off: 96_000, key: 45, vel: 0.8 };
-    inst_wave(&vec![], &vec![], motion, &[note], 96_000, SR)
+    inst_wave(&vec![], &vec![], motion, &[note], 96_000, SR).unwrap()
 }
 
 #[test]

@@ -58,6 +58,7 @@ members = [
     "tools/wave-inspect",
     "tools/vocal-inspect",
     "tools/sdsp-chain",
+    "tools/sdsp-studio",
     "tools/sdsp-test-kit",
     "tools/sdsp-mash",
     "tools/nam-test","tools/nam-bench","tools/wave-pitch-bench","tools/pitch-bench","tools/sdsp-tune",

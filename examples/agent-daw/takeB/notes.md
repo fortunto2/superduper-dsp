@@ -1,0 +1,1 @@
+B   /   Double the plucks and add a delay. Pull Halo down 4 dB to leave room for the echoes.

@@ -75,7 +75,6 @@ as_written = ["docs/plan/"]
 "crates/soundtrack/src/fit.rs::fit_music" = 246
 "crates/soundtrack/src/generate.rs::build_keeping" = 185
 "crates/soundtrack/src/grid.rs::from_arrangement" = 170
-"crates/soundtrack/src/main.rs::run" = 383
 "crates/soundtrack/src/render.rs::render_once" = 232
 "crates/soundtrack/src/rpp.rs::import" = 431
 "crates/soundtrack/src/rpp.rs::read_item" = 199

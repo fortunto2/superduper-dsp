@@ -10,10 +10,21 @@ fn lib_references_resolve_list_and_stay_inside_the_root() {
     std::fs::write(dir.join("my-cut.json"), "{}").unwrap();
     std::env::set_var("STUDIO_LIBRARY", &root);
 
-    assert_eq!(resolve("plain/path.json").unwrap(), std::path::PathBuf::from("plain/path.json"));
-    assert_eq!(resolve("lib:soundtrack/templates/my-cut").unwrap(), dir.join("my-cut.json"));
+    assert_eq!(
+        resolve("plain/path.json").unwrap(),
+        std::path::PathBuf::from("plain/path.json")
+    );
+    assert_eq!(
+        resolve("lib:soundtrack/templates/my-cut").unwrap(),
+        dir.join("my-cut.json")
+    );
     assert!(references("templates").contains("lib:soundtrack/templates/my-cut"));
-    for bad in ["lib:", "lib:../etc/passwd", "lib:/etc/passwd", "lib:soundtrack/../x"] {
+    for bad in [
+        "lib:",
+        "lib:../etc/passwd",
+        "lib:/etc/passwd",
+        "lib:soundtrack/../x",
+    ] {
         assert!(resolve(bad).is_err(), "{bad} must be refused");
     }
     assert!(resolve("lib:soundtrack/templates/missing").is_err());

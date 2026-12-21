@@ -46,7 +46,10 @@ pub fn chain_bin() -> PathBuf {
 /// A path as the inside of a TOML basic string. Windows paths carry backslashes
 /// (and `\\?\` verbatim prefixes), which TOML reads as escapes unless doubled.
 pub fn toml_str(p: &Path) -> String {
-    p.display().to_string().replace('\\', "\\\\").replace('"', "\\\"")
+    p.display()
+        .to_string()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
 }
 
 fn fmt_params(p: &BTreeMap<String, f64>) -> String {
@@ -512,6 +515,9 @@ mod toml_str_tests {
         let p = Path::new(r"\\?\C:\Users\kid\Temp\lv\kick.wav");
         let doc = format!("out = \"{}\"\n", toml_str(p));
         let v: toml::Value = toml::from_str(&doc).expect("valid TOML");
-        assert_eq!(v["out"].as_str(), Some(r"\\?\C:\Users\kid\Temp\lv\kick.wav"));
+        assert_eq!(
+            v["out"].as_str(),
+            Some(r"\\?\C:\Users\kid\Temp\lv\kick.wav")
+        );
     }
 }

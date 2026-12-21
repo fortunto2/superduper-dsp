@@ -150,7 +150,11 @@ fn scan(text: &str) -> (Vec<String>, Option<String>, (f64, u32, u32), bool) {
             }
         }
         if in_tempo_env && t.starts_with("PT ") {
-            let bpm: f64 = t.split_whitespace().nth(2).and_then(|x| x.parse().ok()).unwrap_or(0.0);
+            let bpm: f64 = t
+                .split_whitespace()
+                .nth(2)
+                .and_then(|x| x.parse().ok())
+                .unwrap_or(0.0);
             if (bpm - tempo.0).abs() > 1e-6 {
                 moves = true;
             }
@@ -167,10 +171,17 @@ pub fn read_project(path: &Path) -> Result<Project> {
         bail!("{}: no tracks", path.display());
     }
     if moves {
-        bail!("{}: the tempo changes inside the song; restem handles one tempo only", path.display());
+        bail!(
+            "{}: the tempo changes inside the song; restem handles one tempo only",
+            path.display()
+        );
     }
     let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
-    let project = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+    let project = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string();
     let base = pattern
         .unwrap_or_else(|| "$project".into())
         .replace("$project", &project);
@@ -183,7 +194,12 @@ pub fn read_project(path: &Path) -> Result<Project> {
             missing.push(wav.display().to_string());
             continue;
         }
-        tracks.push(StemTrack { num, name: name.clone(), id: format!("{num:03}-{}", slug(name)), wav });
+        tracks.push(StemTrack {
+            num,
+            name: name.clone(),
+            id: format!("{num:03}-{}", slug(name)),
+            wav,
+        });
     }
     if tracks.is_empty() {
         bail!(
@@ -223,7 +239,12 @@ pub struct Edit {
 /// `name=2-20; repeat=8-20 mute 1 18; 20-end` (bars from 0; names optional).
 pub fn parse_edits(spec: &str) -> Result<Vec<Edit>> {
     let mut out = vec![];
-    for (i, part) in spec.split(';').map(str::trim).filter(|p| !p.is_empty()).enumerate() {
+    for (i, part) in spec
+        .split(';')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .enumerate()
+    {
         let (name, rest) = match part.split_once('=') {
             Some((n, r)) => (n.trim().to_string(), r.trim()),
             None => (format!("edit-{}", i + 1), part),
@@ -233,10 +254,16 @@ pub fn parse_edits(spec: &str) -> Result<Vec<Edit>> {
         let (a, b) = range
             .split_once('-')
             .ok_or_else(|| anyhow!("edit «{part}»: bars as from-to (to may be «end»)"))?;
-        let from: u32 = a.trim().parse().map_err(|_| anyhow!("edit «{part}»: bad bar «{a}»"))?;
+        let from: u32 = a
+            .trim()
+            .parse()
+            .map_err(|_| anyhow!("edit «{part}»: bad bar «{a}»"))?;
         let to = match b.trim() {
             "end" => None,
-            x => Some(x.parse::<u32>().map_err(|_| anyhow!("edit «{part}»: bad bar «{x}»"))?),
+            x => Some(
+                x.parse::<u32>()
+                    .map_err(|_| anyhow!("edit «{part}»: bad bar «{x}»"))?,
+            ),
         };
         if to.is_some_and(|t| t <= from) {
             bail!("edit «{part}»: ends before it starts");
@@ -244,13 +271,23 @@ pub fn parse_edits(spec: &str) -> Result<Vec<Edit>> {
         let mut mute = vec![];
         match words.next() {
             None => {}
-            Some("mute") => mute.extend(words.flat_map(|w| w.split(',')).filter(|w| !w.is_empty()).map(String::from)),
+            Some("mute") => mute.extend(
+                words
+                    .flat_map(|w| w.split(','))
+                    .filter(|w| !w.is_empty())
+                    .map(String::from),
+            ),
             Some(w) => bail!("edit «{part}»: «{w}» — only «mute <tracks>» may follow the bars"),
         }
         if mute.is_empty() && rest.split_whitespace().nth(1) == Some("mute") {
             bail!("edit «{part}»: «mute» names no track");
         }
-        out.push(Edit { name, from, to, mute });
+        out.push(Edit {
+            name,
+            from,
+            to,
+            mute,
+        });
     }
     if out.is_empty() {
         bail!("an empty edit list");
@@ -266,8 +303,14 @@ pub fn auto_edits(song_s: f64, bar_s: f64, target_s: f64) -> Vec<Edit> {
     let phrase_s = PHRASE_BARS as f64 * bar_s;
     let phrases = ((target_s - song_s) / phrase_s).round() as i64;
     let song_bars = (song_s / bar_s).floor() as u32;
-    let mid = ((song_bars as f64 / 2.0 / PHRASE_BARS as f64).round() as u32 * PHRASE_BARS).max(PHRASE_BARS);
-    let e = |name: &str, from: u32, to: Option<u32>| Edit { name: name.into(), from, to, mute: vec![] };
+    let mid = ((song_bars as f64 / 2.0 / PHRASE_BARS as f64).round() as u32 * PHRASE_BARS)
+        .max(PHRASE_BARS);
+    let e = |name: &str, from: u32, to: Option<u32>| Edit {
+        name: name.into(),
+        from,
+        to,
+        mute: vec![],
+    };
     if phrases == 0 || mid >= song_bars {
         return vec![e("song", 0, None)];
     }
@@ -284,7 +327,10 @@ pub fn auto_edits(song_s: f64, bar_s: f64, target_s: f64) -> Vec<Edit> {
         out
     } else {
         let cut = ((-phrases) as u32 * PHRASE_BARS).min(song_bars - mid);
-        vec![e("first-half", 0, Some(mid)), e("second-half", mid + cut, None)]
+        vec![
+            e("first-half", 0, Some(mid)),
+            e("second-half", mid + cut, None),
+        ]
     }
 }
 
@@ -296,7 +342,13 @@ pub fn layout(edits: &[Edit], bar_s: f64, song_s: f64) -> Result<Vec<(f64, f64, 
         let a = e.from as f64 * bar_s;
         let b = e.to.map(|x| x as f64 * bar_s).unwrap_or(song_s);
         if a >= song_s - 1e-9 || b > song_s + bar_s * 0.5 {
-            bail!("edit {} (bars {}-{}) runs past the song's {:.2} s", e.name, e.from, e.to.map(|x| x.to_string()).unwrap_or("end".into()), song_s);
+            bail!(
+                "edit {} (bars {}-{}) runs past the song's {:.2} s",
+                e.name,
+                e.from,
+                e.to.map(|x| x.to_string()).unwrap_or("end".into()),
+                song_s
+            );
         }
         if e.to.is_none() && i + 1 != edits.len() {
             eprintln!("restem: edit {} runs to the song's end but is not the last; the next one starts off the bar grid", e.name);
@@ -310,7 +362,13 @@ pub fn layout(edits: &[Edit], bar_s: f64, song_s: f64) -> Result<Vec<(f64, f64, 
 
 /// One stem's channels spliced by `layout`, a centred linear crossfade of
 /// `xfade` samples at every splice; `gains[k]` scales piece k (0 = muted).
-pub fn splice(src: &[Vec<f32>], sr: f64, lay: &[(f64, f64, f64)], gains: &[f32], xfade: usize) -> Vec<Vec<f32>> {
+pub fn splice(
+    src: &[Vec<f32>],
+    sr: f64,
+    lay: &[(f64, f64, f64)],
+    gains: &[f32],
+    xfade: usize,
+) -> Vec<Vec<f32>> {
     let s = |x: f64| (x * sr).round() as i64;
     let total = lay.last().map(|&(o, _, l)| s(o + l)).unwrap_or(0).max(0) as usize;
     let half = (xfade / 2) as i64;
@@ -356,7 +414,9 @@ pub fn read_wav(p: &Path) -> Result<(Vec<Vec<f32>>, u32)> {
         hound::SampleFormat::Float => r.samples::<f32>().collect::<Result<_, _>>()?,
         hound::SampleFormat::Int => {
             let scale = 1.0 / (1u64 << (spec.bits_per_sample - 1)) as f32;
-            r.samples::<i32>().map(|x| x.map(|v| v as f32 * scale)).collect::<Result<_, _>>()?
+            r.samples::<i32>()
+                .map(|x| x.map(|v| v as f32 * scale))
+                .collect::<Result<_, _>>()?
         }
     };
     let mut out = vec![Vec::with_capacity(flat.len() / ch); ch];
@@ -401,9 +461,19 @@ pub fn parse_duck(s: &str) -> Result<Duck> {
         bail!("--duck «{s}»: track:key[:dB[:release ms]]");
     }
     let num = |i: usize, d: f64| -> Result<f64> {
-        p.get(i).map(|x| x.parse::<f64>().map_err(|_| anyhow!("--duck «{s}»: «{x}» is not a number"))).unwrap_or(Ok(d))
+        p.get(i)
+            .map(|x| {
+                x.parse::<f64>()
+                    .map_err(|_| anyhow!("--duck «{s}»: «{x}» is not a number"))
+            })
+            .unwrap_or(Ok(d))
     };
-    Ok(Duck { track: p[0].into(), key: p[1].into(), db: num(2, 5.0)?, release_ms: num(3, 110.0)? })
+    Ok(Duck {
+        track: p[0].into(),
+        key: p[1].into(),
+        db: num(2, 5.0)?,
+        release_ms: num(3, 110.0)?,
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -430,24 +500,43 @@ pub struct Added {
 pub fn parse_add(s: &str) -> Result<Added> {
     if let Some((path, g)) = s.rsplit_once(':') {
         if let Ok(gain_db) = g.trim().parse::<f64>() {
-            return Ok(Added { wav: PathBuf::from(path), gain_db });
+            return Ok(Added {
+                wav: PathBuf::from(path),
+                gain_db,
+            });
         }
     }
-    Ok(Added { wav: PathBuf::from(s), gain_db: 0.0 })
+    Ok(Added {
+        wav: PathBuf::from(s),
+        gain_db: 0.0,
+    })
 }
 
 impl Default for Mix {
     /// The trailer bed's mix (kubiz.RPP, 2026-12-20): -8 dB a stem, light
     /// tape saturation, limiter at +4.5 dB in, -1 dBTP: about -15 LUFS.
     fn default() -> Self {
-        Mix { headroom_db: -8.0, saturate_drive: 2.0, saturate_mix: 0.35, limit_in_db: 4.5, ceiling_db: -1.0, ducks: vec![], adds: vec![] }
+        Mix {
+            headroom_db: -8.0,
+            saturate_drive: 2.0,
+            saturate_mix: 0.35,
+            limit_in_db: 4.5,
+            ceiling_db: -1.0,
+            ducks: vec![],
+            adds: vec![],
+        }
     }
 }
 
 /// The sdsp-chain recipe: one track per cut stem, keys before the tracks
 /// they duck (a key must be rendered before its user), then the master.
 /// Each stem is (id, wav, gain over the headroom).
-pub fn chain_toml(stems: &[(String, PathBuf, f64)], mix: &Mix, sr: u32, out: &Path) -> Result<String> {
+pub fn chain_toml(
+    stems: &[(String, PathBuf, f64)],
+    mix: &Mix,
+    sr: u32,
+    out: &Path,
+) -> Result<String> {
     let q = |p: &Path| soundtrack::render::toml_str(p);
     let keys: Vec<&str> = mix.ducks.iter().map(|d| d.key.as_str()).collect();
     let mut order: Vec<&(String, PathBuf, f64)> = stems.iter().collect();
@@ -459,14 +548,26 @@ pub fn chain_toml(stems: &[(String, PathBuf, f64)], mix: &Mix, sr: u32, out: &Pa
             }
         }
         if keys.contains(&d.track.as_str()) {
-            bail!("{} both ducks and keys a duck; sdsp-chain renders keys first", d.track);
+            bail!(
+                "{} both ducks and keys a duck; sdsp-chain renders keys first",
+                d.track
+            );
         }
     }
     let mut t = format!("sample_rate = {sr}\nout = \"{}\"\n", q(out));
     for (id, wav, gain) in order {
-        let _ = write!(t, "\n[[track]]\nname = \"{id}\"\ninput = \"{}\"\ngain_db = {:?}\n", q(wav), mix.headroom_db + gain);
+        let _ = write!(
+            t,
+            "\n[[track]]\nname = \"{id}\"\ninput = \"{}\"\ngain_db = {:?}\n",
+            q(wav),
+            mix.headroom_db + gain
+        );
         if let Some(d) = mix.ducks.iter().find(|d| &d.track == id) {
-            let _ = write!(t, "duck_from = \"{}\"\nduck_db = {:?}\nduck_release_ms = {:?}\n", d.key, d.db, d.release_ms);
+            let _ = write!(
+                t,
+                "duck_from = \"{}\"\nduck_db = {:?}\nduck_release_ms = {:?}\n",
+                d.key, d.db, d.release_ms
+            );
         }
     }
     let _ = write!(
@@ -529,7 +630,13 @@ pub fn grid(p: &Project, edits: &[Edit], lay: &[(f64, f64, f64)], muted: &[Vec<S
             b += n;
         }
         if k > 0 {
-            hits.push(GPoint { name: format!("splice {}", e.name), bar, beat: 0.0, t: o, kind: "music".into() });
+            hits.push(GPoint {
+                name: format!("splice {}", e.name),
+                bar,
+                beat: 0.0,
+                t: o,
+                kind: "music".into(),
+            });
         }
     }
     let bars: Vec<GBar> = (0..=length_bars)
@@ -546,7 +653,10 @@ pub fn grid(p: &Project, edits: &[Edit], lay: &[(f64, f64, f64)], muted: &[Vec<S
     }
     let source = format!(
         "{}, {} stems re-arranged by soundtrack restem",
-        p.path.file_name().and_then(|s| s.to_str()).unwrap_or("project"),
+        p.path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("project"),
         p.tracks.len()
     );
     let mut g = Grid {
@@ -564,11 +674,19 @@ pub fn grid(p: &Project, edits: &[Edit], lay: &[(f64, f64, f64)], muted: &[Vec<S
         phrases,
         hits,
         motif_onsets: vec![],
-        downbeats: bars.iter().take(length_bars as usize).map(|b| b.t).collect(),
+        downbeats: bars
+            .iter()
+            .take(length_bars as usize)
+            .map(|b| b.t)
+            .collect(),
         bars,
         extra: Extra::new(),
     };
-    let secs: Vec<String> = g.sections.iter().map(|s| format!("{} at {:.1} s", s.role, s.t0)).collect();
+    let secs: Vec<String> = g
+        .sections
+        .iter()
+        .map(|s| format!("{} at {:.1} s", s.role, s.t0))
+        .collect();
     g.summary = doc::clip_summary(format!(
         "Music grid, {}, {:.0} bpm, {} bars over {:.1} s; sections: {}.",
         g.source,
@@ -614,7 +732,11 @@ pub fn run(o: &Opts) -> Result<Report> {
         let r = hound::WavReader::open(&t.wav).with_context(|| t.wav.display().to_string())?;
         let spec = r.spec();
         if sr != 0 && spec.sample_rate != sr {
-            bail!("{}: {} Hz, the other stems {sr} Hz", t.wav.display(), spec.sample_rate);
+            bail!(
+                "{}: {} Hz, the other stems {sr} Hz",
+                t.wav.display(),
+                spec.sample_rate
+            );
         }
         sr = spec.sample_rate;
         song_s = song_s.max(r.duration() as f64 / sr as f64);
@@ -636,7 +758,12 @@ pub fn run(o: &Opts) -> Result<Report> {
     // mutes resolve to track ids up front, so a typo fails before any audio work
     let mut muted: Vec<Vec<String>> = vec![];
     for e in &edits {
-        let mut m: Vec<String> = e.mute.iter().chain(&o.mute).map(|m| p.track(m).map(|t| t.id.clone())).collect::<Result<_>>()?;
+        let mut m: Vec<String> = e
+            .mute
+            .iter()
+            .chain(&o.mute)
+            .map(|m| p.track(m).map(|t| t.id.clone()))
+            .collect::<Result<_>>()?;
         m.dedup();
         muted.push(m);
     }
@@ -651,7 +778,10 @@ pub fn run(o: &Opts) -> Result<Report> {
     let mut stems = vec![];
     for t in &p.tracks {
         let (chans, _) = read_wav(&t.wav)?;
-        let gains: Vec<f32> = muted.iter().map(|m| if m.contains(&t.id) { 0.0 } else { 1.0 }).collect();
+        let gains: Vec<f32> = muted
+            .iter()
+            .map(|m| if m.contains(&t.id) { 0.0 } else { 1.0 })
+            .collect();
         let cut = splice(&chans, sr as f64, &lay, &gains, xfade);
         let dst = stem_dir.join(format!("{}.wav", t.id));
         write_wav(&dst, &cut, sr)?;
@@ -664,7 +794,10 @@ pub fn run(o: &Opts) -> Result<Report> {
         if asr != sr {
             bail!("{}: {asr} Hz, the stems {sr} Hz", a.wav.display());
         }
-        let id = format!("add-{}", slug(a.wav.file_stem().and_then(|s| s.to_str()).unwrap_or("part")));
+        let id = format!(
+            "add-{}",
+            slug(a.wav.file_stem().and_then(|s| s.to_str()).unwrap_or("part"))
+        );
         if stems.iter().any(|(s, _, _)| *s == id) {
             bail!("two added parts named {id}");
         }
@@ -681,14 +814,26 @@ pub fn run(o: &Opts) -> Result<Report> {
     std::fs::write(&toml, chain_toml(&stems, &mix, sr, &mix_wav)?)?;
     let g = grid(&p, &edits, &lay, &muted);
     doc::write(&o.out.join("grid.json"), &serde_json::to_value(&g)?)?;
-    doc::write(&o.out.join("grid.otio"), &soundtrack::otio::grid_to_otio(&g, o.fps))?;
+    doc::write(
+        &o.out.join("grid.otio"),
+        &soundtrack::otio::grid_to_otio(&g, o.fps),
+    )?;
     let (mix_out, lufs) = if o.dry {
         (None, None)
     } else {
-        let bin = o.chain.clone().unwrap_or_else(soundtrack::render::chain_bin);
+        let bin = o
+            .chain
+            .clone()
+            .unwrap_or_else(soundtrack::render::chain_bin);
         let text = soundtrack::render::run_chain(&bin, &toml)?;
         std::fs::write(o.out.join("chain.log"), &text)?;
         (Some(mix_wav), soundtrack::render::master_lufs(&text))
     };
-    Ok(Report { length_s, toml, mix: mix_out, lufs, grid: g })
+    Ok(Report {
+        length_s,
+        toml,
+        mix: mix_out,
+        lufs,
+        grid: g,
+    })
 }

@@ -52,13 +52,21 @@ fn real_main() -> Result<()> {
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().ok_or_else(|| anyhow!("{a} needs a value"));
-        let num = |v: String| v.parse::<f64>().map_err(|_| anyhow!("{a}: «{v}» is not a number"));
+        let num = |v: String| {
+            v.parse::<f64>()
+                .map_err(|_| anyhow!("{a}: «{v}» is not a number"))
+        };
         match a.as_str() {
             "--edits" => o.edits = Some(val()?),
             "--length" => o.length = Some(num(val()?)?),
             "--out" => out = Some(PathBuf::from(val()?)),
             "--duck" => o.mix.ducks.push(restem::parse_duck(&val()?)?),
-            "--mute" => o.mute.extend(val()?.split([',', ' ']).filter(|x| !x.is_empty()).map(String::from)),
+            "--mute" => o.mute.extend(
+                val()?
+                    .split([',', ' '])
+                    .filter(|x| !x.is_empty())
+                    .map(String::from),
+            ),
             "--add" => o.mix.adds.push(restem::parse_add(&val()?)?),
             "--headroom" => o.mix.headroom_db = num(val()?)?,
             "--limit-in" => o.mix.limit_in_db = num(val()?)?,
@@ -78,12 +86,21 @@ fn real_main() -> Result<()> {
     o.out = out.ok_or_else(|| anyhow!("--out DIR is required"))?;
     let r = restem::run(&o)?;
     for s in &r.grid.sections {
-        println!("  {:>7.2}-{:>7.2} s  bars {:>3}+{:<3} {}", s.t0, s.t1, s.bar, s.bars, s.id);
+        println!(
+            "  {:>7.2}-{:>7.2} s  bars {:>3}+{:<3} {}",
+            s.t0, s.t1, s.bar, s.bars, s.id
+        );
     }
-    println!("length {:.3} s ({} bars at {} bpm)", r.length_s, r.grid.length_bars, r.grid.bpm);
+    println!(
+        "length {:.3} s ({} bars at {} bpm)",
+        r.length_s, r.grid.length_bars, r.grid.bpm
+    );
     println!("recipe {}", r.toml.display());
     if let Some(m) = &r.mix {
-        let lufs = r.lufs.map(|l| format!("{l:.1} LUFS-I")).unwrap_or_else(|| "LUFS not read".into());
+        let lufs = r
+            .lufs
+            .map(|l| format!("{l:.1} LUFS-I"))
+            .unwrap_or_else(|| "LUFS not read".into());
         println!("mix    {}  {lufs}", m.display());
     }
     Ok(())

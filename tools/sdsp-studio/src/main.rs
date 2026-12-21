@@ -88,6 +88,23 @@ fn main() -> Result<(), String> {
             println!("{}", agent::snapshot(&app.deck));
             Ok(())
         }
+        [cmd, path] if cmd == "mcp" => {
+            // The agent's door without a window or a sound card: the deck plays in real
+            // time into nothing, so studio_read sees the levels and masking move.
+            let app = open(path)?;
+            let d = app.deck.clone();
+            let sr = d.bank().take.session.mix.sr;
+            std::thread::spawn(move || {
+                let mut engine = Engine::new(d);
+                let mut buf = [0.; 1024];
+                let block = Duration::from_secs_f64(512. / sr);
+                loop {
+                    engine.fill(&mut buf);
+                    std::thread::sleep(block);
+                }
+            });
+            agent::serve(app.deck.clone()).map_err(|e| e.to_string())
+        }
         [path] | [path, _] if args.len() == 1 || args[1] == "--mcp" => {
             let app = open(path)?;
             let _stream = app.deck.output()?;
@@ -111,7 +128,7 @@ fn main() -> Result<(), String> {
             .map_err(|e| e.to_string())
         }
         _ => {
-            Err("sdsp-studio <session> [--mcp] | inspect <session> | shot <session> <out.png> [--at seconds] [--take B]".into())
+            Err("sdsp-studio <session> [--mcp] | mcp <session> | inspect <session> | shot <session> <out.png> [--at seconds] [--take B]".into())
         }
     }
 }

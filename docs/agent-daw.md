@@ -52,6 +52,8 @@ Configure a local stdio MCP client to launch Studio with an absolute session pat
 }
 ```
 
+With no screen or sound card (a script, a headless agent, CI), `sdsp-studio mcp <session>` serves the same two tools with no window and no audio: the deck plays in real time into nothing, so levels and masking still move.
+
 Call `studio_read` with `{}` for take letters, position, notes, track names, peaks, trims, render and live loudness, true peak and masking. Then call `studio_control` with any subset of these fields.
 
 ```json

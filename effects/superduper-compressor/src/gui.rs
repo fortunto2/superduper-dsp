@@ -1,14 +1,15 @@
-//! GUI for SuperDuper Compressor.
+//! GUI for SuperDuper Compressor, laid out like the mastering compressors
+//! people know (FabFilter Pro-C, ZLCompressor): the picture first, then the
+//! five knobs that make the sound, the expert controls folded underneath.
 //!
-//! Layout, top to bottom:
-//!   1. Top bar (preset, bypass, build).
-//!   2. **Scope** — live waveform of input (faint) + output (bright),
-//!      gain-reduction overlay (magenta) draped over the top, and the
-//!      static compression curve (orange) drawn behind both. Modelled
-//!      after ZLCompressor's mastering view but rendered in our
-//!      phosphor-green theme.
-//!   3. Knobs / sliders organised into Compression / Envelope / Detector
-//!      / Lookahead / Output sections.
+//!   1. Header (preset bar, A/B, bypass).
+//!   2. Display row: the **transfer curve** (input dB → output dB, threshold,
+//!      knee, a live dot at the current input level; drag it sideways to move
+//!      Threshold), IN / GR / OUT meters in dB, and 4 s of gain reduction on a
+//!      dB scale.
+//!   3. Compression: Threshold, Ratio, Attack, Release, Makeup; Curve, Mix, Ceiling.
+//!   4. Advanced (folds to a one-line summary): Envelope, Detector, Bus key —
+//!      the key's rows only once a key track is picked.
 
 use std::sync::atomic::Ordering;
 
@@ -19,6 +20,7 @@ use superduper_synth_core::dsp_blocks::{compressor_gain_db_curve, CompressorCurv
 use superduper_synth_core::gui as core_gui;
 
 use crate::presets::PRESETS;
+use superduper_synth_core::ui_kit::{self, card, Ctl, KnobSize};
 use crate::{
     PARAMS, P_ATTACK, P_AUTO_REL, P_CEILING, P_CURVE, P_HOLD, P_KNEE, P_LINK, P_LOOKAHEAD, P_MS_MODE,
     P_MAKEUP, P_MIX, P_OS, P_RANGE, P_RATIO, P_RELEASE, P_SC_HPF, P_THRESHOLD, SCOPE_LEN,
@@ -38,39 +40,19 @@ pub fn new_resize_bridge() -> ResizeBridge {
     core_gui::new_resize_bridge(DEFAULT_WIDTH, DEFAULT_HEIGHT)
 }
 
-const HPF_NAMES: [&str; 4] = ["Off", "80 Hz", "150 Hz", "300 Hz"];
+const HPF_NAMES: [&str; 4] = ["Off", "80", "150", "300"];
 const OS_NAMES: [&str; 3] = ["Off", "2×", "4×"];
 const CURVE_NAMES: [&str; 3] = ["Clean", "Pump", "Smooth"];
 const DETECTOR_NAMES: [&str; 2] = ["Classic", "Dual"];
 
-/// Scope display range (dB). Anything below this floor is clipped to it.
-const SCOPE_DB_FLOOR: f32 = -60.0;
-const SCOPE_DB_CEIL: f32 = 0.0;
-/// GR overlay clipped to this many dB of reduction so the line stays
-/// inside the scope panel.
-const GR_DISPLAY_RANGE_DB: f32 = 30.0;
-/// Width of the input-level histogram strip rendered to the left of the
-/// waveform area (in scope-panel pixels).
-const HISTOGRAM_WIDTH: f32 = 36.0;
-/// Number of dB bins in the histogram. 60 bins over the scope range
-/// (-60..0 dB) → 1 dB per bin, fine enough to read mix density without
-/// looking jagged.
-const HISTOGRAM_BINS: usize = 60;
-
-/// Scope colours — borrowed from the ZLCompressor reference but mapped
-/// into the SuperDuper green palette so it doesn't look out of place.
-const SCOPE_BG: egui::Color32 = core_gui::PANEL_BG;
-/// Input waveform: very low-alpha fill so output / curve / GR lines on
-/// top dominate. The fill is there for "sense of mass", not as a
-/// readable signal — the input outline (drawn over the fill) is what
-/// reads as the input signal.
-const INPUT_FILL: egui::Color32 = egui::Color32::from_rgba_premultiplied(14, 26, 18, 35);
-const INPUT_LINE: egui::Color32 = egui::Color32::from_rgb(96, 150, 110);
-const OUTPUT_LINE: egui::Color32 = egui::Color32::from_rgb(190, 240, 200);
-/// Magenta GR overlay — same colour ZLCompressor uses.
-const GR_LINE: egui::Color32 = egui::Color32::from_rgb(240, 96, 210);
-const CURVE_LINE: egui::Color32 = egui::Color32::from_rgb(240, 178, 92);
-const GRID: egui::Color32 = core_gui::GREEN_FAINT;
+/// Level span of the transfer curve and the IN / OUT meters.
+const DB_FLOOR: f32 = -60.0;
+/// Gain-reduction full scale of the GR meter and history.
+const GR_FULL_DB: f32 = 24.0;
+/// Meter frames (32 samples each) the IN / OUT peak is taken over: ~16 ms.
+const METER_FRAMES: usize = 24;
+/// How fast the IN / OUT readouts fall back, dB per second (VU-ish).
+const METER_FALL_DB_S: f32 = 30.0;
 
 struct GuiState {
     shared: SharedParams,
@@ -79,26 +61,39 @@ struct GuiState {
     selected_preset: Option<usize>,
     preset_names: Vec<&'static str>,
     bar: Option<superduper_synth_core::preset_bar::PresetBar>,
-    /// Toggle for the scope panel — collapsing it hides the waveform,
-    /// histogram, curve plot, and GR meter so the window can shrink to
-    /// just the param sliders. GUI-local state, doesn't round-trip
-    /// through CLAP params on purpose: it's a viewing preference, not
-    /// part of the patch.
-    show_scope: bool,
+    /// Advanced section open. A viewing preference, not part of the patch,
+    /// so it never round-trips through CLAP.
+    show_adv: bool,
     gr_history: superduper_synth_core::displays::History,
-    /// Scratch buffers for scope snapshot. Allocated once at GUI build
-    /// time so per-frame draws don't churn the allocator. Triple buffer
-    /// matches the audio side's ScopeBuf layout (input / output / GR).
+    /// Snapshot of the audio side's meter ring (input / output / GR),
+    /// allocated once so a frame does not touch the allocator.
     scope_in: Vec<f32>,
     scope_out: Vec<f32>,
     scope_gr: Vec<f32>,
-    /// Per-frame polygon scratch — cleared and re-filled each draw rather
-    /// than reallocated. Keeps the GUI thread off the allocator at
-    /// 30 Hz × ~1024 points.
-    curve_pts: Vec<egui::Pos2>,
-    input_poly: Vec<egui::Pos2>,
-    output_pts: Vec<egui::Pos2>,
-    gr_pts: Vec<egui::Pos2>,
+    /// IN / OUT peak as the meters show it: rises at once, falls at METER_FALL_DB_S.
+    in_db: f32,
+    out_db: f32,
+}
+
+impl GuiState {
+    fn new(shared: SharedParams, resize: ResizeBridge, size: (u32, u32)) -> Self {
+        let preset = (shared.active_preset.load(Ordering::Relaxed) as usize).min(PRESETS.len().saturating_sub(1));
+        Self {
+            shared,
+            resize,
+            applied_size: size,
+            selected_preset: Some(preset),
+            bar: None,
+            preset_names: PRESETS.iter().map(|p| p.name).collect(),
+            show_adv: true,
+            gr_history: superduper_synth_core::displays::History::new(240),
+            scope_in: vec![DB_FLOOR; SCOPE_LEN],
+            scope_out: vec![DB_FLOOR; SCOPE_LEN],
+            scope_gr: vec![0.0; SCOPE_LEN],
+            in_db: DB_FLOOR,
+            out_db: DB_FLOOR,
+        }
+    }
 }
 
 pub fn open_window<P: HasRawWindowHandle>(
@@ -113,25 +108,7 @@ pub fn open_window<P: HasRawWindowHandle>(
         scale: WindowScalePolicy::SystemScaleFactor,
         gl_config: Some(Default::default()),
     };
-    let initial_preset_idx = (shared.active_preset.load(std::sync::atomic::Ordering::Relaxed) as usize)
-        .min(PRESETS.len().saturating_sub(1));
-    let state = GuiState {
-        shared,
-        resize,
-        applied_size: (initial_w, initial_h),
-        selected_preset: Some(initial_preset_idx),
-        bar: None,
-        preset_names: PRESETS.iter().map(|p| p.name).collect(),
-        show_scope: true,
-        gr_history: superduper_synth_core::displays::History::new(240),
-        scope_in: vec![SCOPE_DB_FLOOR; SCOPE_LEN],
-        scope_out: vec![SCOPE_DB_FLOOR; SCOPE_LEN],
-        scope_gr: vec![0.0; SCOPE_LEN],
-        curve_pts: Vec::with_capacity(65),
-        input_poly: Vec::with_capacity(SCOPE_LEN + 2),
-        output_pts: Vec::with_capacity(SCOPE_LEN),
-        gr_pts: Vec::with_capacity(SCOPE_LEN),
-    };
+    let state = GuiState::new(shared, resize, (initial_w, initial_h));
     EguiWindow::open_parented(
         parent,
         settings,
@@ -156,29 +133,39 @@ pub struct Headless(GuiState);
 
 impl Headless {
     pub fn new(shared: SharedParams) -> Self {
-        let preset = shared.active_preset.load(std::sync::atomic::Ordering::Relaxed) as usize;
-        Self(GuiState {
-            shared,
-            resize: new_resize_bridge(),
-            applied_size: (DEFAULT_WIDTH, DEFAULT_HEIGHT),
-            selected_preset: Some(preset),
-            bar: None,
-            preset_names: PRESETS.iter().map(|p| p.name).collect(),
-            show_scope: true,
-            gr_history: superduper_synth_core::displays::History::new(240),
-            scope_in: vec![SCOPE_DB_FLOOR; SCOPE_LEN],
-            scope_out: vec![SCOPE_DB_FLOOR; SCOPE_LEN],
-            scope_gr: vec![0.0; SCOPE_LEN],
-            curve_pts: Vec::with_capacity(65),
-            input_poly: Vec::with_capacity(SCOPE_LEN + 2),
-            output_pts: Vec::with_capacity(SCOPE_LEN),
-            gr_pts: Vec::with_capacity(SCOPE_LEN),
-        })
+        Self(GuiState::new(shared, new_resize_bridge(), (DEFAULT_WIDTH, DEFAULT_HEIGHT)))
     }
-    pub fn set_scope_visible(&mut self, visible: bool) { self.0.show_scope = visible; }
-    pub fn size() -> (u32, u32) { (DEFAULT_WIDTH, 940) }
+    pub fn size() -> (u32, u32) { (DEFAULT_WIDTH, DEFAULT_HEIGHT) }
     pub fn style(ctx: &egui::Context) { core_gui::install_default_style(ctx) }
     pub fn draw(&mut self, ctx: &egui::Context) { draw(ctx, &mut self.0) }
+}
+
+/// Names in the unit a control acts in; hosts keep the CLAP names.
+fn control_name(i: usize) -> Option<&'static str> {
+    match i {
+        P_KEY => Some("Duck depth"),
+        P_KEY_LO => Some("Listen from"),
+        P_KEY_HI => Some("Listen to"),
+        P_AUTO_REL => Some("Auto release"),
+        P_OS => Some("Oversample"),
+        P_SC_HPF => Some("SC HPF Hz"),
+        P_DETECTOR => Some("Detector"),
+        _ => None,
+    }
+}
+
+fn control_text(i: usize, v: f32) -> Option<String> {
+    match i {
+        P_RANGE if v <= 0.05 => Some("off".into()),
+        P_RATIO => Some(format!("{v:.1}:1")),
+        _ => None,
+    }
+}
+
+fn ctl(sh: &crate::SharedParamsInner) -> Ctl<'_> {
+    Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+        .with_names(control_name)
+        .with_display(control_text)
 }
 
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
@@ -186,391 +173,260 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         if let Some(i) = superduper_synth_core::preset_bar::header_compat(ui, Some(&state.shared.scope), "SuperDuper Compressor", env!("SDSP_BUILD_NUM"), &mut state.bar, &state.preset_names, &mut state.selected_preset, superduper_synth_core::preset_bar::PresetIo { params: &state.shared.params, defs: PARAMS, dirty: &state.shared.dirty_params, ab: &state.shared.ab_snapshot, bypass: &state.shared.bypass, ignore: &[] }) {
             if let Some(preset) = PRESETS.get(i) {
                 crate::presets::apply(&state.shared, preset);
-                state.shared.active_preset.store(i as u32, std::sync::atomic::Ordering::Relaxed);
+                state.shared.active_preset.store(i as u32, Ordering::Relaxed);
             }
         }
-        // Compressor has its own dedicated scope view further down — no
-        // spectrum strip here.
-
+        read_meters(ui, state);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            // Scope on/off; the GR history is always there (it is the
-            // compressor's heartbeat: 4 s of gain reduction, scrolling).
-            let gr_db = state.shared.gain_reduction_db.load(Ordering::Relaxed).clamp(-24.0, 0.0);
-            state.gr_history.push(-gr_db / 24.0);
-            ui.horizontal(|ui| {
-                if superduper_synth_core::ui_kit::switch(ui, state.show_scope, "scope").clicked() {
-                    state.show_scope = !state.show_scope;
-                }
-            });
-            if state.show_scope {
-                draw_scope(ui, state);
-                ui.add_space(2.0);
-                draw_gr_meter(ui, &state.shared);
-                ui.add_space(4.0);
-            }
-            state.gr_history.draw(ui, 56.0, true, "GAIN REDUCTION", &format!("{gr_db:>5.1} DB"));
-            ui.add_space(4.0);
-
+            display_row(ui, state);
+            ui.add_space(6.0);
             let sh = state.shared.clone();
-            let ctl = superduper_synth_core::ui_kit::Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
-            use superduper_synth_core::ui_kit::card;
-            superduper_synth_core::ui_kit::card_columns(ui, 452.0, |ui| {
-                card(ui, "Compression", |ui| {
-                    ctl.knobs_lead(ui, 2, &[P_THRESHOLD, P_RATIO, P_KNEE, P_ATTACK, P_RELEASE]);
-                    ctl.chips_row(ui, P_CURVE, &CURVE_NAMES);
-                });
-                card(ui, "Envelope", |ui| {
-                    ctl.knobs(ui, &[P_HOLD, P_RANGE]);
-                    ctl.toggle(ui, P_AUTO_REL);
-                });
-                card(ui, "Output", |ui| ctl.knobs(ui, &[P_MAKEUP, P_MIX, P_CEILING]));
-            }, |ui| {
-                card(ui, "Detector", |ui| {
-                    ctl.chips_row(ui, P_SC_HPF, &HPF_NAMES);
-                    ui.horizontal_wrapped(|ui| {
-                        ctl.toggle(ui, P_LINK);
-                        ui.add_space(12.0);
-                        ctl.toggle(ui, P_MS_MODE);
+            let ctl = ctl(&sh);
+            card(ui, "Compression", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (k, &i) in [P_THRESHOLD, P_RATIO, P_ATTACK, P_RELEASE, P_MAKEUP].iter().enumerate() {
+                        ctl.knob_sized(ui, i, if k < 2 { KnobSize::Large } else { KnobSize::Medium });
+                    }
+                    ui.add_space(18.0);
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Curve").color(ui_kit::tokens().text2));
+                            ui.add_space(6.0);
+                            ctl.chips(ui, P_CURVE, &CURVE_NAMES);
+                        });
+                        ui.horizontal(|ui| {
+                            ctl.knob_sized(ui, P_MIX, KnobSize::Small);
+                            ctl.knob_sized(ui, P_CEILING, KnobSize::Small);
+                        });
                     });
-                    ctl.slider(ui, P_LOOKAHEAD);
-                    ctl.chips_row(ui, P_OS, &OS_NAMES);
                 });
-
-                draw_dual_and_key(ui, state);
             });
-            core_gui::help_block(
-                ui,
-                "comp_help",
-                &[
-                    (
-                        "Curves",
-                        "Clean — Giannoulis-Massberg-Reiss soft-knee, transparent / SSL- \
-                         style. Pump — FET 1176 attack character, adds punch. Smooth — \
-                         optical LA-2A-style slow gentle compression for sustained \
-                         material (vocals, bass).",
-                    ),
-                    (
-                        "Lookahead",
-                        "Adds up to 2 ms pre-delay so the compressor can react before \
-                         the transient hits. CLAP `latency` extension reports it so \
-                         REAPER's PDC keeps parallel buses phase-aligned.",
-                    ),
-                    (
-                        "Sidechain HPF",
-                        "Detector-only HPF so kick / sub-bass doesn't pump the comp. \
-                         Off / 60 / 100 / 150 / 200 Hz. The audio path is untouched — \
-                         this only shapes what the envelope follower sees.",
-                    ),
-                    (
-                        "M/S mode",
-                        "When ON the comp operates in Mid/Side: detector hears the Mid \
-                         channel, GR applies to both M and S equally. Use to compress \
-                         the centre without squashing reverb tails in the sides.",
-                    ),
-                ],
-            );
+            advanced(ui, state, &ctl);
+            core_gui::help_block(ui, "comp_help", HELP);
         });
     });
 }
 
-/// Dual detector (RMS program stage + peak stage) and the bus key.
-fn draw_dual_and_key(ui: &mut egui::Ui, state: &mut GuiState) {
+/// Pull the audio side's meter ring and gain reduction into the GUI state.
+fn read_meters(ui: &egui::Ui, state: &mut GuiState) {
     let sh = &state.shared;
-    let g = || core_gui::GestureBridge { begin: &sh.gesture_begin, end: &sh.gesture_end };
-    let row = |ui: &mut egui::Ui, i: usize| {
-        core_gui::dirty_param_row_g(ui, &sh.params[i], &PARAMS[i], &sh.dirty_params[i], g(), i);
-    };
-    core_gui::section(ui, "Dual detector", |ui| {
-        core_gui::dirty_choice_row_g(
-            ui, &sh.params[P_DETECTOR], &PARAMS[P_DETECTOR], &DETECTOR_NAMES,
-            &sh.dirty_params[P_DETECTOR], g(), P_DETECTOR,
-        );
-        if sh.params[P_DETECTOR].load(Ordering::Relaxed) >= 0.5 {
-            row(ui, P_PEAK_CREST);
-            row(ui, P_RELEASE_PEAK);
-            row(ui, P_RELEASE_RMS);
-            let (r, pk) = (sh.gr_rms_db.load(Ordering::Relaxed), sh.gr_peak_db.load(Ordering::Relaxed));
-            ui.label(
-                egui::RichText::new(format!("RMS {r:>5.1} dB   peak {pk:>5.1} dB"))
-                    .color(core_gui::GREEN_BRIGHT)
-                    .monospace(),
+    sh.meter.snapshot_in_order(&mut state.scope_in, &mut state.scope_out, &mut state.scope_gr);
+    let recent = |v: &[f32]| v[v.len().saturating_sub(METER_FRAMES)..].iter().fold(DB_FLOOR, |a, &b| if b.is_finite() { a.max(b) } else { a });
+    let fall = METER_FALL_DB_S * ui.input(|i| i.stable_dt).clamp(0.0, 0.1);
+    state.in_db = recent(&state.scope_in).max(state.in_db - fall).max(DB_FLOOR);
+    state.out_db = recent(&state.scope_out).max(state.out_db - fall).max(DB_FLOOR);
+    let gr = sh.gain_reduction_db.load(Ordering::Relaxed).clamp(-GR_FULL_DB, 0.0);
+    state.gr_history.push(-gr / GR_FULL_DB);
+}
+
+/// Transfer curve · IN / GR / OUT meters · gain-reduction history.
+fn display_row(ui: &mut egui::Ui, state: &mut GuiState) {
+    let side = (ui.available_width() * 0.3).clamp(150.0, 260.0);
+    let gr = state.shared.gain_reduction_db.load(Ordering::Relaxed).clamp(-GR_FULL_DB, 0.0);
+    ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+        transfer_curve(ui, state, side);
+        ui.add_space(8.0);
+        let bar_h = side - ui_kit::METER_LABEL_H - 24.0;
+        ui_kit::meter_db(ui, "IN", state.in_db, DB_FLOOR, bar_h, false);
+        ui_kit::meter_db(ui, "GR", gr, -GR_FULL_DB, bar_h, true);
+        ui_kit::meter_db(ui, "OUT", state.out_db, DB_FLOOR, bar_h, false);
+        ui_kit::meter_scale(ui, DB_FLOOR, bar_h, &[0.0, -6.0, -12.0, -24.0, -48.0]);
+        ui.add_space(6.0);
+        ui.vertical(|ui| {
+            state.gr_history.draw_db(ui, side - 24.0, GR_FULL_DB, "GAIN REDUCTION · 4 s", &format!("{gr:.1} dB"));
+        });
+    });
+}
+
+/// Input dB → output dB through the static curve (Threshold, Ratio, Knee,
+/// Curve, Range, Makeup), with the 1:1 line, the knee zone, the threshold and
+/// a dot at the current input level. Dragging sideways moves Threshold.
+fn transfer_curve(ui: &mut egui::Ui, state: &GuiState, side: f32) {
+    let sh = &state.shared;
+    let t = ui_kit::tokens();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::drag());
+    let p = ui.painter_at(rect);
+    ui_kit::paint_glass(&p, rect);
+    let r = rect.shrink(2.0);
+    let x_of = |db: f32| r.left() + r.width() * ((db - DB_FLOOR) / -DB_FLOOR).clamp(0.0, 1.0);
+    let y_of = |db: f32| r.bottom() - r.height() * ((db - DB_FLOOR) / -DB_FLOOR).clamp(0.0, 1.0);
+    let load = |i: usize| sh.params[i].load(Ordering::Relaxed);
+    let (th, ratio, knee, makeup, range) = (load(P_THRESHOLD), load(P_RATIO), load(P_KNEE), load(P_MAKEUP), load(P_RANGE).max(0.0));
+    let kind = CompressorCurve::from_index(load(P_CURVE).round() as u32);
+    let out_of = |x: f32| x + superduper_synth_core::dsp_blocks::apply_range(compressor_gain_db_curve(x, th, ratio, knee, kind), range) + makeup;
+
+    // Drag sideways = Threshold, one gesture per drag (lesson 21g).
+    if resp.drag_started() {
+        sh.gesture_begin[P_THRESHOLD].store(true, Ordering::Relaxed);
+    }
+    if resp.dragged() {
+        let dx = resp.drag_delta().x;
+        if dx != 0.0 {
+            let def = &PARAMS[P_THRESHOLD];
+            let v = (th + dx * -DB_FLOOR / r.width()).clamp(def.min as f32, def.max as f32);
+            sh.params[P_THRESHOLD].store(v, Ordering::Relaxed);
+            sh.dirty_params[P_THRESHOLD].store(true, Ordering::Relaxed);
+        }
+    }
+    if resp.drag_stopped() {
+        sh.gesture_end[P_THRESHOLD].store(true, Ordering::Relaxed);
+    }
+
+    let grid = egui::Stroke::new(1.0_f32, t.lcd_dim);
+    for db in [-12.0, -24.0, -36.0, -48.0] {
+        let (x, y) = (x_of(db), y_of(db));
+        p.line_segment([egui::pos2(x, r.top()), egui::pos2(x, r.bottom())], grid);
+        p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], grid);
+        p.text(egui::pos2(x + 2.0, r.bottom() - 2.0), egui::Align2::LEFT_BOTTOM, format!("{db:.0}"), egui::FontId::monospace(8.5), t.lcd_mid);
+        p.text(egui::pos2(r.left() + 2.0, y - 1.0), egui::Align2::LEFT_BOTTOM, format!("{db:.0}"), egui::FontId::monospace(8.5), t.lcd_mid);
+    }
+    // 1:1 reference and the knee zone.
+    let dash = egui::Stroke::new(1.0_f32, t.lcd_mid.gamma_multiply(0.6));
+    p.extend(egui::Shape::dashed_line(&[egui::pos2(r.left(), r.bottom()), egui::pos2(r.right(), r.top())], dash, 3.0, 3.0));
+    if knee > 0.05 {
+        let k = egui::Rect::from_x_y_ranges(x_of(th - knee / 2.0)..=x_of(th + knee / 2.0), r.y_range());
+        p.rect_filled(k, 0, t.warn.gamma_multiply(0.07));
+    }
+    let xt = x_of(th);
+    p.extend(egui::Shape::dashed_line(&[egui::pos2(xt, r.top()), egui::pos2(xt, r.bottom())], egui::Stroke::new(1.0_f32, t.warn.gamma_multiply(0.6)), 4.0, 3.0));
+    p.text(egui::pos2(xt + 3.0, r.top() + 2.0), egui::Align2::LEFT_TOP, format!("THR {th:.0}"), egui::FontId::monospace(9.0), t.warn);
+
+    let pts: Vec<egui::Pos2> = (0..=96).map(|k| {
+        let x = DB_FLOOR - DB_FLOOR * k as f32 / 96.0;
+        egui::pos2(x_of(x), y_of(out_of(x)))
+    }).collect();
+    superduper_synth_core::displays::glow_line(&p, pts, t.lcd_ink, 2.0);
+
+    if state.in_db > DB_FLOOR + 0.5 {
+        let dot = egui::pos2(x_of(state.in_db), y_of(out_of(state.in_db)));
+        p.circle_filled(dot, 9.0, t.lcd_ink.gamma_multiply(0.18));
+        p.circle_filled(dot, 4.5, egui::Color32::from_rgb(0xc8, 0xff, 0xd4));
+    }
+    ui_kit::lcd_text(&p, r.left_top() + egui::vec2(4.0, 1.0), egui::Align2::LEFT_TOP, "OUT", 14.0);
+    ui_kit::lcd_text(&p, r.right_bottom() - egui::vec2(4.0, 12.0), egui::Align2::RIGHT_BOTTOM, "IN", 14.0);
+    resp.on_hover_text("input level → output level · drag sideways to move Threshold");
+}
+
+/// Expert controls, folded to a one-line summary.
+fn advanced(ui: &mut egui::Ui, state: &mut GuiState, ctl: &Ctl<'_>) {
+    let sh = state.shared.clone();
+    let t = ui_kit::tokens();
+    let key_track = sh.scope.key_track.lock().clone();
+    ui.horizontal(|ui| {
+        let arrow = if state.show_adv { "▾" } else { "▸" };
+        let head = egui::RichText::new(format!("{arrow} ADVANCED")).monospace().strong().color(t.text2);
+        if ui.add(egui::Button::new(head).frame(false)).clicked() {
+            state.show_adv = !state.show_adv;
+        }
+        if !state.show_adv {
+            let summary = format!(
+                "Knee {:.0} dB · {} · SC HPF {} · {} · Lookahead {:.1} ms · {} · key: {}",
+                ctl.get(P_KNEE),
+                if ctl.get(P_AUTO_REL) >= 0.5 { "auto release" } else { "manual release" },
+                HPF_NAMES.get(ctl.get(P_SC_HPF).round() as usize).unwrap_or(&"?"),
+                if ctl.get(P_MS_MODE) >= 0.5 { "M/S" } else if ctl.get(P_LINK) >= 0.5 { "linked" } else { "unlinked" },
+                ctl.get(P_LOOKAHEAD),
+                DETECTOR_NAMES.get(ctl.get(P_DETECTOR).round() as usize).unwrap_or(&"?"),
+                if key_track.is_empty() { "none" } else { key_track.as_str() },
             );
+            ui.label(egui::RichText::new(summary).small().color(t.text3));
         }
     });
-    core_gui::section(ui, "Bus key (slow duck)", |ui| {
+    if !state.show_adv {
+        return;
+    }
+    let envelope = |ui: &mut egui::Ui| card(ui, "Envelope", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for i in [P_KNEE, P_HOLD, P_RANGE] {
+                ctl.knob_sized(ui, i, KnobSize::Small);
+            }
+        });
+        ctl.toggle(ui, P_AUTO_REL);
+    });
+    let detector = |ui: &mut egui::Ui| card(ui, "Detector", |ui| {
+        ctl.chips_row(ui, P_SC_HPF, &HPF_NAMES);
+        ctl.chips_row(ui, P_DETECTOR, &DETECTOR_NAMES);
+        if ctl.get(P_DETECTOR) >= 0.5 {
+            for i in [P_PEAK_CREST, P_RELEASE_PEAK, P_RELEASE_RMS] {
+                ctl.slider(ui, i);
+            }
+            let (rms, pk) = (sh.gr_rms_db.load(Ordering::Relaxed), sh.gr_peak_db.load(Ordering::Relaxed));
+            ui.label(egui::RichText::new(format!("GR  rms {rms:>5.1} dB · peak {pk:>5.1} dB")).monospace().color(t.text2));
+        }
+        ui.horizontal(|ui| {
+            ui_kit::row_label(ui, "Stereo");
+            ctl.toggle(ui, P_LINK);
+            ui.add_space(10.0);
+            ctl.toggle(ui, P_MS_MODE);
+        });
+        ctl.slider(ui, P_LOOKAHEAD);
+        ctl.chips_row(ui, P_OS, &OS_NAMES);
+    });
+    let bus_key = |ui: &mut egui::Ui| card(ui, "Bus key · slow duck", |ui| {
         superduper_synth_core::mix_view::key_picker(ui, &sh.scope);
-        row(ui, P_KEY);
-        row(ui, P_KEY_LO);
-        row(ui, P_KEY_HI);
+        if key_track.is_empty() {
+            ui.label(egui::RichText::new(
+                "Pick another track on the SuperDuper bus to duck this one under it (music under a voice). \
+                 It lags 50-100 ms: for kick pumping route the real sidechain input.",
+            ).small().color(t.text3));
+        } else {
+            for i in [P_KEY, P_KEY_LO, P_KEY_HI] {
+                ctl.slider(ui, i);
+            }
+            let lvl = sh.key_level_db.load(Ordering::Relaxed);
+            ui.horizontal(|ui| {
+                ui_kit::row_label(ui, "Key level");
+                ui_kit::meter_h(ui, ((lvl + 60.0) / 60.0).clamp(0.0, 1.0), (ui.available_width() - 76.0).clamp(40.0, 260.0));
+                ui.label(egui::RichText::new(format!("{lvl:.0} dB")).monospace().color(t.text2));
+            });
+        }
     });
-    core_gui::help_block(
-        ui,
-        "comp_help_dual",
-        &[
-            (
-                "Dual detector",
-                "Classic follows one envelope. Dual splits it: an RMS stage \
-                 handles the program level (Threshold is an RMS level, Release \
-                 RMS sets recovery), and a peak stage with its threshold Peak \
-                 Crest higher (Release Peak). The deeper stage takes control, \
-                 so the peak stage leads only while the signal's crest factor \
-                 exceeds Peak Crest: a steady tone is the RMS stage's.",
-            ),
-            (
-                "Bus key",
-                "Pick another track on the SuperDuper bus; Key blends the \
-                 detector from this input (0) to that track's level between Key \
-                 Lo and Key Hi (1). The bus lags 50-100 ms, so use it for slow \
-                 ducking (music under a voice). For kick pumping route the real \
-                 sidechain input instead.",
-            ),
-        ],
-    );
+    let w = ui.available_width();
+    if w >= 900.0 {
+        ui.columns(3, |c| {
+            envelope(&mut c[0]);
+            detector(&mut c[1]);
+            bus_key(&mut c[2]);
+        });
+    } else {
+        ui_kit::card_columns(ui, 270.0, |ui| {
+            envelope(ui);
+            bus_key(ui);
+        }, |ui| {
+            detector(ui);
+        });
+    }
 }
 
-// ---------------------------------------------------------------------------
-// Scope drawing — input/output waveform + GR overlay + static curve
-// ---------------------------------------------------------------------------
-
-fn draw_scope(ui: &mut egui::Ui, state: &mut GuiState) {
-    // Refresh scope snapshot. Audio thread writes in real-time; we copy
-    // an in-order chronological snapshot once per frame.
-    state.shared.meter.snapshot_in_order(
-        &mut state.scope_in,
-        &mut state.scope_out,
-        &mut state.scope_gr,
-    );
-
-    let outer = egui::vec2(ui.available_width().min(1200.0), 170.0);
-    let (full_rect, _resp) = ui.allocate_exact_size(outer, egui::Sense::hover());
-    let painter = ui.painter_at(full_rect);
-
-    // Split: histogram strip on the left, waveform on the right.
-    let hist_rect = egui::Rect::from_min_size(
-        full_rect.min,
-        egui::vec2(HISTOGRAM_WIDTH, full_rect.height()),
-    );
-    let rect = egui::Rect::from_min_size(
-        egui::pos2(full_rect.min.x + HISTOGRAM_WIDTH + 2.0, full_rect.min.y),
-        egui::vec2(full_rect.width() - HISTOGRAM_WIDTH - 2.0, full_rect.height()),
-    );
-
-    painter.rect_filled(full_rect, 0.0, SCOPE_BG);
-    painter.rect_stroke(
-        full_rect,
-        0.0,
-        egui::Stroke::new(1.0, core_gui::GREEN_FAINT),
-        egui::StrokeKind::Inside,
-    );
-    draw_histogram(&painter, hist_rect, &state.scope_in);
-
-    // Horizontal grid every 12 dB.
-    for db in [-12, -24, -36, -48] {
-        let frac = (db as f32 - SCOPE_DB_FLOOR) / (SCOPE_DB_CEIL - SCOPE_DB_FLOOR);
-        let y = rect.bottom() - rect.height() * frac;
-        painter.line_segment(
-            [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
-            egui::Stroke::new(1.0, GRID),
-        );
-        painter.text(
-            egui::pos2(rect.right() - 4.0, y),
-            egui::Align2::RIGHT_BOTTOM,
-            format!("{db}"),
-            egui::FontId::monospace(9.0),
-            core_gui::GREEN_DIM,
-        );
-    }
-
-    // Static curve plot — draw before the live waveform so the moving
-    // signal sits on top. X axis = input dB (mapped left-to-right over
-    // the scope's range), Y axis = output dB (linear gain reduction
-    // mapped onto the same dB span).
-    let threshold = state.shared.params[P_THRESHOLD].load(Ordering::Relaxed);
-    let range_v = state.shared.params[P_RANGE].load(Ordering::Relaxed).max(0.0);
-    let ratio = state.shared.params[P_RATIO].load(Ordering::Relaxed);
-    let knee = state.shared.params[P_KNEE].load(Ordering::Relaxed);
-    let makeup = state.shared.params[P_MAKEUP].load(Ordering::Relaxed);
-    let curve_kind = CompressorCurve::from_index(
-        state.shared.params[P_CURVE].load(Ordering::Relaxed).round() as u32,
-    );
-    // Draw order: input fill (background mass), curve (orange), input
-    // outline (faint contour), output line (bright), GR line (top). All
-    // line layers above the fill so they read clearly against the wave.
-    let n = state.scope_in.len();
-    let dx = rect.width() / n as f32;
-    state.input_poly.clear();
-    state.input_poly.push(egui::pos2(rect.left(), rect.bottom()));
-    for (i, db) in state.scope_in.iter().enumerate() {
-        let v = db.clamp(SCOPE_DB_FLOOR, SCOPE_DB_CEIL);
-        let frac = (v - SCOPE_DB_FLOOR) / (SCOPE_DB_CEIL - SCOPE_DB_FLOOR);
-        let y = rect.bottom() - rect.height() * frac;
-        let x = rect.left() + dx * i as f32;
-        state.input_poly.push(egui::pos2(x, y));
-    }
-    state.input_poly.push(egui::pos2(rect.right(), rect.bottom()));
-    painter.add(egui::Shape::Path(egui::epaint::PathShape {
-        points: state.input_poly.clone(),
-        closed: true,
-        fill: INPUT_FILL,
-        stroke: egui::Stroke::NONE.into(),
-    }));
-
-    state.curve_pts.clear();
-    for i in 0..=64_usize {
-        let in_db = SCOPE_DB_FLOOR + (SCOPE_DB_CEIL - SCOPE_DB_FLOOR) * (i as f32 / 64.0);
-        let gr = superduper_synth_core::dsp_blocks::apply_range(
-            compressor_gain_db_curve(in_db, threshold, ratio, knee, curve_kind), range_v);
-        let out_db = (in_db + gr + makeup).clamp(SCOPE_DB_FLOOR, SCOPE_DB_CEIL);
-        let x = rect.left() + rect.width() * (i as f32 / 64.0);
-        let y = rect.bottom() - rect.height() * (out_db - SCOPE_DB_FLOOR)
-            / (SCOPE_DB_CEIL - SCOPE_DB_FLOOR);
-        state.curve_pts.push(egui::pos2(x, y));
-    }
-    painter.add(egui::Shape::line(
-        state.curve_pts.clone(),
-        egui::Stroke::new(2.0, CURVE_LINE),
-    ));
-
-    // Input contour — separate from the fill so we can layer it after
-    // the curve (so the input outline doesn't bury the orange).
-    let input_outline: Vec<egui::Pos2> = state.input_poly[1..state.input_poly.len() - 1].to_vec();
-    painter.add(egui::Shape::line(
-        input_outline,
-        egui::Stroke::new(1.0, INPUT_LINE),
-    ));
-
-    state.output_pts.clear();
-    for (i, db) in state.scope_out.iter().enumerate() {
-        let v = db.clamp(SCOPE_DB_FLOOR, SCOPE_DB_CEIL);
-        let frac = (v - SCOPE_DB_FLOOR) / (SCOPE_DB_CEIL - SCOPE_DB_FLOOR);
-        let y = rect.bottom() - rect.height() * frac;
-        let x = rect.left() + dx * i as f32;
-        state.output_pts.push(egui::pos2(x, y));
-    }
-    painter.add(egui::Shape::line(
-        state.output_pts.clone(),
-        egui::Stroke::new(1.8, OUTPUT_LINE),
-    ));
-
-    let gr_band_h = (rect.height() * 0.4).min(80.0);
-    state.gr_pts.clear();
-    for (i, gr_db) in state.scope_gr.iter().enumerate() {
-        let g = (-gr_db).clamp(0.0, GR_DISPLAY_RANGE_DB);
-        let frac = g / GR_DISPLAY_RANGE_DB;
-        let y = rect.top() + gr_band_h * frac;
-        let x = rect.left() + dx * i as f32;
-        state.gr_pts.push(egui::pos2(x, y));
-    }
-    painter.add(egui::Shape::line(
-        state.gr_pts.clone(),
-        egui::Stroke::new(2.2, GR_LINE),
-    ));
-
-    // Legend strip at the top of the scope.
-    painter.text(
-        egui::pos2(rect.left() + 6.0, rect.top() + 2.0),
-        egui::Align2::LEFT_TOP,
-        "■ in  ▶ out  ▬ gr  ▬ curve",
-        egui::FontId::monospace(10.0),
-        core_gui::GREEN_DIM,
-    );
-}
-
-/// Input-level histogram. Bins each scope frame's input dB value into a
-/// fixed-resolution grid spanning the scope's dB range, then draws each
-/// bin as a horizontal bar — taller bin = more frames sat at that level.
-/// ZLCompressor's left strip is the inspiration; this version uses the
-/// SuperDuper green palette so it ties into the theme.
-fn draw_histogram(painter: &egui::Painter, rect: egui::Rect, in_db: &[f32]) {
-    let mut bins = [0u32; HISTOGRAM_BINS];
-    for &v in in_db {
-        if !v.is_finite() {
-            continue;
-        }
-        let v = v.clamp(SCOPE_DB_FLOOR, SCOPE_DB_CEIL);
-        let frac = (v - SCOPE_DB_FLOOR) / (SCOPE_DB_CEIL - SCOPE_DB_FLOOR);
-        let idx = (frac * (HISTOGRAM_BINS as f32 - 1.0)).round() as usize;
-        bins[idx] = bins[idx].saturating_add(1);
-    }
-    let max = bins.iter().copied().max().unwrap_or(1).max(1);
-
-    let bin_h = rect.height() / HISTOGRAM_BINS as f32;
-    for (i, &count) in bins.iter().enumerate() {
-        if count == 0 {
-            continue;
-        }
-        let bar_frac = count as f32 / max as f32;
-        let bar_w = rect.width() * bar_frac;
-        // Bins are indexed bottom-up: bin 0 = SCOPE_DB_FLOOR.
-        let y_bottom = rect.bottom() - bin_h * i as f32;
-        let bar_rect = egui::Rect::from_min_size(
-            egui::pos2(rect.left(), y_bottom - bin_h),
-            egui::vec2(bar_w.max(1.0), (bin_h - 0.5).max(1.0)),
-        );
-        // Brighten taller bars so the "this is where the signal lives"
-        // peak pops visually.
-        let bright = (0.35 + 0.65 * bar_frac).clamp(0.0, 1.0);
-        let r = (INPUT_LINE.r() as f32 * bright) as u8;
-        let g = (INPUT_LINE.g() as f32 * bright) as u8;
-        let b = (INPUT_LINE.b() as f32 * bright) as u8;
-        painter.rect_filled(bar_rect, 0.0, egui::Color32::from_rgb(r, g, b));
-    }
-
-    // Right-edge separator so the histogram doesn't bleed into the
-    // waveform area visually.
-    painter.line_segment(
-        [
-            egui::pos2(rect.right() + 1.0, rect.top()),
-            egui::pos2(rect.right() + 1.0, rect.bottom()),
-        ],
-        egui::Stroke::new(1.0, core_gui::GREEN_FAINT),
-    );
-}
-
-fn draw_gr_meter(ui: &mut egui::Ui, shared: &crate::SharedParamsInner) {
-    let gr_db = shared.gain_reduction_db.load(Ordering::Relaxed);
-    let display = gr_db.max(-24.0).min(0.0);
-    let frac = (-display / 24.0).clamp(0.0, 1.0);
-
-    let desired = egui::vec2(ui.available_width().min(420.0), 22.0);
-    let (rect, _resp) = ui.allocate_exact_size(desired, egui::Sense::hover());
-    let painter = ui.painter_at(rect);
-
-    painter.rect_filled(rect, 0.0, core_gui::PANEL_BG);
-    painter.rect_stroke(
-        rect,
-        0.0,
-        egui::Stroke::new(1.0, core_gui::GREEN_FAINT),
-        egui::StrokeKind::Inside,
-    );
-
-    let fill_w = rect.width() * frac;
-    if fill_w > 1.0 {
-        let fill_rect = egui::Rect::from_min_size(rect.min, egui::vec2(fill_w, rect.height()));
-        let bright = (0.4 + frac * 0.6).min(1.0);
-        let r = (core_gui::GREEN_BRIGHT.r() as f32 * bright) as u8;
-        let g = (core_gui::GREEN_BRIGHT.g() as f32 * bright) as u8;
-        let b = (core_gui::GREEN_BRIGHT.b() as f32 * bright) as u8;
-        painter.rect_filled(fill_rect, 0.0, egui::Color32::from_rgb(r, g, b));
-    }
-
-    for db in (1..=8).map(|i| i * 3) {
-        let x = rect.left() + rect.width() * (db as f32 / 24.0);
-        painter.line_segment(
-            [
-                egui::pos2(x, rect.top()),
-                egui::pos2(x, rect.top() + 4.0),
-            ],
-            egui::Stroke::new(1.0, core_gui::GREEN_DIM),
-        );
-    }
-
-    painter.text(
-        egui::pos2(rect.right() - 6.0, rect.center().y),
-        egui::Align2::RIGHT_CENTER,
-        format!("{:.1} dB GR", display),
-        egui::FontId::monospace(11.0),
-        core_gui::GREEN_BRIGHT,
-    );
-}
-
+const HELP: &[(&str, &str)] = &[
+    (
+        "The picture",
+        "Left: what the compressor does to a level — input across, output up. Below the \
+         threshold the line follows the dashed 1:1; above it the slope is 1/Ratio; the \
+         shaded band is the knee. The dot is your signal right now. Drag the picture \
+         sideways to move Threshold. Right: IN, GR and OUT in dB, then 4 s of gain reduction.",
+    ),
+    (
+        "Curves",
+        "Clean — Giannoulis-Massberg-Reiss soft knee, transparent, SSL-style. Pump — FET \
+         1176 attack character, adds punch. Smooth — optical LA-2A-style slow compression \
+         for sustained material (vocals, bass).",
+    ),
+    (
+        "Detector",
+        "SC HPF filters only what the detector hears, so kick and sub don't pump the mix. \
+         Dual splits detection into an RMS stage (program level, Release RMS) and a peak \
+         stage Peak Crest higher (Release Peak); the deeper one leads. M/S compresses the \
+         centre and leaves reverb tails in the sides alone. Lookahead (reported to the host \
+         for delay compensation) lets it react before a transient.",
+    ),
+    (
+        "Bus key",
+        "Pick another track on the SuperDuper bus and this one ducks under it: Duck depth \
+         blends the detector from this input to that track, measured between Listen from \
+         and Listen to. The bus lags 50-100 ms — slow ducking (music under a voice), never \
+         kick pumping; for that route the real sidechain input.",
+    ),
+];

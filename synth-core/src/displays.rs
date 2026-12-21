@@ -220,6 +220,50 @@ impl History {
     }
 }
 
+impl History {
+    /// Gain-reduction style: values are fractions of `full_db` hanging from the
+    /// top, a dB line every 6 dB with its label, and the label and readout on a
+    /// row above the glass so neither sits on the trace.
+    pub fn draw_db(&self, ui: &mut egui::Ui, height: f32, full_db: f32, label: &str, readout: &str) {
+        let t = tokens();
+        ui.horizontal(|ui| {
+            // Readout first (right), the label only where it still fits beside it.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(readout).font(ui_kit::lcd_font(ui.ctx(), 18.0)).color(t.text));
+                if ui.available_width() > 8.0 * label.chars().count() as f32 {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new(label).monospace().size(9.5).color(t.text2));
+                    });
+                }
+            });
+        });
+        // dB labels sit outside the glass, right of it, so the trace never covers them.
+        let (outer, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+        let rect = egui::Rect::from_min_max(outer.min, egui::pos2(outer.right() - 24.0, outer.bottom()));
+        let painter = ui.painter_at(outer);
+        ui_kit::paint_glass(&painter, rect);
+        let inner = rect.shrink(2.0);
+        let y = |frac: f32| inner.top() + frac.clamp(0.0, 1.0) * inner.height();
+        let step = 6.0;
+        let mut db = step;
+        while db < full_db + 0.01 {
+            let yy = y(db / full_db);
+            painter.line_segment([egui::pos2(inner.left(), yy), egui::pos2(inner.right(), yy)], Stroke::new(1.0_f32, t.lcd_dim));
+            let align = if yy > outer.bottom() - 6.0 { egui::Align2::RIGHT_BOTTOM } else { egui::Align2::RIGHT_CENTER };
+            painter.text(egui::pos2(outer.right(), yy), align, format!("-{db:.0}"), egui::FontId::monospace(8.5), t.text3);
+            db += step;
+        }
+        let n = self.ring.len();
+        if n >= 2 {
+            let dx = inner.width() / (self.cap - 1) as f32;
+            let pts: Vec<Pos2> =
+                self.ring.iter().enumerate().map(|(i, &v)| egui::pos2(inner.right() - (n - 1 - i) as f32 * dx, y(v))).collect();
+            fill_under(&painter, &pts, inner.top(), t.lcd_ink.gamma_multiply(0.12));
+            glow_line(&painter, pts, t.lcd_ink, 1.4);
+        }
+    }
+}
+
 /// Spectra stacked back to front (newest in front), pseudo-3D. Push band
 /// levels every few frames; `draw` paints the whole stack.
 pub struct Waterfall {

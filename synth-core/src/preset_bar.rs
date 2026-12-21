@@ -440,7 +440,9 @@ impl PresetBar {
             Some(Selected::User(n)) => (n.clone(), "user"),
             None => ("—".to_string(), ""),
         };
-        let w = (ui.available_width() - 370.0).clamp(150.0, 280.0);
+        // The rest of the row (★ Save, Save as, A|B, A→B, ↶ ↷, Init) takes ~420 px:
+        // leave it that, so the whole bar stays one line at a 600 px window.
+        let w = (ui.available_width() - 424.0).clamp(110.0, 280.0);
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 24.0), egui::Sense::click());
         let p = ui.painter();
         // The preset name is an LCD: black glass, lit VT323 text.

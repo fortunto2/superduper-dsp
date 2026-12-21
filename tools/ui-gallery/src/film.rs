@@ -24,8 +24,8 @@ type Analyze = Box<dyn FnMut(&[f32], &[f32])>;
 
 /// One plugin as the film sees it: its param table, where its values live, its scope, its window.
 pub(super) struct Window {
-    defs: &'static [ParamDef],
-    set: Box<dyn Fn(usize, f32)>,
+    pub(super) defs: &'static [ParamDef],
+    pub(super) set: Box<dyn Fn(usize, f32)>,
     recall: Option<Box<dyn Fn(usize) -> Vec<f32>>>,
     /// One sample of the render (wet) and of the stage's input (dry; the wet one when none is given).
     pub(super) push: Box<dyn Fn(f32, f32, Option<(f32, f32)>)>,
@@ -246,7 +246,6 @@ fn compressor(demo: bool) -> Window {
     }
     let (s1, s2) = (shared.clone(), shared.clone());
     let mut gui = c::gui::Headless::new(shared);
-    if demo { gui.set_scope_visible(false); }
     // peak in, peak out, deepest GR this hop, samples in the hop, envelope in, envelope out
     let acc = RefCell::new((0f32, 0f32, 0f32, 0usize, 0f32, 0f32));
     let sr = RATE.load(Ordering::Relaxed) as f32;

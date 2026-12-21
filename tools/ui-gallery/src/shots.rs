@@ -16,18 +16,41 @@ fn effect_sample(t: f32) -> f32 {
     crate::demo_sample(t) * 0.68
 }
 
+/// `shots <out_dir> [plugin...] [--size WxH] [--light] [--set Param=value]...`: a size other than the
+/// plugin's default, or the daylight theme (this process only, `ui.json` is not
+/// touched), for checking a window at its MIN / MAX sizes. The file name then
+/// carries them: `compressor-540x380-light.png`.
 pub fn run(args: &[String]) -> Result<(), String> {
-    let (dir, names) = args.split_first().ok_or("expected <out_dir> [plugin...]")?;
+    let mut size = None;
+    let mut light = false;
+    let mut sets: Vec<(String, f32)> = Vec::new();
+    let mut rest = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--light" => light = true,
+            "--set" => {
+                let v = it.next().ok_or("--set needs Param=value")?;
+                let (k, x) = v.split_once('=').ok_or("--set needs Param=value")?;
+                sets.push((k.to_string(), x.parse::<f32>().map_err(|e| e.to_string())?));
+            }
+            "--size" => {
+                let v = it.next().ok_or("--size needs WxH")?;
+                let (w, h) = v.split_once('x').ok_or("--size needs WxH")?;
+                size = Some((w.parse::<u32>().map_err(|e| e.to_string())?, h.parse::<u32>().map_err(|e| e.to_string())?));
+            }
+            _ => rest.push(a.clone()),
+        }
+    }
+    if light {
+        superduper_synth_core::ui_kit::use_theme(superduper_synth_core::ui_kit::Theme::Light);
+    }
+    let (dir, names) = rest.split_first().ok_or("expected <out_dir> [plugin...]")?;
     let dir = Path::new(dir);
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    if names.is_empty() {
-        for &(name, _) in WINDOWS {
-            render(dir, name)?;
-        }
-    } else {
-        for name in names {
-            render(dir, name)?;
-        }
+    let all: Vec<String> = if names.is_empty() { WINDOWS.iter().map(|(n, _)| n.to_string()).collect() } else { names.to_vec() };
+    for name in all {
+        render(dir, &name, size, light, &sets)?;
     }
     Ok(())
 }
@@ -43,9 +66,14 @@ fn note(t: f32) -> f32 {
             .sum::<f32>()
 }
 
-fn render(dir: &Path, name: &str) -> Result<(), String> {
+fn render(dir: &Path, name: &str, size: Option<(u32, u32)>, light: bool, sets: &[(String, f32)]) -> Result<(), String> {
     let w = window(name, true)?;
-    let (width, height) = w.size;
+    for (k, v) in sets {
+        let i = w.defs.iter().position(|d| std::str::from_utf8(d.name).unwrap_or("").trim_end_matches('\0') == k)
+            .ok_or_else(|| format!("{name} has no parameter `{k}`"))?;
+        (w.set)(i, *v);
+    }
+    let (width, height) = size.unwrap_or(w.size);
     let mut draw = w.draw;
     let mut style = Some(w.style);
     let block = if name == "compressor" {
@@ -99,8 +127,18 @@ fn render(dir: &Path, name: &str) -> Result<(), String> {
             imageops::FilterType::Lanczos3,
         ))?;
     }
-    println!("{name}: {} bytes", bytes.len());
-    std::fs::write(dir.join(format!("{name}.png")), bytes).map_err(|e| e.to_string())
+    let mut file = name.to_string();
+    if let Some((w, h)) = size {
+        file += &format!("-{w}x{h}");
+    }
+    if light {
+        file += "-light";
+    }
+    for (k, v) in sets {
+        file += &format!("-{}{v}", k.to_lowercase().replace(' ', ""));
+    }
+    println!("{file}: {} bytes", bytes.len());
+    std::fs::write(dir.join(format!("{file}.png")), bytes).map_err(|e| e.to_string())
 }
 
 fn png(img: &image::RgbaImage) -> Result<Vec<u8>, String> {

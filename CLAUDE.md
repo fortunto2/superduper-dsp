@@ -506,8 +506,13 @@ in their display name. Released for macOS arm64 + Windows x64 via CI.
   `synth_core::preset_bar` (search/categories/favourites browser, user presets
   as files under `~/.superduper-dsp/<slug>/presets/`, A/B, undo/redo, Init),
   styled by `synth_core::ui_kit` (green Winamp LCD look, dark + daylight) with
-  live `synth_core::displays`. EQ, Reverb (decay waterfall), Compressor (GR
-  history) and Pad (scope + envelope) are fully on `ui_kit::Ctl` knobs; the
+  live `synth_core::displays`. EQ, Reverb (decay waterfall), Compressor
+  (transfer curve + IN/GR/OUT meters + GR history, expert controls folded under
+  Advanced), Formant (Hz-gridded vowel pad + live response curve from
+  `formant::response_db`, one panel per mode) and Pad (scope + envelope) are
+  fully on `ui_kit::Ctl` knobs (meters: `ui_kit::meter_db` / `meter_scale` /
+  `meter_h`, `displays::History::draw_db`; `tools/ui-gallery shots` takes
+  `--size WxH --light --set Param=value` to check MIN/MAX/daylight/modes); the
   rest keep their old rows, restyled through the shared helpers — move them to
   `Ctl` one by one. Concept: `docs/design/plugin-ui-redesign.html`; headless
   render: `tools/ui-gallery`.

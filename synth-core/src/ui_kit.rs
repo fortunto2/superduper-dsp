@@ -19,6 +19,9 @@ use superduper_dsp_sdk::clap_helpers::ParamDef;
 
 use crate::gui::MidiLearnState;
 
+mod meters;
+pub use meters::{meter_db, meter_gr, meter_h, meter_scale, meter_v, paint_glass, METER_LABEL_H};
+
 // ---------------------------------------------------------------------------
 // Theme
 // ---------------------------------------------------------------------------
@@ -56,6 +59,11 @@ pub fn theme() -> Theme {
 }
 
 /// Switch theme for every window in this process and remember it.
+/// Switch the theme for this process only, without saving it (renders, tests).
+pub fn use_theme(t: Theme) {
+    THEME.store(if t == Theme::Light { 2 } else { 1 }, Ordering::Relaxed);
+}
+
 pub fn set_theme(t: Theme) {
     THEME.store(if t == Theme::Light { 2 } else { 1 }, Ordering::Relaxed);
     let path = ui_settings_path();
@@ -84,6 +92,9 @@ pub struct Tokens {
     /// LCD glass, a lit segment, an unlit segment / grid line.
     pub lcd: Color32,
     pub lcd_ink: Color32,
+    /// Scale labels and reference marks on LCD glass (same in both themes:
+    /// the glass stays dark in daylight, so `text2` / `text3` vanish on it).
+    pub lcd_mid: Color32,
     pub lcd_dim: Color32,
     /// Knob arcs, active controls: the phosphor.
     pub accent: Color32,
@@ -112,6 +123,7 @@ pub const DARK: Tokens = Tokens {
     bevel_lo: Color32::from_rgba_premultiplied(0, 0, 0, 140),
     lcd: rgb(0x030806),
     lcd_ink: rgb(0x7cfc9a),
+    lcd_mid: rgb(0x3f9a58),
     lcd_dim: rgb(0x12301c),
     accent: rgb(0x78dc8c),
     accent_ink: rgb(0x04100a),
@@ -135,6 +147,7 @@ pub const LIGHT: Tokens = Tokens {
     bevel_lo: Color32::from_rgba_premultiplied(18, 25, 20, 115),
     lcd: rgb(0x030806),
     lcd_ink: rgb(0x7cfc9a),
+    lcd_mid: rgb(0x3f9a58),
     lcd_dim: rgb(0x12301c),
     accent: rgb(0x1f9a45),
     accent_ink: rgb(0xffffff),
@@ -430,6 +443,9 @@ pub struct Ctl<'a> {
     pub learn: Option<&'a MidiLearnState>,
     /// Plugin-specific value text (enum names, divisions). `None` = generic.
     pub display: Option<fn(usize, f32) -> Option<String>>,
+    /// Plugin-specific control names, in the unit the control acts in
+    /// ("Duck depth" for a 0..1 `Key`). The CLAP name stays what hosts see.
+    pub names: Option<fn(usize) -> Option<&'static str>>,
 }
 
 /// Knob diameter.
@@ -458,7 +474,7 @@ impl<'a> Ctl<'a> {
         begin: &'a [AtomicBool],
         end: &'a [AtomicBool],
     ) -> Self {
-        Self { params, defs, dirty, begin, end, learn: None, display: None }
+        Self { params, defs, dirty, begin, end, learn: None, display: None, names: None }
     }
 
     pub fn with_learn(mut self, learn: &'a MidiLearnState) -> Self {
@@ -469,6 +485,19 @@ impl<'a> Ctl<'a> {
     pub fn with_display(mut self, f: fn(usize, f32) -> Option<String>) -> Self {
         self.display = Some(f);
         self
+    }
+
+    pub fn with_names(mut self, f: fn(usize) -> Option<&'static str>) -> Self {
+        self.names = Some(f);
+        self
+    }
+
+    /// The control's name on screen: the plugin's override, else the param's.
+    pub fn name(&self, i: usize) -> &'static str {
+        if let Some(n) = self.names.and_then(|f| f(i)) {
+            return n;
+        }
+        self.defs.get(i).map(param_name).unwrap_or("?")
     }
 
     pub fn get(&self, i: usize) -> f32 {
@@ -496,7 +525,7 @@ impl<'a> Ctl<'a> {
     }
 
     fn label(&self, i: usize) -> String {
-        let name = self.defs.get(i).map(param_name).unwrap_or("?");
+        let name = self.name(i);
         match self.learn {
             Some(l) if l.is_learning(i) => format!("{name} · learn"),
             Some(l) => match l.mappings.iter().position(|m| m.load(std::sync::atomic::Ordering::Relaxed) == i as i32) {
@@ -657,7 +686,7 @@ impl<'a> Ctl<'a> {
 
     /// On/off switch for a 0/1 param.
     pub fn toggle(&self, ui: &mut egui::Ui, i: usize) -> egui::Response {
-        let name = self.defs.get(i).map(param_name).unwrap_or("?").to_string();
+        let name = self.name(i).to_string();
         let on = self.get(i) >= 0.5;
         let resp = switch(ui, on, &name);
         if resp.clicked() {
@@ -679,7 +708,7 @@ impl<'a> Ctl<'a> {
 
     /// Label + chips, wrapping long lists (e.g. keys and scales) at the card edge.
     pub fn chips_row(&self, ui: &mut egui::Ui, i: usize, options: &[&str]) -> Option<usize> {
-        let name = self.defs.get(i).map(param_name).unwrap_or("?").to_string();
+        let name = self.name(i).to_string();
         ui.horizontal_wrapped(|ui| {
             row_label(ui, &name);
             self.chips(ui, i, options)
@@ -896,46 +925,6 @@ pub fn lcd_readout(painter: &egui::Painter, center: egui::Pos2, text: &str, size
 /// LCD text without the glass (on an LCD frame already).
 pub fn lcd_text(painter: &egui::Painter, pos: egui::Pos2, align: egui::Align2, text: &str, size: f32) {
     painter.text(pos, align, text, lcd_font(painter.ctx(), size), tokens().lcd_ink);
-}
-
-/// Vertical segmented LED meter, `level` 0..1: ok / warn / hot zones on LCD
-/// glass, never the accent, so red means "too loud" everywhere.
-pub fn meter_v(ui: &mut egui::Ui, level: f32, height: f32) -> egui::Response {
-    let t = tokens();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(10.0, height), egui::Sense::hover());
-    let p = ui.painter();
-    p.rect_filled(rect, 2, t.lcd);
-    bevel(p, rect, true);
-    let lv = level.clamp(0.0, 1.0);
-    let seg = 4.0;
-    let n = ((rect.height() - 2.0) / seg).floor() as usize;
-    for k in 0..n {
-        let f = (k as f32 + 0.5) / n as f32;
-        let c = if f < 0.6 { t.ok } else if f < 0.85 { t.warn } else { t.hot };
-        let y1 = rect.bottom() - 1.0 - k as f32 * seg;
-        let r = egui::Rect::from_x_y_ranges(rect.left() + 2.0..=rect.right() - 2.0, y1 - seg + 1.0..=y1);
-        p.rect_filled(r, 0, if f <= lv { c } else { c.gamma_multiply(0.12) });
-    }
-    resp
-}
-
-/// Gain-reduction meter: segments light from the top down.
-pub fn meter_gr(ui: &mut egui::Ui, amount: f32, height: f32) -> egui::Response {
-    let t = tokens();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(10.0, height), egui::Sense::hover());
-    let p = ui.painter();
-    p.rect_filled(rect, 2, t.lcd);
-    bevel(p, rect, true);
-    let a = amount.clamp(0.0, 1.0);
-    let seg = 4.0;
-    let n = ((rect.height() - 2.0) / seg).floor() as usize;
-    for k in 0..n {
-        let f = (k as f32 + 0.5) / n as f32;
-        let y0 = rect.top() + 1.0 + k as f32 * seg;
-        let r = egui::Rect::from_x_y_ranges(rect.left() + 2.0..=rect.right() - 2.0, y0..=y0 + seg - 1.0);
-        p.rect_filled(r, 0, if f <= a { t.lcd_ink } else { t.lcd_dim });
-    }
-    resp
 }
 
 /// LCD glass for a curve, spectrum or scope, with a faint grid. Returns the

@@ -49,6 +49,13 @@ pub const MODE_MOTION: u32 = 2;
 /// a natural vowel Q instead of an arbitrary one.
 const BW_FRAC: [f32; 3] = [0.18, 0.165, 0.11];
 
+/// Bandwidth (Hz) of formant `k` at centre `f`, scaled by Width. The audio
+/// path and the GUI's response curve both read it from here.
+#[inline]
+pub fn bandwidth(k: usize, f: f32, width: f32) -> f32 {
+    (f * BW_FRAC[k.min(2)] * width.clamp(0.1, 8.0)).max(20.0)
+}
+
 /// Motion excursion in Hz at `Depth = 1`. The GUI draws the trajectory with
 /// these same constants — keep them in sync.
 pub const EX_F1: f32 = 220.0;
@@ -302,10 +309,10 @@ impl FormantFx {
             let mut bw_r = [0.0f32; 3];
             for k in 0..3 {
                 f_l[k] = (f_l[k] * shift_mult).clamp(60.0, nyq);
-                bw_l[k] = (f_l[k] * BW_FRAC[k] * width).max(20.0);
+                bw_l[k] = bandwidth(k, f_l[k], width);
                 if split {
                     f_r[k] = (f_r[k] * shift_mult).clamp(60.0, nyq);
-                    bw_r[k] = (f_r[k] * BW_FRAC[k] * width).max(20.0);
+                    bw_r[k] = bandwidth(k, f_r[k], width);
                 }
             }
             self.cur = f_l;

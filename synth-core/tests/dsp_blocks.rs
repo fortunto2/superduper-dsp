@@ -648,3 +648,32 @@ fn epoch_sharpness_is_zero_on_nothing_to_measure() {
     assert_eq!(epoch_sharpness(&x[..100], 218), 0.0, "window shorter than 3 periods");
     assert_eq!(epoch_sharpness(&vec![0.0; 2048], 218), 0.0, "silence has no epoch");
 }
+
+/// The response curve Formant's window draws must be what the filter does:
+/// a quiet sine through `Formant::process_mono` lands within 0.3 dB of
+/// `formant::response_db` at, between and away from the formants.
+#[test]
+fn formant_response_curve_matches_the_filter() {
+    use superduper_synth_core::formant::{response_db, Formant};
+    use superduper_synth_core::formant_fx::bandwidth;
+    let sr = 48_000.0;
+    let f = [730.0, 1090.0, 2440.0];
+    let bw = [bandwidth(0, f[0], 1.0), bandwidth(1, f[1], 1.0), bandwidth(2, f[2], 1.0)];
+    for hz in [200.0f32, 730.0, 900.0, 1090.0, 1700.0, 2440.0, 6000.0] {
+        let mut fmt = Formant::default();
+        let amp = 1e-3;
+        let n = 48_000;
+        let (mut e_in, mut e_out) = (0.0f64, 0.0f64);
+        for i in 0..n {
+            let x = amp * (std::f32::consts::TAU * hz * i as f32 / sr).sin();
+            let y = fmt.process_mono(x, sr, f, bw, [1.0; 3]);
+            if i >= n / 2 {
+                e_in += (x as f64).powi(2);
+                e_out += (y as f64).powi(2);
+            }
+        }
+        let measured = 10.0 * (e_out / e_in).log10() as f32;
+        let drawn = response_db(sr, f, bw, [1.0; 3], hz);
+        assert!((measured - drawn).abs() < 0.3, "{hz} Hz: filter {measured:.2} dB, curve {drawn:.2} dB");
+    }
+}

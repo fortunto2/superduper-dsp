@@ -40,6 +40,36 @@ struct CachedTuning {
     mono: bool,
 }
 
+/// Q = centre / bandwidth (RBJ definition), clamped: Q above ~12 rings
+/// forever on sustained input.
+fn band_q(f: f32, bw: f32) -> f32 {
+    (f / bw.max(20.0)).clamp(0.5, 12.0)
+}
+
+/// What the three-band filter does to a sine at `hz`, in dB: the same RBJ
+/// band-pass coefficients the audio path uses, summed and with its make-up
+/// gain (the final `tanh` is left out: it only acts on loud peaks). GUI-thread
+/// helper for drawing the response; not for the audio thread.
+pub fn response_db(sr: f32, f: [f32; 3], bw: [f32; 3], gains: [f32; 3], hz: f32) -> f32 {
+    let w = std::f32::consts::TAU * hz / sr;
+    // z^-1 and z^-2 on the unit circle.
+    let (c1, s1) = (w.cos(), -w.sin());
+    let (c2, s2) = ((2.0 * w).cos(), -(2.0 * w).sin());
+    let (mut re, mut im) = (0.0f32, 0.0f32);
+    for k in 0..3 {
+        let w0 = std::f32::consts::TAU * f[k].clamp(1.0, sr * 0.49) / sr;
+        let alpha = w0.sin() / (2.0 * band_q(f[k], bw[k]));
+        let (a0, a1, a2) = (1.0 + alpha, -2.0 * w0.cos(), 1.0 - alpha);
+        // H = alpha (1 - z^-2) / (a0 + a1 z^-1 + a2 z^-2)
+        let (nr, ni) = (alpha * (1.0 - c2), -alpha * s2);
+        let (dr, di) = (a0 + a1 * c1 + a2 * c2, a1 * s1 + a2 * s2);
+        let den = dr * dr + di * di;
+        re += gains[k] * (nr * dr + ni * di) / den;
+        im += gains[k] * (ni * dr - nr * di) / den;
+    }
+    20.0 * ((re * re + im * im).sqrt() * MAKEUP).max(1e-6).log10()
+}
+
 impl Formant {
     /// Recompute biquad coefficients only when tuning changed (cheap cache).
     /// `mono` skips the R bank — nothing reads it on the mono path, and each
@@ -52,7 +82,7 @@ impl Formant {
         for i in 0..3 {
             // Q = centre / bandwidth (RBJ definition). Clamp to keep biquad
             // sane — Q above ~12 starts ringing forever at sustained input.
-            let q = (f[i] / bw[i].max(20.0)).clamp(0.5, 12.0);
+            let q = band_q(f[i], bw[i]);
             // True band-pass (not peaking!) — this is what gives a vowel
             // its character: signal passes ONLY in a narrow band around
             // the centre frequency. KubizBeat's KubyzVoice uses the same

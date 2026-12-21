@@ -216,11 +216,9 @@ impl PluginShared {
                 ab_snapshot: superduper_synth_core::gui::AbSnapshot::new(PARAMS.len()),
                 scope: superduper_synth_core::gui::LiveScope::new(4096),
                 host_bpm: AtomicF32::new(120.0),
-                live_f: [
-                    AtomicF32::new(700.0),
-                    AtomicF32::new(1200.0),
-                    AtomicF32::new(2600.0),
-                ],
+                // Start at the knobs' defaults, so a window opened before any
+                // audio has run shows the same formants as the knobs.
+                live_f: std::array::from_fn(|k| AtomicF32::new(PARAMS[P_F1 + k].default as f32)),
                 motion_phase: AtomicF32::new(0.0),
                 track_level_db: AtomicF32::new(-120.0),
                 track_active: AtomicBool::new(false),

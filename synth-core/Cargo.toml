@@ -2,15 +2,24 @@
 name = "superduper-synth-core"
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
-description = "Shared DSP code for SuperDuper synth/effect plugins (ported from rust-synth)"
+license = "MIT AND CC-BY-4.0 AND OFL-1.1"
+description = "The DSP behind the SuperDuper plugins: pitch tracking (YIN, SwiftF0), PSOLA and phase-vocoder pitch shifting, formant tracking, granular, PaulStretch, NAM amp-model inference, SFZ playback, compressor curves, oversampling and spectrum analysis. Real-time safe, cross-compiles to iOS."
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+# wide 1.x and safe_arch (through fundsp) need 1.89.
+rust-version = "1.89"
+readme = "README.md"
+keywords = ["dsp", "audio", "synth", "pitch", "nam"]
+categories = ["multimedia::audio"]
+include = ["src/**/*.rs", "src/swiftf0_weights.bin", "assets/fonts/VT323-Regular.ttf", "assets/fonts/OFL.txt", "README.md", "LICENSE", "NOTICE"]
 
 [lib]
 name = "superduper_synth_core"
 
 [dependencies]
-superduper-loudness = { path = "../loudness" }
-superduper-dsp-core = { path = "../dsp-core", features = ["stft"] }
+superduper-loudness = { path = "../loudness", version = "0.1.0" }
+superduper-dsp-core = { path = "../dsp-core", version = "0.1.0", features = ["stft"] }
 fundsp = "0.23"
 realfft = "3.5"
 serde = { version = "1", features = ["derive"] }
@@ -29,7 +38,7 @@ symphonia = { version = "0.5.5", optional = true, default-features = false, feat
 # Tests-only consumers don't pay the egui compile cost.
 atomic_float = { version = "1", optional = true }
 egui = { version = "0.33", optional = true }
-superduper-dsp-sdk = { path = "../sdk", optional = true }
+superduper-dsp-sdk = { path = "../sdk", version = "0.1.0", optional = true }
 # Track name for the bus publisher (CLAP track-info), GUI feature only.
 clack-plugin = { version = "0.1", optional = true }
 clack-extensions = { version = "0.1", optional = true, features = ["track-info", "clack-plugin"] }

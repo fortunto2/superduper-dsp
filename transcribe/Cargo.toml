@@ -2,8 +2,18 @@
 name = "superduper-transcribe"
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
-description = "Audio to MIDI for any pitched instrument (Basic Pitch via tract, pure Rust) plus a guitar decoder that names the string and fret"
+license = "MIT AND Apache-2.0"
+description = "Audio to MIDI for any pitched instrument (Spotify's Basic Pitch on tract, pure Rust, model embedded) plus a guitar decoder that names the string and fret."
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+# The workspace floor. The locked kstring 2.0.5 (through tract) wants 1.96; on an older
+# toolchain an MSRV-aware resolver picks an older kstring.
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["midi", "transcription", "audio", "guitar", "pitch"]
+categories = ["multimedia::audio"]
+include = ["src/**/*.rs", "model/nmp.onnx", "model/NOTICE", "README.md", "LICENSE", "NOTICE"]
 
 [lib]
 name = "superduper_transcribe"

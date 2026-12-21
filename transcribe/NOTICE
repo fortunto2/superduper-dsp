@@ -1,0 +1,11 @@
+superduper-transcribe is MIT-licensed (see LICENSE), except for the parts that
+come from Basic Pitch, which are under the Apache License 2.0
+(https://www.apache.org/licenses/LICENSE-2.0):
+
+- model/nmp.onnx: the Basic Pitch model, Copyright Spotify AB, unmodified
+  (https://github.com/spotify/basic-pitch).
+- The note-creation and windowing logic in src/basic_pitch.rs and
+  src/model.rs, a Rust port of basic_pitch/note_creation.py and
+  basic_pitch/inference.py.
+
+Details and the citation are in model/NOTICE.

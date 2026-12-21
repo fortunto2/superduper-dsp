@@ -3,7 +3,15 @@ name = "superduper-dsp-sdk-build"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Shared build.rs helpers for SuperDuper DSP effect plugins"
+description = "One-line build.rs for SuperDuper DSP plugins: stamps a build number and date into the plugin's display name and version."
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["clap", "audio", "plugin", "build"]
+categories = ["development-tools::build-utils", "multimedia::audio"]
+include = ["src/**/*.rs", "README.md", "LICENSE"]
 
 [lib]
 name = "superduper_dsp_sdk_build"

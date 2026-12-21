@@ -3,13 +3,21 @@ name = "superduper-dsp-sdk"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "SDK for writing SuperDuper DSP effects"
+description = "Helpers for writing CLAP audio plugins in Rust: fixed parameter tables, event and state plumbing, gestures, sidechain latch, build stamps and the SuperDuper bus that lets agents hear and steer every plugin."
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["clap", "audio", "plugin", "daw", "dsp"]
+categories = ["multimedia::audio"]
+include = ["src/**/*.rs", "README.md", "LICENSE"]
 
 [lib]
 crate-type = ["rlib"]
 
 [dependencies]
-superduper-dsp-sdk-macros = { path = "../sdk-macros" }
+superduper-dsp-sdk-macros = { path = "../sdk-macros", version = "0.1.0" }
 clack-plugin = "0.1"
 clack-common = "0.1"
 clap-sys = "0.5"

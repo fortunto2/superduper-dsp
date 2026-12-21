@@ -3,7 +3,15 @@ name = "superduper-loudness"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "ITU-R BS.1770-4 / EBU R128 loudness (LUFS M/S/I) and true-peak metering. Depends only on superduper-dsp-core (itself dependency-free), wasm-friendly."
+description = "ITU-R BS.1770-4 / EBU R128 loudness meter: momentary, short-term and integrated LUFS plus dBTP true peak. Pure Rust, no heavy dependencies, wasm-friendly."
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["lufs", "loudness", "ebu-r128", "bs1770", "audio"]
+categories = ["multimedia::audio", "wasm"]
+include = ["src/**/*.rs", "README.md", "LICENSE"]
 
 [lib]
 name = "superduper_loudness"
@@ -11,4 +19,4 @@ name = "superduper_loudness"
 # Only the dependency-free core (its Biquad): the meter is shared by the CLAP plugins
 # (via synth-core), the offline tools and video projects that cannot pull fundsp/realfft/wide.
 [dependencies]
-superduper-dsp-core = { path = "../dsp-core" }
+superduper-dsp-core = { path = "../dsp-core", version = "0.1.0" }

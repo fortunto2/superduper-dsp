@@ -1,0 +1,15 @@
+superduper-synth-core is MIT-licensed (see LICENSE). It also carries third-party
+material under its own terms:
+
+- src/swiftf0_weights.bin: weights of SwiftF0 by Lars Nieradzik
+  (https://github.com/lars76/swift-f0), licensed under CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/). Exported from the reference
+  ONNX model unchanged in value; the inference code in src/swiftf0.rs is ours.
+
+- assets/fonts/VT323-Regular.ttf: the VT323 font, Copyright 2011 The VT323
+  Project Authors, licensed under the SIL Open Font License 1.1
+  (assets/fonts/OFL.txt). Used by the optional `gui` feature only.
+
+- src/nam.rs: a Rust port of the WaveNet / LSTM / Linear inference of
+  NeuralAmpModelerCore (https://github.com/sdatkinson/NeuralAmpModelerCore),
+  Copyright (c) Steven Atkinson, MIT License.

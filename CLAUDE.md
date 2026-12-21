@@ -1601,6 +1601,34 @@ instead of creating a GitHub Release.
 User-facing install instructions live in `INSTALL.md` (auto-included in
 each release zip).
 
+**Library crates on crates.io** (job `publish-crates` in the same workflow).
+The list, in dependency order, lives only in `scripts/publish_crates.sh`:
+superduper-dsp-core, superduper-loudness, superduper-restore,
+superduper-dsp-sdk-macros, superduper-dsp-sdk, superduper-dsp-sdk-build,
+superduper-synth-core, superduper-transcribe, opensoundtrack. Not published:
+plugin crates (cdylib for DAWs), tools, the deprecated IPC crates
+(plugin/daemon/protocol), connectome-core (not audio; its name would be a
+squat), sdsp-test-kit (internal test harness).
+- A crate is published only when its `version` is not on crates.io yet; the
+  rest are skipped, so a tag publishes exactly what was bumped.
+- To release a crate: bump `version` in its `Cargo.toml`, bump the `version`
+  in every path dependency on it (`{ path = "../dsp-core", version = "0.1.1" }`)
+  — a dependent that needs the new API must also get its own bump — then tag
+  and push. `scripts/publish_crates.sh plan` shows what a tag would publish;
+  `scripts/publish_crates.sh verify` runs the dry run locally (all pending
+  crates together, so a dependent verifies against its unpublished dependency).
+- Auth is crates.io trusted publishing (OIDC, `rust-lang/crates-io-auth-action`),
+  no token in the repo. Each crate has a trusted publisher: owner `fortunto2`,
+  repo `superduper-dsp`, workflow `release.yml`, environment empty.
+- A NEW crate cannot be created by trusted publishing: the CI job stops and
+  names it. Publish its first version by hand (`cargo login`, then
+  `scripts/publish_crates.sh publish`), then add its trusted publisher on
+  crates.io (crate → Settings → Trusted Publishing).
+- A crate whose files are third-party carries a NOTICE and an SPDX `AND`
+  license (synth-core: SwiftF0 weights CC-BY-4.0, VT323 OFL-1.1; transcribe:
+  Basic Pitch Apache-2.0).
+- Retry a failed publish: re-run the job or Actions → Release → Run workflow.
+
 ### REAPER plugin cache problems
 If a rebuild doesn't take effect: REAPER Preferences → Plug-ins → CLAP →
 **Clear cache and re-scan**. Build numbers in the display name (`[bNNNNN]`)

@@ -75,7 +75,10 @@ version = "0.1.0"
 edition = "2021"
 authors = ["Rust <rust@superduperai.co>"]
 license = "MIT"
-repository = "https://github.com/superduperai/superduper-dsp"
+repository = "https://github.com/fortunto2/superduper-dsp"
+homepage = "https://github.com/fortunto2/superduper-dsp"
+# The oldest toolchain the published library crates are checked against (egui 0.33 needs 1.88).
+rust-version = "1.88"
 
 [workspace.dependencies]
 # Shared utility deps

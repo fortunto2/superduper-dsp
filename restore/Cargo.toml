@@ -3,7 +3,15 @@ name = "superduper-restore"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Audio restoration DSP: spectral noise gating (adaptive or learned profile), late-reverb suppression and RNNoise. Pure Rust, wasm-friendly, offline or real-time."
+description = "Audio restoration DSP: spectral noise gating (adaptive or learned profile), late-reverb removal and RNNoise. Pure Rust, wasm-friendly, real-time or offline."
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["denoise", "dereverb", "audio", "dsp", "rnnoise"]
+categories = ["multimedia::audio", "wasm"]
+include = ["src/**/*.rs", "README.md", "LICENSE", "NOTICE"]
 
 [lib]
 name = "superduper_restore"
@@ -12,7 +20,7 @@ name = "superduper_restore"
 # plugin wraps this crate, and video and wasm tools run it offline without the plugin stack.
 # `neural` pulls RNNoise.
 [dependencies]
-superduper-dsp-core = { path = "../dsp-core", features = ["stft"] }
+superduper-dsp-core = { path = "../dsp-core", version = "0.1.0", features = ["stft"] }
 nnnoiseless = { version = "0.5.2", default-features = false, optional = true }
 
 [features]

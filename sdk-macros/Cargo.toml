@@ -3,7 +3,15 @@ name = "superduper-dsp-sdk-macros"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Procedural macros for the SuperDuper DSP SDK"
+description = "Procedural macros for the SuperDuper DSP SDK (parameter tables for CLAP effects)."
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["clap", "audio", "plugin", "dsp", "macros"]
+categories = ["multimedia::audio"]
+include = ["src/**/*.rs", "README.md", "LICENSE"]
 
 [lib]
 proc-macro = true

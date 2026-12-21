@@ -1,5 +1,5 @@
 //! Audio integration tests. Build sdsp-chain in release mode or set SDSP_CHAIN,
-//! then run `cargo test -p soundtrack --test render -- --include-ignored`.
+//! then run `cargo test -p opensoundtrack --test render -- --include-ignored`.
 mod common;
 
 use anyhow::Context;

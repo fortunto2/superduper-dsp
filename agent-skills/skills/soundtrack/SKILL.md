@@ -5,9 +5,9 @@ description: "Write music for a film or an ad, or a film's cut plan from music, 
 
 # soundtrack — one dramaturgy for the music and the cuts
 
-> **Needs** a `superduper-dsp` checkout and Rust: `cargo build --release -p soundtrack`, then
-> `~/.cargo-target/release/soundtrack` (or `cargo run -p soundtrack -- …`). REAPER is never required: `.rpp` files
-> are written and read as text. The format and every rule below: `docs/open-soundtrack.md`.
+> **Needs** a `superduper-dsp` checkout and Rust: `cargo build --release -p opensoundtrack`, then
+> `~/.cargo-target/release/soundtrack` (or `cargo run -p opensoundtrack -- …`). REAPER is never required: `.rpp` files
+> are written and read as text. The format: `crates/soundtrack/SPEC.md`; the commands and every rule below: `docs/open-soundtrack.md`.
 
 ## Reuse an existing score
 

@@ -1,9 +1,30 @@
 [package]
-name = "soundtrack"
+# The package is "opensoundtrack" (the format's name); the library is imported
+# as `soundtrack` and the binaries are `soundtrack` and `soundtrack-restem`.
+name = "opensoundtrack"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.88"
 license = "MIT"
-description = "Music and sound under a film: one dramaturgy Arc drives the music and the cuts. Arrangement of pooled patterns, tempo map, Grid, slot plan, fit-music / fit-cuts, MIDI and REAPER round trip. The Rust successor of tools/sdsp-score."
+authors.workspace = true
+description = "Music that knows where the cuts are: one dramaturgy arc writes the music and derives the film's cut plan from it. OpenSoundtrack 0.1 format, tempo map, fit-music / fit-cuts, MIDI, OTIO and REAPER round trip."
+repository = "https://github.com/fortunto2/superduper-dsp"
+homepage = "https://rustman.org/projects/project-opensoundtrack/"
+documentation = "https://docs.rs/opensoundtrack"
+readme = "README.md"
+keywords = ["music", "film", "soundtrack", "midi", "reaper"]
+categories = ["multimedia::audio", "command-line-utilities", "multimedia::video"]
+include = [
+    "src/**/*.rs",
+    "styles/*.toml",
+    "templates/*.json",
+    "library/**/*",
+    "schema/*.json",
+    "examples/*.json",
+    "SPEC.md",
+    "README.md",
+    "LICENSE",
+]
 
 [lib]
 name = "soundtrack"
@@ -25,3 +46,4 @@ anyhow = "1"
 hound = "3.5"
 
 [dev-dependencies]
+regex = "1"

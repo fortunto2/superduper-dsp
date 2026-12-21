@@ -8,118 +8,33 @@ already land on the downbeats. When the film comes first, `fit-music` bends
 the music to it instead, and `fit-cuts` moves proposed cuts onto the grid.
 
 ```bash
-cargo run -p soundtrack -- templates
-cargo run -p soundtrack -- realise ad-30 --theme theme.json --length 30 --out out/
-cargo run -p soundtrack -- sketch theme.json --form "intro:4,verse:8,chorus:8,outro:4" --out out/
-cargo run -p soundtrack -- plan out/arrangement.json --shots 12 --old out/plan.json --out out/plan.json
-cargo run -p soundtrack -- fit-music --form film.form.json --theme theme.json --out out/
-cargo run -p soundtrack -- fit-cuts --grid out/grid.json --cuts cuts.json --tolerance 0.25
-cargo run -p soundtrack -- regen out/arrangement.json --layer melody --seed 7
-cargo run -p soundtrack -- cmd out/arrangement.json '{"cmd":"set_bpm","bar":8,"bpm":96}'
-cargo run -p soundtrack -- undo out/arrangement.json
-cargo run -p soundtrack -- rpp export out/arrangement.json      # → out/arrangement.rpp
-cargo run -p soundtrack -- rpp diff out/arrangement.rpp         # what was edited in REAPER, as commands
-cargo run -p soundtrack -- rpp import out/arrangement.rpp
-cargo run -p soundtrack -- midi out/arrangement.json --out score.mid
-cargo run -p soundtrack -- midi-import loop.mid --key D --mode minor
-cargo run -p soundtrack -- arrange theme.json --length 180 --out out/   # the sdsp-score arranger, note for note
+cargo run -p opensoundtrack -- templates
+cargo run -p opensoundtrack -- realise ad-30 --theme theme.json --length 30 --out out/
+cargo run -p opensoundtrack -- sketch theme.json --form "intro:4,verse:8,chorus:8,outro:4" --out out/
+cargo run -p opensoundtrack -- plan out/arrangement.json --shots 12 --old out/plan.json --out out/plan.json
+cargo run -p opensoundtrack -- fit-music --form film.form.json --theme theme.json --out out/
+cargo run -p opensoundtrack -- fit-cuts --grid out/grid.json --cuts cuts.json --tolerance 0.25
+cargo run -p opensoundtrack -- regen out/arrangement.json --layer melody --seed 7
+cargo run -p opensoundtrack -- cmd out/arrangement.json '{"cmd":"set_bpm","bar":8,"bpm":96}'
+cargo run -p opensoundtrack -- undo out/arrangement.json
+cargo run -p opensoundtrack -- rpp export out/arrangement.json      # → out/arrangement.rpp
+cargo run -p opensoundtrack -- rpp diff out/arrangement.rpp         # what was edited in REAPER, as commands
+cargo run -p opensoundtrack -- rpp import out/arrangement.rpp
+cargo run -p opensoundtrack -- midi out/arrangement.json --out score.mid
+cargo run -p opensoundtrack -- midi-import loop.mid --key D --mode minor
+cargo run -p opensoundtrack -- arrange theme.json --length 180 --out out/   # the sdsp-score arranger, note for note
 ```
 
 `realise`, `sketch` and `fit-music` write the whole set into `--out`:
 `arrangement.json`, `grid.json`, `grid.otio`, `plan.json`, `plan.otio`,
 `score.mid` (and `fit.json` for fit-music).
 
-## Documents
+## The format
 
-Every file carries `"opensoundtrack": "0.1"` and a `kind`. Unknown keys are
-kept on the way through (each entity has a flattened `extra`), so Studio, an
-agent or a newer writer can add fields without this tool dropping them.
-Roles, layers, ids and transforms are open strings.
-
-| kind | what | made by |
-|---|---|---|
-| `brand` | identity (name, key family with `lock`, rhythm cell, palette, loudness), themes, optional arc | a person or an agent |
-| `template` / `arc` | sections (role, bars, energy, layers, key move, slot layout), marks, tempo range, length targets | `templates/*.template.json`, `arc --from-script` |
-| `arrangement` | the music: tempo map, sections with lanes of clips, patterns, markers, seeds, render key | `realise`, `sketch`, `fit-music`, `rpp import`, `midi-import` |
-| `grid` | the music in seconds: bars, downbeats, phrases, chords, hits, motif onsets | derived from an arrangement, never edited |
-| `plan` | slots `<section>.<n>` (shot or hold, opens on a hit or not, t0/t1, the shot placed in it) | derived from a grid |
-
-The schema for `brand` (identity + themes + arc, the 0.1 scope) is
-`crates/soundtrack/schema/opensoundtrack.json`, with an example in
-`crates/soundtrack/examples/brand.opensoundtrack.json`.
-
-**Reading order for an agent.** Read `summary` first: it is at most 80 words
-and says what the file is. Then the label beside each number: `bpm` with
-`bpm_label` (slow / steady / upbeat / fast), `energy` with `energy_label`
-(low / medium / high / peak), a chord's `degree` with its `name` and `label`
-(tonic, dominant, borrowed …). The numbers are what the engine reads; the
-labels are for whoever reads the file. Patterns carry `abc` beside the
-degrees when written by hand; the degrees win.
-
-**Versions.** Same major, other minor: read, warn, keep what is not
-understood. Other major: refuse. A field is only ever added in a minor; a
-meaning changes only in a major. Engine-specific data goes under
-`extensions.<engine>` (e.g. `extensions.speech` from fit-music) and is ignored
-by other readers. `render_key` (`seed`, `engine`, `engine_major`,
-`sample_rate`, `palette_version`) names what has to match for the same audio.
-
-## The model
-
-- **Pattern**: notes as scale degrees with an accidental (`deg`, `acc`; drums
-  use a GM note), or chords as roman numerals for a harmony pattern. Pitch =
-  layer base (bass 36, harmony 48, melody 60) + key + degree. A note outside
-  the scale is kept as degree + accidental, never rounded. Carries its `seed`,
-  a `lock`, its `origin` (generated, hand, midi-import, rpp-import, rpp-edit
-  linked to its source, derived with the transform) and `over` (the harmony it
-  was written over).
-- **Clip**: a pattern placed in a section's lane: `at` (beats), `repeats`,
-  diatonic `transpose`, a `variation` (`every` n-th repeat, a transform), and
-  `offset` / `length` for an item trimmed in REAPER.
-- **Section**: id, role, bars, energy, optional key, lanes by layer.
-- **Arrangement**: sections in order, the pattern pool, a tempo map, markers.
-
-Generation is layered, harmony first: harmony → bass (the chord root on every
-downbeat, an approach note into the next chord) → melody (the theme's motif
-restated, varied per statement, a chord tone on beats 1 and 3) → drums (the
-style's bar for the energy, a fill on the last repeat before a section
-change). Each layer has its own seed and every pattern its own lock; `regen
---layer melody` rewrites the melody and leaves harmony and bass byte for byte,
-and skips locked patterns. `set_chords` re-derives the bass and melody over
-the new harmony. Styles are data: `crates/soundtrack/styles/{pop,cinematic,lofi}.toml`
-(progressions per role and mode, cadences, a borrowed chord, bass rhythms,
-melody cells, drum bars per energy); `--style path/to/my.toml` loads another.
-
-Every edit is a typed command (`add_pattern`, `duplicate_section`,
-`set_chords`, `regen_layer`, `set_bpm`, `ramp_tempo`, `set_sig`,
-`fit_tempo_to_hits`, …). A command that fails or leaves the arrangement
-invalid changes nothing. On a file, `cmd` appends to `<file>.history.jsonl`
-and `undo` restores the earlier bytes exactly.
-
-Transforms available to variations and `derive_pattern`: `fill`, `thin`,
-`densify`, `darken` (major-mode degrees to their minor colour, rhythm kept),
-`brighten` (the reverse).
-
-## Two clocks
-
-Music lives in **beats** (quarter notes), film in **seconds**. The tempo map
-is the only bridge: `beats_to_secs` and `secs_to_beats` are the only
-functions that convert, and they are exact inverses (tested to 1e-9 over
-ramps, curves and 7/8). Points sit on a bar and beat, with a shape: `step`,
-`linear` (the tempo rises linearly in time, REAPER's linear), `curve`
-(linear in beats), and an optional time signature per bar (a 7/8 bar is 3.5
-quarter notes).
-
-- A **musical** marker (♪) is pinned to a beat: a tempo change moves it in
-  seconds. Section starts, hits, motif statements are musical.
-- A **film** marker (▶) is pinned to a second: a cut, a reveal, the logo.
-  A tempo change moves the music under it, never the marker.
-- Plans re-derive after any change: slot ids and order stay, times move, and
-  the shot placed in a slot stays in it (`plan --old`). Doubling a chorus adds
-  slots for the new section and keeps every old id.
-- `fit_tempo_to_hits` solves the tempo so named beats land on given seconds:
-  a constant tempo per span, or linear ramps continuing the previous span,
-  never further than ±8% from the base; beyond that it refuses and says which
-  hit and by how much.
+The format itself (document kinds, versions, the model, the two clocks) is
+specified in one place: [crates/soundtrack/SPEC.md](../crates/soundtrack/SPEC.md),
+OpenSoundtrack 0.1, with its JSON schema next to it. This guide covers the
+commands.
 
 ## Templates
 

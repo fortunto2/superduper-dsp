@@ -51,6 +51,7 @@ owned = []
 [repo]
 maps = []   # CLAUDE.md names paths inside agent-skills/ relative to it (`.claude-plugin/plugin.json`); the sensor reads a map from the root
 as_written = ["docs/plan/"]
+links = ["crates/soundtrack/LICENSE"]   # cargo package needs the license inside the crate; one file, two names
 
 [repo.long]   # modules over the line limit today: debt that may not grow
 "crates/soundtrack/src/rpp.rs" = 1701

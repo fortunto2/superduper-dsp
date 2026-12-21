@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/superduperai/superduper-dsp/crates/soundtrack/schema/opensoundtrack.json",
+  "$id": "https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/crates/soundtrack/schema/opensoundtrack.json",
   "title": "OpenSoundtrack 0.1",
   "description": "A brand's whole sound in one file: identity, music themes, the arc. Every object accepts unknown keys; readers keep them untouched. Minor versions add optional fields, a major version renames or removes.",
   "type": "object",

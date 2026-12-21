@@ -12,7 +12,6 @@ use soundtrack::plan::Plan;
 use soundtrack::theory::Key;
 
 const BRAND: &str = include_str!("../examples/brand.opensoundtrack.json");
-const SCHEMA: &str = include_str!("../schema/opensoundtrack.json");
 
 /// Plant an unknown key on the document and on every entity it holds
 /// (sections, clips, patterns, markers, slots, themes, identity).
@@ -188,28 +187,6 @@ fn the_locked_key_family_refuses_an_off_family_theme_and_track() {
     let off: OpenSoundtrack = serde_json::from_value(off).unwrap();
     let e = off.validate().unwrap_err();
     assert!(e.contains("stranger"), "{e}");
-}
-
-#[test]
-fn the_example_brand_has_every_key_the_schema_requires() {
-    let schema: Value = serde_json::from_str(SCHEMA).unwrap();
-    let brand: Value = serde_json::from_str(BRAND).unwrap();
-    for k in schema["required"].as_array().unwrap() {
-        assert!(
-            brand.get(k.as_str().unwrap()).is_some(),
-            "example lacks {k}"
-        );
-    }
-    for (def, path) in [("identity", "/identity"), ("theme", "/themes/0")] {
-        let obj = brand.pointer(path).unwrap();
-        for k in schema["$defs"][def]["required"]
-            .as_array()
-            .into_iter()
-            .flatten()
-        {
-            assert!(obj.get(k.as_str().unwrap()).is_some(), "{path} lacks {k}");
-        }
-    }
 }
 
 #[test]

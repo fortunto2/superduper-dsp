@@ -1,7 +1,7 @@
 # sdsp-score → `soundtrack`
 
 > **Renamed.** The arranger lives on as **`soundtrack`** (`crates/soundtrack`,
-> `cargo run -p soundtrack -- arrange theme.json --form … --out out/`). The
+> `cargo run -p opensoundtrack -- arrange theme.json --form … --out out/`). The
 > Rust `arrange` core is held to this one note for note by the parity fixtures
 > (`scripts/parity_fixtures.py` writes them, `tests/test_parity.py` re-runs the
 > Python against them, `crates/soundtrack/tests/parity.rs` runs the Rust).

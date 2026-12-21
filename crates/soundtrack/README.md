@@ -17,19 +17,19 @@ Outputs: `mix.wav`, `score.mid`, `arrangement.json`, `grid.otio` / `plan.otio` f
 
 ```bash
 git clone https://github.com/fortunto2/superduper-dsp && cd superduper-dsp
-cargo run -p soundtrack -- templates                                   # ad-15, ad-30, product-reveal, reel-60
-cargo run -p soundtrack -- realise ad-30 --theme theme.json --length 30 --out out/
-cargo run -p soundtrack -- rpp export out/arrangement.json             # open it in REAPER
+cargo run -p opensoundtrack -- templates                                   # ad-15, ad-30, product-reveal, reel-60
+cargo run -p opensoundtrack -- realise ad-30 --theme theme.json --length 30 --out out/
+cargo run -p opensoundtrack -- rpp export out/arrangement.json             # open it in REAPER
 ```
 
 13 styles ship as plain TOML: house, techno-drive, lofi, hiphop, afro, pop, cinematic, epic-trailer, synthwave, ambient, corporate, piano-warm, folk-kubyz. Each one sets the progressions, bass rhythms, melody cells, drum bars per energy level and a mix chain with a pump keyed by the kick. To add a style, write another file.
 
 ## Learn more
 
-- **Format and every command:** [docs/open-soundtrack.md](../../docs/open-soundtrack.md)
+- **The format, OpenSoundtrack 0.1:** [SPEC.md](SPEC.md), with its [JSON schema](schema/opensoundtrack.json)
+- **Every command:** [docs/open-soundtrack.md](../../docs/open-soundtrack.md)
 - **Why we use one renderer everywhere (desktop, iOS, web):** [docs/soundtrack-engine.md](../../docs/soundtrack-engine.md)
 - **Agent skill:** [agent-skills/skills/soundtrack/SKILL.md](../../agent-skills/skills/soundtrack/SKILL.md)
-- **Schema:** [schema/opensoundtrack.json](schema/opensoundtrack.json)
 - **Project page:** [rustman.org/projects/project-opensoundtrack](https://rustman.org/projects/project-opensoundtrack/)
 
 | Folder | What |
@@ -38,6 +38,7 @@ cargo run -p soundtrack -- rpp export out/arrangement.json             # open it
 | `templates/` | dramaturgy templates |
 | `styles/` | genre styles |
 | `library/` | grooves and chord progressions |
-| `schema/`, `examples/`, `tests/` | the JSON schema, worked examples, tests |
+| `SPEC.md`, `schema/`, `examples/` | the format, its JSON schema, a worked brand |
+| `tests/` | tests (`tests/schema.rs` checks every example against the schema) |
 
-MIT. Renders on [SuperDuper DSP](../../README.md), 37 free audio plugins in Rust.
+The package is `opensoundtrack` and its library is imported as `soundtrack`; the binaries are `soundtrack` and `soundtrack-restem`. MIT. Renders on [SuperDuper DSP](../../README.md), 37 free audio plugins in Rust.

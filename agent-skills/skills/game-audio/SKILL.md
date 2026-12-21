@@ -6,7 +6,7 @@ description: "Make the music and sound effects for a game with SuperDuper DSP: s
 # game-audio: loops, stings and SFX for a game
 
 > **Needs** `soundtrack` and `sdsp-chain` on PATH (built from a `superduper-dsp` checkout:
-> `cargo build --release -p soundtrack -p sdsp-chain`). A sample pack is optional but makes
+> `cargo build --release -p opensoundtrack -p sdsp-chain`). A sample pack is optional but makes
 > SFX far better: the sampler scans `$HOME/Music/SuperDuper Samples/` (on Windows set `HOME`,
 > or list folders in `$HOME/.superduper-dsp/sampler-config.json` as `{"sample_roots": ["D:/Samples"]}`,
 > forward slashes). Everything renders locally; nothing is uploaded.

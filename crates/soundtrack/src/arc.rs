@@ -143,7 +143,8 @@ impl Arc {
         if let Some((_, t)) = STOCK.iter().find(|(n, _)| *n == id_or_path) {
             return Ok(serde_json::from_str(t)?);
         }
-        let p = std::path::Path::new(id_or_path);
+        let file = crate::library::resolve(id_or_path)?;
+        let p = file.as_path();
         if !p.exists() {
             anyhow::bail!(
                 "template «{id_or_path}»: not a stock id ({}) and not a file",

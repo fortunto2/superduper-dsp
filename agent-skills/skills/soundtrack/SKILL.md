@@ -9,6 +9,17 @@ description: "Write music for a film or an ad, or a film's cut plan from music, 
 > `~/.cargo-target/release/soundtrack` (or `cargo run -p soundtrack -- …`). REAPER is never required: `.rpp` files
 > are written and read as text. The format and every rule below: `docs/open-soundtrack.md`.
 
+## Reuse an existing score
+
+Start with `soundtrack themes` and `soundtrack templates`. If those commands list
+a matching local brand or arc, pass the listed `lib:soundtrack/…` references to
+`realise` or Studio. The user library lives at
+`~/.local/share/superduper/library/soundtrack/{themes,templates}/`. Add a JSON
+file per document. Check the original tempo, key, motif and rights before
+making a variation. For a finished recording with an exact cue use
+`studio library` and the track's sidecar. Keep recording offsets separate
+from the tempo of a new arrangement.
+
 ## Pick the direction first
 
 | the user has | run | out |

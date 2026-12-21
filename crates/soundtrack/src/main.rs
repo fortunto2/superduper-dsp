@@ -18,7 +18,8 @@ use soundtrack::{doc, fit, legacy, otio, rpp, smf, snapshot, style};
 const HELP: &str = "soundtrack — one dramaturgy drives the music and the cuts
 
   soundtrack styles                                      the stock styles: what each is and when to use it
-  soundtrack templates                                   the stock templates
+  soundtrack templates                                   stock and local templates
+  soundtrack themes                                      shared theme and brand files
   soundtrack arc <template-id|file> | --from-script <script.json|md> [--bpm N] [--out F]
   soundtrack realise <template|arc> --theme <theme.json|brand.json> [--style pop] [--length S] [--out DIR]
   soundtrack sketch <theme.json> [--form \"intro:8,verse:16,…\" | --length S] [--style pop] [--out DIR]
@@ -97,13 +98,15 @@ impl Args {
 
 fn load_theme(path: &str, name: Option<&str>) -> Result<(Theme, Option<String>)> {
     let v: Value =
-        serde_json::from_str(&std::fs::read_to_string(path).with_context(|| path.to_string())?)?;
+        serde_json::from_str(&std::fs::read_to_string(soundtrack::library::resolve(path)?).with_context(|| path.to_string())?)?;
     if v.get("identity").is_some() {
         let o: OpenSoundtrack = serde_json::from_value(v)?;
         o.validate().map_err(|e| anyhow!(e))?;
-        let st = o
-            .themes
-            .first()
+        let selected = match name {
+            Some(n) => o.themes.iter().find(|t| t.name == n),
+            None => o.themes.first(),
+        };
+        let st = selected
             .and_then(|t| t.style.as_ref())
             .and_then(|s| s.as_str())
             .map(String::from);
@@ -337,6 +340,25 @@ fn run(argv: &[String]) -> Result<()> {
             for (id, _) in soundtrack::arc::STOCK {
                 let arc = Arc::load(id)?;
                 println!("{id:16} {:?} s  {}", arc.length_targets, arc.summary);
+            }
+            for id in soundtrack::library::references("templates") {
+                match Arc::load(&id) {
+                    Ok(arc) => println!("{id}  {:?} s  {}", arc.length_targets, arc.summary),
+                    Err(e) => eprintln!("{id}: {e}"),
+                }
+            }
+        }
+        "themes" => {
+            for id in soundtrack::library::references("themes") {
+                match load_theme(&id, None) {
+                    Ok((theme, style)) => println!(
+                        "{id}  {}  {}  {}",
+                        theme.name,
+                        theme.bpm.map(|v| format!("{v} bpm")).unwrap_or_default(),
+                        style.unwrap_or_default()
+                    ),
+                    Err(e) => eprintln!("{id}: {e}"),
+                }
             }
         }
         "arc" => {

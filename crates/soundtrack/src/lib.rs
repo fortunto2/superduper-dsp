@@ -18,6 +18,7 @@ pub mod grooves;
 pub mod grid;
 pub mod humanize;
 pub mod legacy;
+pub mod library;
 pub mod model;
 pub mod ost;
 pub mod otio;

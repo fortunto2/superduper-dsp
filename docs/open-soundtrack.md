@@ -142,6 +142,21 @@ energy?, text?}]}` or markdown headings with durations (`## Hook (3s)`).
 Studio's `sky-film` / `life-film` presets can later point at a template id
 instead of carrying their own section lists.
 
+## Shared themes and templates
+
+`soundtrack themes` lists available brand and theme files. `soundtrack templates`
+lists built-in templates followed by local arcs. Place plain JSON files directly
+in `~/.local/share/superduper/library/soundtrack/themes/` or
+`~/.local/share/superduper/library/soundtrack/templates/`. An optional
+`$STUDIO_LIBRARY` with the same layout takes precedence. Use the listed
+`lib:` reference in either Studio or OpenSoundtrack. File paths and stock
+template IDs continue to work. For a brand with multiple themes,
+`--theme-name` selects the theme and its default style.
+
+```sh
+soundtrack realise lib:soundtrack/templates/my-cut --theme lib:soundtrack/themes/my-brand --out out
+```
+
 ## Film first: fit-music and fit-cuts
 
 `fit-music` reads a `form.json` (the sdsp-score format: sections on a time

@@ -136,9 +136,11 @@ All 37 share:
 - **Tempo sync** — Wave LFO Rate and Kubyz Mouth Rate lock to host BPM
   with musical divisions (1/1 ↔ 1/16t, dotted + triplet).
 
-## Soundtrack: music and cuts from one plan
+## OpenSoundtrack: music that knows where the cuts are
 
-[`crates/soundtrack`](crates/soundtrack/README.md) (OpenSoundtrack 0.1) writes a film's music on our instruments and derives the cut plan from it, or bends music to an existing cut. It exports to REAPER and OpenTimelineIO. Format: [docs/open-soundtrack.md](docs/open-soundtrack.md).
+Describe what your film does, and [OpenSoundtrack](crates/soundtrack/README.md) writes the music on these plugins and derives the cut plan from it, so every shot lands on a downbeat. Already have a cut? It bends the music to fit. REAPER and OpenTimelineIO in and out.
+
+[![OpenSoundtrack: one plan, music and cuts](docs/opensoundtrack-flow.svg)](crates/soundtrack/README.md)
 
 ## Quick start
 

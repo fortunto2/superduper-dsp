@@ -183,7 +183,11 @@ In an open Piano instance, click **Rescan** and select **Salamander Grand Piano 
 
 ### What we count
 
-The plugins never connect to the internet. The installers, the piano-sample downloaders and
+No plugin connects on its own. Only **Download** or **Refresh list** in **Get piano**,
+NAM's **Download**, and **Check for updates** can connect when clicked. An explicit
+Piano download request over the agent mailbox also counts as a click. Plugins send no analytics.
+
+The installers, the command-line piano-sample downloaders and
 `sdsp-bus setup` each send one anonymous request to our own counter
 ([superduper-analytics](https://github.com/fortunto2/superduper-analytics)), so we know how many
 people install and which parts they use:

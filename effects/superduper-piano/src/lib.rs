@@ -15,6 +15,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 pub mod gui;
+mod packs;
 
 use atomic_float::AtomicF32;
 use clack_common::events::Match;
@@ -104,6 +105,7 @@ pub struct InstrumentInfo {
 pub type SharedParams = Arc<SharedParamsInner>;
 
 pub struct SharedParamsInner {
+    downloads: packs::Downloads,
     pub params: [AtomicF32; PARAMS.len()],
     pub bypass: AtomicBool,
     pub ab_snapshot: superduper_synth_core::gui::AbSnapshot,
@@ -176,6 +178,7 @@ impl PluginShared {
                 dirty_params: std::array::from_fn(|_| AtomicBool::new(false)),
                 gesture_begin: std::array::from_fn(|_| AtomicBool::new(false)),
                 gesture_end: std::array::from_fn(|_| AtomicBool::new(false)),
+                downloads: packs::Downloads::new(&pack_root),
                 pack_root,
                 library: Mutex::new(Vec::new()),
                 current_index: AtomicI32::new(-1),
@@ -260,6 +263,7 @@ fn preferred_default(lib: &[PackEntry]) -> Option<usize> {
 /// One loader step: decide what should be loaded and load it. Blocking — runs
 /// on the loader thread (and in tests).
 pub fn loader_step(shared: &SharedParamsInner) {
+    packs::finish(shared);
     // Free what the audio thread retired.
     shared.retired.lock().clear();
     if !shared.activated.load(Ordering::Relaxed) { return; }
@@ -823,7 +827,7 @@ impl DefaultPluginFactory for SuperDuperPiano {
         let n = refresh_library(&shared.inner);
         slog!("Piano new_shared: {} instruments under {}", n, shared.pack_root.display());
         spawn_loader(&shared.inner);
-        superduper_synth_core::gui::spawn_bus_publisher_mcp("SuperDuper Piano", &shared.inner, |s| &s.scope, Some(superduper_synth_core::gui::ParamsAccess { defs: PARAMS, values: |s| &s.params, dirty: Some(|s| &s.dirty_params) }), None);
+        superduper_synth_core::gui::spawn_bus_publisher_mcp("SuperDuper Piano", &shared.inner, |s| &s.scope, Some(superduper_synth_core::gui::ParamsAccess { defs: PARAMS, values: |s| &s.params, dirty: Some(|s| &s.dirty_params) }), Some(packs::handle));
         Ok(shared)
     }
     fn new_main_thread<'a>(host: HostMainThreadHandle<'a>, shared: &'a PluginShared) -> Result<PluginMainThread<'a>, PluginError> {

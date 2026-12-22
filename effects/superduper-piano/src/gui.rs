@@ -29,6 +29,7 @@ struct GuiState {
     resize: ResizeBridge,
     applied_size: (u32, u32),
     search: String,
+    packs_open: Option<bool>,
     selected_preset: Option<usize>,
     bar: Option<superduper_synth_core::preset_bar::PresetBar>,
 }
@@ -41,7 +42,7 @@ pub fn open_window<P: HasRawWindowHandle>(parent: &P, shared: SharedParams, resi
         scale: WindowScalePolicy::SystemScaleFactor,
         gl_config: Some(Default::default()),
     };
-    let state = GuiState { shared, resize, applied_size: (w, h), search: String::new(), selected_preset: None, bar: None };
+    let state = GuiState { resize, applied_size: (w, h), ..Headless::new(shared).0 };
     EguiWindow::open_parented(
         parent,
         settings,
@@ -111,7 +112,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 let lib = s.library.lock().clone();
                 let cur = s.current_index.load(Ordering::Relaxed);
                 if lib.is_empty() {
-                    ui.label(format!("No SFZ pack found: run get-piano-pack or drop a pack into {}, then Rescan", s.pack_root.display()));
+                    ui.label("No instruments yet. Download one in Get piano below or add an SFZ folder and Rescan.");
                 }
                 let q = state.search.to_lowercase();
                 egui::ScrollArea::vertical().id_salt("piano_lib").max_height(220.0).show(ui, |ui| {
@@ -129,6 +130,8 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                     }
                 });
             });
+            let open = state.packs_open.get_or_insert_with(|| s.library.lock().is_empty());
+            card(ui, "Get piano", |ui| get_piano(ui, &s, open));
             card(ui, "Play", |ui| {
                 ctl.knobs(ui, &[P_TRANSPOSE, P_TUNE, P_VEL_CURVE, P_RELEASE]);
                 ctl.toggle(ui, P_HOLD);
@@ -149,6 +152,65 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             ]);
         });
     });
+}
+
+pub struct Headless(GuiState);
+
+impl Headless {
+    pub fn new(shared: SharedParams) -> Self {
+        Self(GuiState {
+            shared, resize: new_resize_bridge(), applied_size: Self::size(),
+            search: String::new(), selected_preset: None, bar: None, packs_open: None,
+        })
+    }
+    pub fn size() -> (u32, u32) { (DEFAULT_WIDTH, DEFAULT_HEIGHT) }
+    pub fn style(ctx: &egui::Context) { core_gui::install_default_style(ctx) }
+    pub fn draw(&mut self, ctx: &egui::Context) { draw(ctx, &mut self.0) }
+}
+
+fn get_piano(ui: &mut egui::Ui, s: &SharedParams, open: &mut bool) {
+    let state = s.downloads.snapshot();
+    let idle = state.active.is_none();
+    ui.horizontal(|ui| {
+        if ui.button(if *open { "Hide packs" } else { "Show packs" }).clicked() {
+            *open = !*open;
+        }
+        if *open {
+            let label = if state.active.as_deref() == Some("") { "Refreshing…" } else { "Refresh list" };
+            if ui.add_enabled(idle, egui::Button::new(label)).clicked() {
+                let _ = s.downloads.start(None);
+            }
+        }
+    });
+    if let Some(error) = &state.error {
+        ui.add(egui::Label::new(egui::RichText::new(error).color(ui.visuals().error_fg_color)).truncate())
+            .on_hover_text(error);
+    }
+    if !*open { return; }
+    for p in &state.packs {
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(&p.name);
+            if p.default { ui.small("Default"); }
+            ui.label(format!("~{} MB", p.approx_mb));
+            match state.status(s, p) {
+                "installed" => { ui.label("Installed"); }
+                "downloading" => {
+                    ui.add(egui::ProgressBar::new(state.progress).desired_width(100.).show_percentage());
+                    if ui.button("Cancel").clicked() { s.downloads.cancel(); }
+                }
+                _ => if ui.add_enabled(idle, egui::Button::new("Download")).clicked() {
+                    let _ = s.downloads.start(Some(&p.id));
+                },
+            }
+        });
+        ui.label(&p.about);
+        if p.license.starts_with("CC-BY") {
+            ui.small(format!("Credit: {} by {} · {} · {}", p.name, p.author, p.license, p.license_url));
+        } else {
+            ui.small(format!("{} · {}", p.author, p.license));
+        }
+    }
 }
 
 fn is_black(key: u8) -> bool { matches!(key % 12, 1 | 3 | 6 | 8 | 10) }

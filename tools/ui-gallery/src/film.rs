@@ -124,6 +124,7 @@ pub(super) const WINDOWS: &[(&str, Factory)] = &[
         d::presets::apply(s, &d::presets::PRESETS[1]);
         s.active_preset.store(1, Ordering::Relaxed);
     }, d::apply_preset),
+    plugin!("piano", superduper_piano, |s: &d::SharedParams| { d::refresh_library(s); }),
     plugin!("pitch", superduper_pitch),
     plugin!("reverb", superduper_reverb),
     plugin!("sampler", superduper_sampler, crate::shots::sampler, d::apply_preset),

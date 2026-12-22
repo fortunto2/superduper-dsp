@@ -20,6 +20,7 @@ superduper-audio2midi = { path = "../../effects/superduper-audio2midi" }
 superduper-chorus = { path = "../../effects/superduper-chorus" }
 superduper-compressor = { path = "../../effects/superduper-compressor" }
 superduper-delay = { path = "../../effects/superduper-delay" }
+superduper-piano = { path = "../../effects/superduper-piano" }
 superduper-denoise = { path = "../../effects/superduper-denoise" }
 superduper-double = { path = "../../effects/superduper-double" }
 superduper-drum = { path = "../../effects/superduper-drum" }

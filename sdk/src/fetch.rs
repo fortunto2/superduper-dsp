@@ -5,7 +5,7 @@
 //! the system `curl`, which macOS, Windows 10+ and Linux all ship, so no HTTP
 //! client or TLS stack is linked into the plugin binaries.
 //!
-//! Every call blocks: run it on a worker thread, never the GUI or audio one.
+//! Poll the child or wait on a worker thread; never block the GUI or audio one.
 
 use std::process::{Command, Stdio};
 
@@ -35,23 +35,6 @@ pub fn curl(url: &str) -> Result<Command, String> {
     Ok(c)
 }
 
-/// GET a small text document (a JSON catalog, a release record).
-pub fn text(url: &str, max_secs: u32, max_bytes: usize) -> Result<String, String> {
-    let out = curl(url)?
-        .args(["--max-time", &max_secs.to_string()])
-        .args(["--max-filesize", &max_bytes.to_string()])
-        .output()
-        .map_err(|e| format!("curl did not start: {e}"))?;
-    if !out.status.success() {
-        let why = String::from_utf8_lossy(&out.stderr);
-        return Err(why.lines().last().unwrap_or("download failed").trim().to_string());
-    }
-    if out.stdout.len() > max_bytes {
-        return Err("the answer is too large".into());
-    }
-    String::from_utf8(out.stdout).map_err(|_| "the answer is not text".into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -66,7 +49,7 @@ mod tests {
     }
 
     #[test]
-    fn text_returns_the_body_and_an_http_error_is_an_error() {
+    fn the_body_arrives_and_an_http_error_is_an_error() {
         let server = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let url = format!("http://127.0.0.1:{}/", server.local_addr().expect("addr").port());
         let h = std::thread::spawn(move || {
@@ -78,8 +61,11 @@ mod tests {
                 s.write_all(reply.as_bytes()).expect("reply");
             }
         });
-        assert_eq!(text(&url, 5, 100).as_deref(), Ok("hi"));
-        assert!(text(&url, 5, 100).is_err());
+        let get = || curl(&url).expect("loopback").args(["--max-time", "5"]).output().expect("curl");
+        let ok = get();
+        assert!(ok.status.success());
+        assert_eq!(ok.stdout, b"hi");
+        assert!(!get().status.success());
         h.join().expect("server");
     }
 }

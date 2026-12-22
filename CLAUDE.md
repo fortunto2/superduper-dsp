@@ -523,7 +523,7 @@ in their display name. Released for macOS arm64 + Windows x64 via CI.
   by `title_row` (Drum and Spectrum call it themselves): release version, "Check for
   updates", then "v0.21.3 available" linking to the release page. One GET per click
   through `sdk::fetch` (the only network door of the plugins), never on its own; the
-  answer in `~/.superduper-dsp/update.json` informs every window. The release version is
+  answer in `~/.superduper-dsp/update.json` is read by the other plugins when they load. The release version is
   compiled in from `SDSP_RELEASE_VERSION`, which release.yml puts in `GITHUB_ENV`.
 
 - **Preset selector param** (Wave/Drum/Kubyz/Pad/Wind/Sampler/Formant/

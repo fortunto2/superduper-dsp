@@ -1199,8 +1199,10 @@ pub(crate) fn open_url(url: &str) {
     }
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
         let _ = std::process::Command::new("cmd")
             .args(["/C", "start", "", url])
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .spawn();
     }
     #[cfg(all(unix, not(target_os = "macos")))]

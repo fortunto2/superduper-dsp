@@ -38,8 +38,8 @@ The installers offer the same download as an optional step.
 ### More free packs
 
 Open **Get piano** below Instruments and click **Download**. Piano verifies the
-archive and selects the installed instrument. **Cancel** keeps partial downloads
-for the next attempt. **Refresh list** updates the cached [catalog](../../packs/piano.json)
+archive and selects the installed instrument. **Cancel** keeps the partial
+file; the next attempt resumes it only where the server allows (GitHub archives start over). **Refresh list** updates the cached [catalog](../../packs/piano.json)
 without a plugin release. Opening the window works offline.
 
 Every pack below can be redistributed. Each comes from the

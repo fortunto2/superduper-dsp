@@ -10,7 +10,7 @@ use std::{
     fs,
     io::{self, Read},
     path::{Component, Path, PathBuf},
-    process::Stdio,
+    process::{Command, ExitStatus, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering::SeqCst},
         Arc,
@@ -29,6 +29,8 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 #[derive(Deserialize)]
 struct Catalog {
     schema: u32,
+    /// ISO date of the last edit: the newer of the cached and built-in lists wins.
+    checked: String,
     packs: Vec<Pack>,
 }
 
@@ -74,6 +76,10 @@ fn component(s: &str) -> bool {
 }
 
 fn parse(text: &str) -> Result<Vec<Pack>, String> {
+    catalog(text).map(|c| c.packs)
+}
+
+fn catalog(text: &str) -> Result<Catalog, String> {
     let c: Catalog = serde_json::from_str(text).map_err(|e| format!("Invalid catalog: {e}"))?;
     if c.schema != 1 {
         return Err("Unsupported piano catalog schema".into());
@@ -99,7 +105,7 @@ fn parse(text: &str) -> Result<Vec<Pack>, String> {
             return Err(format!("Invalid piano catalog entry {}", i + 1));
         }
     }
-    Ok(c.packs)
+    Ok(c)
 }
 
 #[derive(Clone, Default)]
@@ -115,31 +121,27 @@ pub(crate) struct Downloads {
     root: PathBuf,
     state: Arc<Mutex<State>>,
     cancel: Arc<AtomicBool>,
-    worker: Mutex<Option<thread::JoinHandle<()>>>,
-}
-
-impl Drop for Downloads {
-    fn drop(&mut self) {
-        self.cancel();
-        if let Some(h) = self.worker.get_mut().take() {
-            let _ = h.join();
-        }
-    }
+    /// `None` after `stop`: nothing may start once the instance is going away.
+    worker: Mutex<Option<Option<thread::JoinHandle<()>>>>,
 }
 
 impl Downloads {
     pub fn new(root: &Path) -> Self {
         let mut state = State::default();
-        let cached = fs::read_to_string(root.join(CACHE)).ok();
-        state.packs = parse(cached.as_deref().unwrap_or(BUILTIN)).unwrap_or_else(|e| {
-            state.error = Some(e);
-            parse(BUILTIN).unwrap_or_default()
-        });
+        let (mut packs, built) = catalog(BUILTIN).map(|c| (c.packs, c.checked)).unwrap_or_default();
+        if let Ok(text) = fs::read_to_string(root.join(CACHE)) {
+            match catalog(&text) {
+                Ok(c) if c.checked >= built => packs = c.packs,
+                Ok(_) => {}
+                Err(e) => state.error = Some(e),
+            }
+        }
+        state.packs = packs;
         Self {
             root: root.into(),
             state: Arc::new(Mutex::new(state)),
             cancel: Arc::default(),
-            worker: Mutex::default(),
+            worker: Mutex::new(Some(None)),
         }
     }
 
@@ -148,6 +150,17 @@ impl Downloads {
     }
     pub fn cancel(&self) {
         self.cancel.store(true, SeqCst);
+    }
+
+    /// Kill curl and wait for the worker. The plugin calls it on destruction:
+    /// the host may unload this library right after, and other threads still
+    /// hold the shared state for a moment, so a `Drop` here would be too late.
+    pub fn stop(&self) {
+        let worker = self.worker.lock().take().flatten();
+        self.cancel();
+        if let Some(h) = worker {
+            let _ = h.join();
+        }
     }
 
     pub fn start(&self, id: Option<&str>) -> Result<(), String> {
@@ -173,8 +186,13 @@ impl Downloads {
         if BUSY.swap(true, SeqCst) {
             return Err("Another piano download or refresh is running".into());
         }
-        let previous = self.worker.lock().take();
-        if let Some(h) = previous {
+        // Held until the new handle is in it, so `stop` cannot miss a worker.
+        let mut guard = self.worker.lock();
+        let Some(slot) = guard.as_mut() else {
+            BUSY.store(false, SeqCst);
+            return Err("The plugin is closing".into());
+        };
+        if let Some(h) = slot.take() {
             let _ = h.join();
         }
         self.cancel.store(false, SeqCst);
@@ -185,16 +203,13 @@ impl Downloads {
             s.progress = 0.;
         }
         let (root, state, cancel) = (self.root.clone(), self.state.clone(), self.cancel.clone());
-        // Publish the handle before another launch can take it, even when
-        // the worker finishes immediately (already installed).
-        let mut slot = self.worker.lock();
         let job = thread::Builder::new()
             .name("sdsp-piano-download".into())
             .spawn(move || {
                 let result = match pack {
                     Some(p) => install(&root, &p, &cancel, &state)
                         .map(|_| state.lock().completed = Some(p.folder)),
-                    None => refresh(&root).map(|packs| state.lock().packs = packs),
+                    None => refresh(&root, &cancel).map(|packs| state.lock().packs = packs),
                 };
                 let mut s = state.lock();
                 s.active = None;
@@ -244,20 +259,51 @@ fn error_line(error: io::Error) -> String {
     error.to_string().replace(['\n', '\r'], " ")
 }
 
-fn refresh(root: &Path) -> io::Result<Vec<Pack>> {
-    let text = fetch::text(URL, 10, 512 * 1024).map_err(io::Error::other)?;
-    let packs = parse(&text).map_err(io::Error::other)?;
+fn refresh(root: &Path, cancel: &AtomicBool) -> io::Result<Vec<Pack>> {
     fs::create_dir_all(root)?;
     let temp = root.join(format!("{CACHE}.{}", std::process::id()));
-    use io::Write;
-    let mut file = fs::File::create_new(&temp)?;
-    let written = file.write_all(text.as_bytes());
-    drop(file);
-    if let Err(error) = written.and_then(|_| fs::rename(&temp, root.join(CACHE))) {
-        let _ = fs::remove_file(temp);
-        return Err(error);
+    let mut cmd = fetch::curl(URL).map_err(io::Error::other)?;
+    cmd.args(["--max-time", "10", "--max-filesize", "524288", "-o"]).arg(&temp);
+    let result = run(cmd, cancel, || {}).and_then(|(status, message)| {
+        if !status.success() {
+            return Err(io::Error::other(format!("Refresh failed ({status}) {message}")));
+        }
+        let packs = parse(&fs::read_to_string(&temp)?).map_err(io::Error::other)?;
+        fs::rename(&temp, root.join(CACHE))?;
+        Ok(packs)
+    });
+    let _ = fs::remove_file(temp);
+    result
+}
+
+/// Run curl to its end, killing it as soon as `cancel` is set. Returns the
+/// exit status and what it said on stderr.
+fn run(
+    mut cmd: Command,
+    cancel: &AtomicBool,
+    mut tick: impl FnMut(),
+) -> io::Result<(ExitStatus, String)> {
+    let mut child = cmd.stderr(Stdio::piped()).spawn()?;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if !cancel.load(SeqCst) => {
+                tick();
+                thread::sleep(Duration::from_millis(40));
+            }
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                result?;
+                return Err(io::Error::other("Cancelled"));
+            }
+        }
+    };
+    let mut message = String::new();
+    if let Some(mut err) = child.stderr {
+        let _ = err.read_to_string(&mut message);
     }
-    Ok(packs)
+    Ok((status, message.trim().into()))
 }
 
 fn check(cancel: &AtomicBool) -> io::Result<()> {
@@ -281,27 +327,13 @@ fn download(p: &Pack, part: &Path, cancel: &AtomicBool, state: &Mutex<State>) ->
         if resume {
             cmd.args(["-C", "-"]);
         }
-        let mut child = cmd
-            .args(["--globoff", "-o"])
-            .arg(part)
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) if !cancel.load(SeqCst) => {
-                    let size = part.metadata().map_or(0, |m| m.len());
-                    state.lock().progress = (size as f32 / total as f32).min(1.);
-                    thread::sleep(Duration::from_millis(40));
-                }
-                result => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    result?;
-                    return Err(io::Error::other("Cancelled"));
-                }
-            }
-        };
+        // Give up on a dead connection: under 1 KB/s for a minute.
+        cmd.args(["--speed-limit", "1024", "--speed-time", "60"]);
+        cmd.args(["--globoff", "-o"]).arg(part);
+        let (status, message) = run(cmd, cancel, || {
+            let size = part.metadata().map_or(0, |m| m.len());
+            state.lock().progress = (size as f32 / total as f32).min(1.);
+        })?;
         if status.success() {
             return Ok(());
         }
@@ -309,18 +341,13 @@ fn download(p: &Pack, part: &Path, cancel: &AtomicBool, state: &Mutex<State>) ->
             fs::remove_file(part)?;
             continue;
         }
-        let mut message = String::new();
-        if let Some(mut err) = child.stderr {
-            let _ = err.read_to_string(&mut message);
-        }
         if status.code() == Some(23) {
             return Err(io::Error::other(
                 "Cannot write piano archive. Check free disk space and permissions.",
             ));
         }
         return Err(io::Error::other(format!(
-            "Download failed ({status}) {}",
-            message.trim()
+            "Download failed ({status}) {message}"
         )));
     }
     Err(io::Error::other("Could not resume download"))
@@ -366,7 +393,11 @@ fn install(root: &Path, p: &Pack, cancel: &AtomicBool, state: &Mutex<State>) -> 
             return Err(io::Error::other("SHA256 mismatch. Please download again."));
         }
     }
-    let stage = root.join(format!(".piano-{}-{}", p.id, std::process::id()));
+    // One name per pack, so what a killed host left behind is cleared here.
+    let stage = root.join(format!(".piano-{}", p.id));
+    if stage.is_dir() && !stage.is_symlink() {
+        fs::remove_dir_all(&stage)?;
+    }
     fs::create_dir(&stage)?;
     let result = unpack(&part, &stage, cancel).and_then(|top| {
         check(cancel)?;
@@ -413,10 +444,16 @@ fn publish(top: &Path, dest: &Path) -> io::Result<()> {
         renameat2(AT_FDCWD, from.as_ptr(), AT_FDCWD, to.as_ptr(), 1)
     };
     if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
+        return Ok(());
     }
+    let error = io::Error::last_os_error();
+    // exFAT and some network volumes have no exclusive rename; the caller has
+    // just checked that `dest` is free.
+    // Raw codes: ENOTSUP is 45 on macOS (std only knows 102), EINVAL 22 on Linux.
+    if matches!(error.raw_os_error(), Some(45 | 22)) {
+        return fs::rename(top, dest);
+    }
+    Err(error)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

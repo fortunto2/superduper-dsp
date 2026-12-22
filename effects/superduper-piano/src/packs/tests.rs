@@ -130,6 +130,14 @@ impl Server {
     }
 }
 
+/// The other side is gone. Windows reports a killed process as a reset.
+fn hung_up(stream: &mut TcpStream) -> bool {
+    match stream.read(&mut [0]) {
+        Ok(n) => n == 0,
+        Err(e) => e.kind() == io::ErrorKind::ConnectionReset,
+    }
+}
+
 fn start(s: &PluginShared) {
     handle(s, "packs", "set", json!({"download":"salamander"})).unwrap();
 }
@@ -295,7 +303,7 @@ fn cancel_resume() {
     assert!(other.downloads.start(Some("salamander")).is_err());
     handle(&s, "packs", "set", json!({"cancel":true})).unwrap();
     assert_eq!(done(&s), None);
-    assert_eq!(stalled.read(&mut [0]).unwrap(), 0);
+    assert!(hung_up(&mut stalled));
     let offset = server.part.metadata().unwrap().len() as usize;
     assert!(offset > 0);
     start(&s);
@@ -326,7 +334,7 @@ fn dropping_shared_stops_curl() {
     drop(s);
     assert!(held.downloads.start(Some("salamander")).is_err());
     assert!(!BUSY.load(SeqCst));
-    assert_eq!(stalled.read(&mut [0]).unwrap(), 0);
+    assert!(hung_up(&mut stalled));
     assert!(server.part.exists());
 }
 

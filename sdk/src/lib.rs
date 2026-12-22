@@ -48,6 +48,7 @@ pub mod bus; // shared-memory bus: every instance publishes level + spectrum (+ 
 pub mod bus_frames; // the bus spectrum on the song timeline, for keys that must hold in an offline render
 pub mod clap_helpers;
 pub mod denormals;
+pub mod fetch; // the only network door, and only behind a click
 pub mod preset_load;
 pub mod log;
 

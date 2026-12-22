@@ -205,11 +205,15 @@ fn success_selects_and_reports_installed() {
     let (old, busy) = (server.root.join(".piano-salamander-1"), server.root.join(".piano-salamander-2"));
     fs::create_dir(&old).unwrap();
     fs::create_dir(&busy).unwrap();
+    let own = server.root.join(".piano-salamander-backup");
+    fs::create_dir(&own).unwrap();
     // Windows does not open a folder as a file, so nothing is backdated there.
     #[cfg(unix)]
     let long_ago = std::time::SystemTime::now() - Duration::from_secs(7200);
     #[cfg(unix)]
-    fs::File::open(&old).unwrap().set_modified(long_ago).unwrap();
+    for dir in [&old, &own] {
+        fs::File::open(dir).unwrap().set_modified(long_ago).unwrap();
+    }
     start(&s);
     server.reply(None, false, false);
     assert_eq!(done(&s), None);
@@ -217,7 +221,7 @@ fn success_selects_and_reports_installed() {
         .root
         .join("SalamanderGrandPiano/sub/Salamander Grand Piano V3.sfz");
     assert!(path.exists() && !server.part.exists());
-    assert!(busy.exists() && old.exists() != cfg!(unix));
+    assert!(own.exists() && busy.exists() && old.exists() != cfg!(unix));
     assert_eq!(*s.requested_path.lock(), Some(path));
     assert_eq!(
         handle(&s, "packs", "get", Value::Null).unwrap()["packs"][0]["status"],

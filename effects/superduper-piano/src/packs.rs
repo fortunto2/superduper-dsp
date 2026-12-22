@@ -399,7 +399,8 @@ fn install(root: &Path, p: &Pack, cancel: &AtomicBool, state: &Mutex<State>) -> 
     for old in root.read_dir()?.flatten() {
         let age = old.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
         if old.file_type().is_ok_and(|t| t.is_dir())
-            && old.file_name().to_string_lossy().starts_with(&prefix)
+            && old.file_name().to_str().and_then(|n| n.strip_prefix(&prefix))
+                .is_some_and(|pid| pid.parse::<u32>().is_ok())
             && age.is_some_and(|a| a > Duration::from_secs(3600))
         {
             let _ = fs::remove_dir_all(old.path());

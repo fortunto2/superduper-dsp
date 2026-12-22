@@ -8,8 +8,7 @@
 //! panels, black LCD readouts in the VT323 pixel font, segmented meters.
 //! Family colour is a tint for the title LED only. Token names match the
 //! design's CSS custom properties. Everything here runs on the GUI thread: controls
-//! write the param atomic + its dirty flag + the gesture flags, exactly as the
-//! older `dirty_param_row_g` did, so the audio thread sees nothing new.
+//! write the param atomic + its dirty flag + the gesture flags.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 

@@ -239,7 +239,6 @@ fn draw_kit_bar(ui: &mut egui::Ui, state: &mut GuiState) {
             }
         });
         ui.separator();
-        // Song key for kick / 808 / toms.
         let key_now = s.params[crate::P_KEY].load(Ordering::Relaxed).round() as i32;
         let key_label = match key_now {
             0 => "Key: off".to_string(),

@@ -4,8 +4,8 @@
 //! No network call happens by itself (Rustam, 2026-12-22: privacy first; this
 //! replaced a planned daily check). A click on "Check for updates" makes one
 //! GET of GitHub's latest-release record, with no id and no body. The answer
-//! is kept in `~/.superduper-dsp/update.json`, so one click in one plugin
-//! informs every SuperDuper window; reading that file is all they do.
+//! is kept in `~/.superduper-dsp/update.json`, and the other
+//! plugins read that file once, when they are next loaded.
 //! Nothing is downloaded: the notice links to the release page.
 //!
 //! The request is a child process polled once a frame, not a thread: a host

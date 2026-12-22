@@ -161,6 +161,10 @@ pub struct SharedParamsInner {
 
 pub struct PluginShared { pub inner: SharedParams }
 
+impl Drop for PluginShared {
+    fn drop(&mut self) { self.inner.downloads.stop(); }
+}
+
 impl PluginShared {
     /// `SUPERDUPER_PIANO_ROOT` overrides `~/Music/SFZ` — tests point it at a
     /// fixture pack so they never depend on what this machine has installed.

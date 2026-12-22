@@ -189,6 +189,10 @@ fn cache_and_fallback() {
     assert!(Downloads::new(&server.root).snapshot().packs[0]
         .about
         .contains("Cached"));
+    let old = BUILTIN.replace("Yamaha C5", "Cached").replace("\"checked\": \"20", "\"checked\": \"19");
+    fs::write(&cache, old).unwrap();
+    let state = Downloads::new(&server.root).snapshot();
+    assert!(state.error.is_none() && state.packs[0].about.contains("Yamaha C5"));
     fs::write(cache, "bad").unwrap();
     let state = Downloads::new(&server.root).snapshot();
     assert!(state.error.is_some() && state.packs[0].about.contains("Yamaha C5"));
@@ -198,6 +202,7 @@ fn cache_and_fallback() {
 fn success_selects_and_reports_installed() {
     let _slot = SLOT.lock();
     let (server, s) = Server::new(None);
+    fs::create_dir_all(server.root.join(".piano-salamander/left-by-a-killed-host")).unwrap();
     start(&s);
     server.reply(None, false, false);
     assert_eq!(done(&s), None);
@@ -304,7 +309,10 @@ fn dropping_shared_stops_curl() {
     start(&s);
     let mut stalled = server.reply(None, false, true);
     wait(|| s.downloads.snapshot().progress > 0.);
+    // The loader or the bus thread may hold the state while the host unloads.
+    let held = s.inner.clone();
     drop(s);
+    assert!(held.downloads.start(Some("salamander")).is_err());
     assert!(!BUSY.load(SeqCst));
     assert_eq!(stalled.read(&mut [0]).unwrap(), 0);
     assert!(server.part.exists());

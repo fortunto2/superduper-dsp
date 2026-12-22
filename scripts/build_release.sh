@@ -56,7 +56,7 @@ TARGET_ROOT="${CARGO_TARGET_DIR:-$ROOT/target}"
 # One cargo invocation for all of them so the shared deps are built once.
 CRATES=()
 for entry in "${PLUGINS[@]}"; do CRATES+=(-p "${entry%%|*}"); done
-cargo build --release "${CRATES[@]}"
+SDSP_RELEASE_VERSION="$VERSION" cargo build --release "${CRATES[@]}"
 
 # ---------------------------------------------------------------------------
 # Bundle each plugin as a .clap (macOS bundle = directory).

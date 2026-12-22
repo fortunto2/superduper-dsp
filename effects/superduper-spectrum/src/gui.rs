@@ -217,6 +217,7 @@ impl Headless {
 
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     egui::CentralPanel::default().show(ctx, |ui| {
+        superduper_synth_core::ui_kit::footer::footer(ui);
         // ── Top bar ──
         ui.horizontal(|ui| {
             ui.label(

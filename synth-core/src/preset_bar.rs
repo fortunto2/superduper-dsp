@@ -717,12 +717,13 @@ pub fn header_compat(
     picked
 }
 
-/// Title row alone: family dot · name · build · theme · mix · bypass.
+/// Title row and the window's footer strip: family dot · name · build · theme · mix · bypass.
 pub fn title_row(ui: &mut egui::Ui, scope: Option<&LiveScope>, title: &str, build_num: &str, bypass: &AtomicBool, fam: Family) {
     let t = ui_kit::tokens();
     let acc = fam.accent();
     let led = fam.tint();
     let short = title.strip_prefix("SuperDuper ").unwrap_or(title);
+    ui_kit::footer::footer(ui);
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 18.0), egui::Sense::hover());
         ui.painter().circle_filled(r.center(), 6.5, led.gamma_multiply(0.22));

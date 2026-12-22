@@ -121,11 +121,10 @@ impl Server {
             len - start
         )
         .unwrap();
-        if !refuse {
-            stream
-                .write_all(&self.body[start..if stall { 65536 } else { len }])
-                .unwrap();
-        }
+        let sent = stream.write_all(&self.body[start..if stall { 65536 } else { len }]);
+        // A refused range still gets the whole body, as from a real server: curl
+        // 8.5 (Ubuntu 24.04) notices the refusal only there. It may hang up midway.
+        assert!(refuse || sent.is_ok(), "{sent:?}");
         stream
     }
 }

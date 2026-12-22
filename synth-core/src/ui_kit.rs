@@ -19,6 +19,7 @@ use superduper_dsp_sdk::clap_helpers::ParamDef;
 
 use crate::gui::MidiLearnState;
 
+pub mod footer;
 mod meters;
 pub use meters::{meter_db, meter_gr, meter_h, meter_scale, meter_v, paint_glass, METER_LABEL_H};
 

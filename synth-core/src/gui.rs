@@ -1192,7 +1192,7 @@ pub fn link_button(ui: &mut egui::Ui, label: &str, url: &str) -> egui::Response 
     resp.on_hover_text(url)
 }
 
-fn open_url(url: &str) {
+pub(crate) fn open_url(url: &str) {
     #[cfg(target_os = "macos")]
     {
         let _ = std::process::Command::new("open").arg(url).spawn();

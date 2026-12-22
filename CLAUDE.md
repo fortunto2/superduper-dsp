@@ -517,6 +517,13 @@ in their display name. Released for macOS arm64 + Windows x64 via CI.
   `Ctl` one by one. Concept: `docs/design/plugin-ui-redesign.html`; headless
   render: `tools/ui-gallery`.
 
+- **Footer with the update notice (2026-12-22)** — `synth_core::ui_kit::footer`, drawn
+  by `title_row` (Drum and Spectrum call it themselves): release version, "Check for
+  updates", then "v0.21.3 available" linking to the release page. One GET per click
+  through `sdk::fetch` (the only network door of the plugins), never on its own; the
+  answer in `~/.superduper-dsp/update.json` informs every window. The release version is
+  compiled in from `SDSP_RELEASE_VERSION`, which release.yml puts in `GITHUB_ENV`.
+
 - **Preset selector param** (Wave/Drum/Kubyz/Pad/Wind/Sampler/Formant/
   Granular/Stretch) — a stepped `"Preset"` param appended last in `PARAMS`
   that *names* the active preset and recalls nothing: a parameter that

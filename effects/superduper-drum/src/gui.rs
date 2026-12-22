@@ -152,6 +152,7 @@ impl Headless {
 fn draw(ctx: &egui::Context, state: &mut GuiState) {
     let s = state.shared.clone();
     egui::CentralPanel::default().show(ctx, |ui| {
+        superduper_synth_core::ui_kit::footer::footer(ui);
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("sdsp> SUPERDUPER DRUM").color(core_gui::GREEN_BRIGHT).monospace().strong());
             ui.label(egui::RichText::new(format!("b{} {}", env!("SDSP_BUILD_NUM"), env!("SDSP_BUILD_DATE"))).color(core_gui::GREEN_DIM).monospace());

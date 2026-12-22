@@ -50,6 +50,9 @@ jobs:
             V="${{ inputs.version || '0.0.0-dev' }}"
           fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
+          # Every later cargo step sees it (the window footer compares it with the latest
+          # release); a test step without it would rebuild the plugins as local builds.
+          echo "SDSP_RELEASE_VERSION=$V" >> "$GITHUB_ENV"
           echo "Building $V"
 
       - name: Build plugins
@@ -220,6 +223,9 @@ jobs:
             V="${{ inputs.version || '0.0.0-dev' }}"
           fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
+          # Every later cargo step sees it (the window footer compares it with the latest
+          # release); a test step without it would rebuild the plugins as local builds.
+          echo "SDSP_RELEASE_VERSION=$V" >> "$GITHUB_ENV"
 
       - name: Build plugins
         run: |
@@ -358,6 +364,9 @@ jobs:
             V="${{ inputs.version || '0.0.0-dev' }}"
           fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
+          # Every later cargo step sees it (the window footer compares it with the latest
+          # release); a test step without it would rebuild the plugins as local builds.
+          echo "SDSP_RELEASE_VERSION=$V" >> "$GITHUB_ENV"
 
       - name: Build plugins
         run: |

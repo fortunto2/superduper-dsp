@@ -10,6 +10,9 @@ name = "superduper_piano"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+sha2 = "0.10"
+flate2 = "1"
+tar = "0.4"
 clack-plugin = "0.1"
 clack-extensions = { version = "0.1", features = ["params", "audio-ports", "note-ports", "state", "gui", "track-info", "clack-plugin", "raw-window-handle_05"] }
 clack-common = "0.1"

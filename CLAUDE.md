@@ -488,6 +488,8 @@ and `python3 -m pytest tools/test_mixcheck.py tools/test_mixopt.py tools/test_mi
   a plugin scan never decodes; finished `Arc<Instrument>` goes in through
   `pending`, the old one leaves through `retired` and is dropped off the audio
   thread. State saves the `.sfz` path (indices shift when packs are added).
+  **Get piano** uses the bundled or cached catalog offline. Refresh list and Download
+  are explicit actions. The bus `packs` document lists progress and accepts download/cancel.
   9 params: Instrument (0..1023), Output, Transpose (moves the KEY, so each note
   keeps its own sample), Tune, Vel Curve, Release ×, Tone (tilt), Width, Hold
   (latched pedal). **Verified against sfizz_render 1.2.3 on Salamander:** waveform

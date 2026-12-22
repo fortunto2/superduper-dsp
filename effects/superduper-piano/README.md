@@ -37,9 +37,14 @@ The installers offer the same download as an optional step.
 
 ### More free packs
 
-Every pack below can be redistributed. The list lives in [`packs/piano.json`](../../packs/piano.json); an in-plugin Download list that reads it is in progress, and once it ships a pack added there will show up without a new release. Each comes from the
+Open **Get piano** below Instruments and click **Download**. Piano verifies the
+archive and selects the installed instrument. **Cancel** keeps partial downloads
+for the next attempt. **Refresh list** updates the cached [catalog](../../packs/piano.json)
+without a plugin release. Opening the window works offline.
+
+Every pack below can be redistributed. Each comes from the
 [sfzinstruments](https://github.com/sfzinstruments) collection and was checked
-on 2026-12-20. Download the archive, unpack it into `~/Music/SFZ/` and click
+on 2026-12-20. By hand: download the archive, unpack it into `~/Music/SFZ/` and click
 **Rescan**. Each link points to a fixed commit, so the files cannot change
 under you.
 

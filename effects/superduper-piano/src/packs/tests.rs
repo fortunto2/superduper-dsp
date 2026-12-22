@@ -202,7 +202,11 @@ fn cache_and_fallback() {
 fn success_selects_and_reports_installed() {
     let _slot = SLOT.lock();
     let (server, s) = Server::new(None);
-    fs::create_dir_all(server.root.join(".piano-salamander/left-by-a-killed-host")).unwrap();
+    let (old, busy) = (server.root.join(".piano-salamander-1"), server.root.join(".piano-salamander-2"));
+    fs::create_dir(&old).unwrap();
+    fs::create_dir(&busy).unwrap();
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(7200);
+    fs::File::open(&old).unwrap().set_modified(long_ago).unwrap();
     start(&s);
     server.reply(None, false, false);
     assert_eq!(done(&s), None);
@@ -210,6 +214,7 @@ fn success_selects_and_reports_installed() {
         .root
         .join("SalamanderGrandPiano/sub/Salamander Grand Piano V3.sfz");
     assert!(path.exists() && !server.part.exists());
+    assert!(!old.exists() && busy.exists());
     assert_eq!(*s.requested_path.lock(), Some(path));
     assert_eq!(
         handle(&s, "packs", "get", Value::Null).unwrap()["packs"][0]["status"],

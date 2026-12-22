@@ -393,11 +393,19 @@ fn install(root: &Path, p: &Pack, cancel: &AtomicBool, state: &Mutex<State>) -> 
             return Err(io::Error::other("SHA256 mismatch. Please download again."));
         }
     }
-    // One name per pack, so what a killed host left behind is cleared here.
-    let stage = root.join(format!(".piano-{}", p.id));
-    if stage.is_dir() && !stage.is_symlink() {
-        fs::remove_dir_all(&stage)?;
+    // Another host may be unpacking the same pack, so each has its own folder;
+    // one older than an hour was left behind by a host that was killed.
+    let prefix = format!(".piano-{}-", p.id);
+    for old in root.read_dir()?.flatten() {
+        let age = old.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if old.file_type().is_ok_and(|t| t.is_dir())
+            && old.file_name().to_string_lossy().starts_with(&prefix)
+            && age.is_some_and(|a| a > Duration::from_secs(3600))
+        {
+            let _ = fs::remove_dir_all(old.path());
+        }
     }
+    let stage = root.join(format!("{prefix}{}", std::process::id()));
     fs::create_dir(&stage)?;
     let result = unpack(&part, &stage, cancel).and_then(|top| {
         check(cancel)?;

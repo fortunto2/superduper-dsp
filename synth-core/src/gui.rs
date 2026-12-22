@@ -1199,11 +1199,9 @@ pub(crate) fn open_url(url: &str) {
     }
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-            .spawn();
+        // Not `cmd /C start`: that flashes a console over the DAW.
+        let _ = std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url]).spawn();
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {

@@ -1,0 +1,30 @@
+name: Probe
+on: { push: { branches: [probe/linux-curl] } }
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: curl exit code when a range is refused
+        run: |
+          curl --version | head -1
+          cat > /tmp/s.py <<'P'
+          import socket, sys
+          s = socket.create_server(("127.0.0.1", 8099))
+          for body in (b"", b"x" * 200000):
+              c, _ = s.accept(); c.recv(4096)
+              try: c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 200000\r\nConnection: close\r\n\r\n" + body)
+              except OSError as e: print(e)
+              c.close()
+          P
+          python3 /tmp/s.py & sleep 1
+          for k in empty full; do
+            printf junk > /tmp/part; rc=0
+            curl -q -fsSL -C - -o /tmp/part http://127.0.0.1:8099/ || rc=$?
+            echo "PROBE body=$k exit=$rc"
+          done
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libx11-dev libx11-xcb-dev libxcb1-dev libxcb-icccm4-dev libxcb-dri2-0-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libglu1-mesa-dev libgtk-3-dev libasound2-dev libjack-jackd2-dev pkg-config
+      - run: for i in 1 2 3; do cargo test --release -p superduper-piano --lib || exit 1; done

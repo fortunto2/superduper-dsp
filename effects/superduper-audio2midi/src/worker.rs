@@ -68,8 +68,7 @@ impl Worker {
 
         if clear != self.handled_clear {
             self.handled_clear = clear;
-            self.rec = Recorder::default();
-            self.rec.reset_counters();
+            self.rec.clear();
             // A repeat asked for before the Clear was about the audio just forgotten.
             s.rerun.store(false, Ordering::Relaxed);
             s.publish(None, Arc::new(NoteSet::default()));

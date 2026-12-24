@@ -175,6 +175,13 @@ impl Recorder {
         self.open = false;
     }
 
+    /// Forget every take. The count of samples read from the ring stays: the markers still to
+    /// come are stamped with it, and from zero the next take lost as much audio as had been
+    /// read before the Clear.
+    pub fn clear(&mut self) {
+        *self = Self { consumed: self.consumed, ..Self::default() };
+    }
+
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -399,6 +406,20 @@ mod tests {
         let best = rec.best_take().unwrap();
         assert!((best.seconds() - 8.0).abs() < 1e-9);
         assert!(std::ptr::eq(best, &rec.takes[1]));
+    }
+
+    #[test]
+    fn a_take_after_clear_keeps_all_its_audio() {
+        let (mut tx, mut rx) = channel(1000);
+        let mut rec = Recorder::default();
+        run(&mut tx, &mut rx, &mut rec, Some(0.0), 5000, 1.0);
+        run(&mut tx, &mut rx, &mut rec, None, 0, 0.0);
+        rec.clear();
+        assert!(rec.takes.is_empty() && !rec.is_open());
+        run(&mut tx, &mut rx, &mut rec, Some(0.0), 2000, 2.0);
+        run(&mut tx, &mut rx, &mut rec, None, 0, 0.0);
+        assert_eq!(rec.takes.len(), 1);
+        assert_eq!(rec.takes[0].samples, vec![2.0; 2000]);
     }
 
     /// A looping transport closes a take on every wrap. Memory must stay bounded, and the take

@@ -54,7 +54,8 @@ fn denoise_is_in_the_chain_and_lowers_the_noise_between_bursts() {
             input: &input,
             sidechain: None,
         },
-    );
+    )
+    .unwrap();
     assert_eq!(out.frames(), input.frames());
     // Score after the room tone: the passage the profile was learned for.
     let gap_energy = |a: &Audio| -> f64 {
@@ -82,7 +83,8 @@ fn a_dry_denoise_comes_out_sample_aligned_with_its_input() {
             input: &input,
             sidechain: None,
         },
-    );
+    )
+    .unwrap();
     let worst = input
         .l
         .iter()
@@ -93,6 +95,92 @@ fn a_dry_denoise_comes_out_sample_aligned_with_its_input() {
         worst < 1e-5,
         "dry output differs from the input by up to {worst}"
     );
+}
+
+fn tone(hz: f64, amp: f64, seconds: f64) -> Audio {
+    let s: Vec<f32> = (0..(seconds * SR) as usize)
+        .map(|i| (amp * (std::f64::consts::TAU * hz * i as f64 / SR).sin()) as f32).collect();
+    Audio { l: s.clone(), r: s, sr: SR }
+}
+
+/// Level of `a` over `from..to` seconds, dB RMS.
+fn level(a: &Audio, from: f64, to: f64) -> f64 {
+    let s = &a.l[(from * SR) as usize..(to * SR) as usize];
+    10.0 * (s.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / s.len() as f64).max(1e-20).log10()
+}
+
+/// One stage, written as TOML, over `input`.
+fn through(stage: &str, input: &Audio, sidechain: Option<&Audio>) -> Result<Audio, String> {
+    let st = resolve_stage(&toml::from_str(stage).unwrap())?;
+    (st.spec.render)(&st.params, &st.auto, StageIo { input, sidechain })
+}
+
+#[test]
+fn settings_reach_a_plugin_before_it_activates() {
+    // LinEq designs its FIR in activate() and again only on a main-thread call.
+    let input = tone(1000.0, 0.5, 1.0);
+    let out = through("plugin='lineq'\nparams={Output=-12.0}", &input, None).unwrap();
+    let moved = level(&out, 0.2, 0.8) - level(&input, 0.2, 0.8);
+    assert!((moved + 12.0).abs() < 0.3, "Output -12 moved the tone {moved:.2} dB");
+}
+
+#[test]
+fn latency_is_read_with_the_stage_s_own_settings() {
+    let mut click = Audio::silence(24_000, SR);
+    (click.l[10_000], click.r[10_000]) = (0.5, 0.5);
+    for set in ["Lookahead=0.0", "Lookahead=15.0", "Ceiling=-1.0, OS=2.0", "Lookahead=15.0, Ceiling=-1.0, OS=2.0"] {
+        let out = through(&format!("plugin='compressor'\nparams={{Threshold=0.0, {set}}}"), &click, None).unwrap();
+        let at = (0..out.frames()).max_by(|&a, &b| out.l[a].abs().total_cmp(&out.l[b].abs())).unwrap();
+        assert_eq!(at, 10_000, "{set}: the click moved");
+    }
+}
+
+#[test]
+fn what_cannot_stay_aligned_or_clean_is_an_error() {
+    let input = tone(440.0, 0.3, 0.5);
+    let moving = through("plugin='compressor'\nautomate={Lookahead=[[0,0],[0.4,15]]}", &input, None);
+    assert!(moving.err().expect("latency moved, render passed").contains("latency"));
+    let curve = through("plugin='lineq'\nautomate={Output=[[0,0],[0.4,-6]]}", &input, None);
+    assert!(curve.err().expect("LinEq automated, render passed").contains("lineq"));
+}
+
+/// A scratch folder for one test, emptied first.
+fn scratch(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("sdsp-chain-test-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// The sibling binary on `toml`, for what a test process cannot share: the
+/// environment (`cargo build -p sdsp-chain` first).
+fn run_binary(dir: &Path, toml: &str, env: &[(&str, &Path)]) -> Audio {
+    let bin = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("sdsp-chain");
+    assert!(bin.is_file(), "build the binary first: cargo build -p sdsp-chain ({})", bin.display());
+    std::fs::write(dir.join("chain.toml"), toml).unwrap();
+    let out = std::process::Command::new(bin).current_dir(dir).envs(env.iter().copied())
+        .args(["chain.toml", "unused.wav", "out.wav"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    Audio::load(&dir.join("out.wav")).unwrap()
+}
+
+#[test]
+fn the_piano_plays_the_asked_pack_from_the_first_frame() {
+    let dir = scratch("packs");
+    // Pack 0 holds a 200 Hz tone, pack 1 a 1000 Hz one.
+    for (name, hz) in [("A", 200.0), ("B", 1000.0)] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+        let a = tone(hz, 0.5, 1.0);
+        write_stereo_f32_wav(&dir.join(name).join("s.wav"), &a.l, &a.r, SR as u32).unwrap();
+        std::fs::write(dir.join(name).join("t.sfz"), "<region> sample=s.wav lokey=0 hikey=127 pitch_keycenter=60\n").unwrap();
+    }
+    let out = run_binary(&dir,
+        "[[track]]\ninstrument='piano'\nnotes=[[0.0, 0.5, 60, 100]]\nparams={Instrument=1}\n",
+        &[("SUPERDUPER_PIANO_ROOT", &dir)]);
+    // Zero crossings in the first 100 ms: 200 for 1 kHz, 40 for 200 Hz.
+    let start = &out.l[..4800];
+    let crossings = start.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count();
+    assert!((190..=210).contains(&crossings), "{crossings} zero crossings in 100 ms");
 }
 
 /// The piano plays its SFZ pack headlessly: activate() loads it before the first
@@ -139,7 +227,7 @@ fn space_is_stereo_by_default_and_distance_moves_the_source_away() {
         let cfg: StageCfg = toml::from_str(&format!("plugin = \"space\"\nparams = {{ {extra} }}")).unwrap();
         let st = resolve_stage(&cfg).unwrap();
         let a = tone(1.0);
-        let out = (st.spec.render)(&st.params, &st.auto, StageIo { input: &a, sidechain: None });
+        let out = (st.spec.render)(&st.params, &st.auto, StageIo { input: &a, sidechain: None }).unwrap();
         let rms = |x: &[f32]| (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
         20.0 * ((rms(&out.l) + rms(&out.r)) / (rms(&a.l) + rms(&a.r))).log10()
     };

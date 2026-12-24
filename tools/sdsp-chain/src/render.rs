@@ -88,7 +88,7 @@ fn run_chain(
             None => None,
         };
         let io = StageIo { input: &cur, sidechain: sc.as_ref() };
-        cur = (st.spec.render)(&st.params, &st.auto, io);
+        cur = (st.spec.render)(&st.params, &st.auto, io)?;
         let mut tag = format!("{label}{}. {}", i + 1, st.spec.key);
         if sc.is_some() {
             tag.push_str(" +sc");

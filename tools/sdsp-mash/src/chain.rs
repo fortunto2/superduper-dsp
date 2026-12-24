@@ -8,6 +8,7 @@ use clack_common::events::event_types::ParamValueEvent;
 use clack_common::events::Pckn;
 use clack_common::utils::{ClapId, Cookie};
 use clack_extensions::log::{HostLog, HostLogImpl, LogSeverity};
+use clack_extensions::params::PluginParams;
 use clack_host::events::io::{EventBuffer, InputEvents, OutputEvents};
 use clack_host::prelude::*;
 use clack_host::process::audio_buffers::{
@@ -71,6 +72,32 @@ macro_rules! impl_stage {
             let n = in_l.len().min(in_r.len());
             let block = BLOCK as usize;
             let n_blocks = n / block;
+
+            // Settings go in before activate(), where a plugin designs its FIR
+            // and sizes its delay lines (LinEq rendered flat without this).
+            let mut init_events = EventBuffer::new();
+            for (key, val) in params_cfg.iter() {
+                if let (Ok(id), Some(v)) = (key.parse::<u32>(), val.as_float()) {
+                    let ev = ParamValueEvent::new(
+                        0,
+                        ClapId::new(id),
+                        Pckn::new(0u16, 0u16, 0u16, 0u32),
+                        v,
+                        Cookie::empty(),
+                    );
+                    init_events.push(&ev);
+                }
+            }
+            {
+                let mut handle = plugin.inactive_plugin_handle().expect("not active yet");
+                let ext = handle.get_extension::<PluginParams>().expect("params extension");
+                let mut replies = EventBuffer::new();
+                ext.flush(
+                    &mut handle,
+                    &InputEvents::from_buffer(&init_events),
+                    &mut OutputEvents::from_buffer(&mut replies),
+                );
+            }
             let stopped = plugin
                 .activate(
                     |_, _| (),
@@ -85,25 +112,10 @@ macro_rules! impl_stage {
             let mut out_l = vec![0.0f32; n];
             let mut out_r = vec![0.0f32; n];
 
-            let mut init_events = EventBuffer::new();
-            for (key, val) in params_cfg.iter() {
-                if let (Ok(id), Some(v)) = (key.parse::<u32>(), val.as_float()) {
-                    let ev = ParamValueEvent::new(
-                        0,
-                        ClapId::new(id),
-                        Pckn::new(0u16, 0u16, 0u16, 0u32),
-                        v,
-                        Cookie::empty(),
-                    );
-                    init_events.push(&ev);
-                }
-            }
-
             let in_l_ref = in_l;
             let in_r_ref = in_r;
             let out_l_ref = &mut out_l;
             let out_r_ref = &mut out_r;
-            let events_ref = &init_events;
             let stopped_back = std::thread::scope(|s| {
                 s.spawn(move || {
                     let mut proc = stopped.start_processing().expect("start");
@@ -131,11 +143,7 @@ macro_rules! impl_stage {
                                 out_chans.iter_mut().map(|b| &mut **b),
                             ),
                         }]);
-                        let inputs: InputEvents<'_> = if blk == 0 {
-                            InputEvents::from_buffer(events_ref)
-                        } else {
-                            InputEvents::empty()
-                        };
+                        let inputs = InputEvents::empty();
                         let mut out_evs = EventBuffer::new();
                         let mut outputs = OutputEvents::from_buffer(&mut out_evs);
                         proc.process(
@@ -202,4 +210,21 @@ pub fn run_master(
         observe(&label, &l, &r);
     }
     (l, r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// LinEq designs its FIR in activate(): a setting sent later never sounds.
+    #[test]
+    fn a_master_stage_plays_its_settings() {
+        let tone: Vec<f32> = (0..48_128).map(|i| 0.5 * (i as f32 * 1000.0 * std::f32::consts::TAU / 48_000.0).sin()).collect();
+        let output = superduper_lineq::PARAMS.iter().find(|d| d.name == b"Output").unwrap().id;
+        let stage = MasterStage { plugin: "lineq".into(), params: toml::from_str(&format!("{output} = -12.0")).unwrap() };
+        let (l, _) = run_master(&[stage], tone.clone(), tone.clone(), 48_000, &mut |_, _, _| {});
+        let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+        let moved = 20.0 * (rms(&l[12_000..36_000]) / rms(&tone[12_000..36_000])).log10();
+        assert!((moved + 12.0).abs() < 0.3, "Output -12 moved the tone {moved:.2} dB");
+    }
 }

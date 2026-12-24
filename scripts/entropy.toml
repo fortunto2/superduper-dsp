@@ -5,6 +5,7 @@ place = [
   { glob = "ARCHITECTURE.md", who = "people and agents: how the crates fit", whose = "docs" },
   { glob = "SPEC.md", who = "people and agents: the plugin spec", whose = "docs" },
   { glob = "INSTALL.md", who = "people installing the plugins", whose = "docs" },
+  { glob = "CHANGELOG.md", who = "people: what a new version changes in their mixes", whose = "docs" },
   { glob = "MASTERING.md", who = "people: the mastering chain", whose = "docs" },
   { glob = "THIRD_PARTY.md", who = "people and the installers: third-party licences", whose = "docs" },
   { glob = "Cargo.toml", who = "cargo: the workspace", whose = "tool" },

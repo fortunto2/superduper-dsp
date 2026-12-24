@@ -75,7 +75,10 @@ mod opt_e2e;
 pub use render::{session, Session, SessionError, Stem};
 use render::render;
 use std::collections::BTreeMap;
+use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 
 use clack_common::events::event_types::{NoteOffEvent, NoteOnEvent, ParamValueEvent};
 use clack_common::events::Pckn;
@@ -84,14 +87,13 @@ use clack_extensions::log::{HostLog, HostLogImpl, LogSeverity};
 use clack_extensions::params::PluginParams;
 use clack_host::events::io::{EventBuffer, InputEvents, OutputEvents};
 use clack_host::prelude::*;
-use clack_host::extensions::prelude::*;
 
 /// Host side of `clap.preset-load/2`: recall the plugin's own preset `key`
 /// (index or name). False when the plugin has no such preset or extension.
 fn load_plugin_preset(
     plugin: &mut PluginMainThreadHandle,
     ext: &superduper_dsp_sdk::preset_load::PluginPresetLoad,
-    key: &std::ffi::CStr,
+    key: &CStr,
 ) -> bool {
     match plugin.use_extension(&ext.0).from_location {
         // SAFETY: the plugin handle is live and `key` outlives the call.
@@ -102,6 +104,7 @@ fn load_plugin_preset(
 use clack_host::process::audio_buffers::{
     AudioPortBuffer, AudioPortBufferType, AudioPorts, InputChannel,
 };
+use clack_host::process::{StartedPluginAudioProcessor, StoppedPluginAudioProcessor};
 use clack_plugin::entry::SinglePluginEntry;
 use serde::Deserialize;
 
@@ -117,13 +120,18 @@ const BLOCK: u32 = 256;
 // Host boilerplate
 // ===========================================================================
 
-struct TS;
+struct TS {
+    /// Raised by `request_callback`, served by `on_audio_thread`.
+    wake: Arc<AtomicBool>,
+}
 impl SharedHandler<'_> for TS {
+    /// Our plugins ask for a restart when their latency moves; `render_effect`
+    /// compares the latency itself after the last block.
     fn request_restart(&self) {}
     fn request_process(&self) {}
-    /// Plugins ask for this when a Preset param moves; the recall itself runs in
-    /// the plugin's own `flush`, which clack calls for us.
-    fn request_callback(&self) {}
+    fn request_callback(&self) {
+        self.wake.store(true, Ordering::Release);
+    }
 }
 impl HostLogImpl for TS {
     fn log(&self, severity: LogSeverity, msg: &str) {
@@ -218,7 +226,7 @@ struct StageIo<'a> {
     sidechain: Option<&'a Audio>,
 }
 
-type RenderFn = fn(&ParamSet, &AutoSet, StageIo<'_>) -> Audio;
+type RenderFn = fn(&ParamSet, &AutoSet, StageIo<'_>) -> Result<Audio, String>;
 
 /// One scheduled note, resolved to absolute sample positions.
 #[derive(Clone, Copy)]
@@ -245,190 +253,302 @@ struct PluginSpec {
     sidechain: bool,
 }
 
-macro_rules! impl_stage {
-    ($fn_name:ident, $plugin_ty:path, $bundle_id:literal, $entry_path:literal) => {
-        fn $fn_name(params: &ParamSet, auto: &AutoSet, io: StageIo<'_>) -> Audio {
-            let entry = PluginEntry::load_from_clack::<SinglePluginEntry<$plugin_ty>>(
-                concat_cstr!($entry_path),
-            )
-            .expect("plugin entry");
-            let host_info =
-                HostInfo::new("sdsp-chain", "SuperDuperAI", "https://superduperai.co", "0.1")
-                    .unwrap();
-            let mut plugin = PluginInstance::<TH>::new(
-                |_| TS,
-                |_| (),
-                &entry,
-                concat_cstr!($bundle_id),
-                &host_info,
-            )
-            .expect("instantiate");
+type Plugin = PluginInstance<TH>;
 
-            let sr = io.input.sr;
-            let frames = io.input.frames();
-            let block = BLOCK as usize;
-            let stopped = plugin
-                .activate(
-                    |_, _| (),
-                    PluginAudioConfiguration {
-                        sample_rate: sr,
-                        min_frames_count: BLOCK,
-                        max_frames_count: BLOCK,
-                    },
-                )
-                .expect("activate");
-            // A plugin that looks ahead (LinEq, Denoise) reports its delay; feed
-            // that many extra samples and drop as many from the front, so a
-            // stage's output lines up with its input as it does in a DAW with
-            // delay compensation.
-            let lat = {
-                let mut handle = plugin.plugin_handle();
-                handle
-                    .get_extension::<clack_extensions::latency::PluginLatency>()
-                    .map(|ext| ext.get(&mut handle) as usize)
-                    .unwrap_or(0)
-            };
-            // Round UP: dropping the final partial block would silently shorten
-            // every render by up to BLOCK-1 samples.
-            let n_blocks = (frames + lat).div_ceil(block);
-            let padded = n_blocks * block;
+/// A plugin and the flag it raises when it wants its main-thread callback.
+fn instantiate(entry: &PluginEntry, id: &CStr) -> Result<(Plugin, Arc<AtomicBool>), String> {
+    let host_info = HostInfo::new("sdsp-chain", "SuperDuperAI", "https://superduperai.co", "0.1").unwrap();
+    let wake = Arc::new(AtomicBool::new(false));
+    let shared = TS { wake: Arc::clone(&wake) };
+    let plugin = Plugin::new(move |_| shared, |_| (), entry, id, &host_info)
+        .map_err(|e| format!("{id:?}: instantiate: {e}"))?;
+    Ok((plugin, wake))
+}
 
-            let mut in_l = io.input.l.clone();
-            let mut in_r = io.input.r.clone();
-            in_l.resize(padded, 0.0);
-            in_r.resize(padded, 0.0);
-            let (sc_l, sc_r) = match io.sidechain {
-                Some(sc) => {
-                    let mut a = sc.l.clone();
-                    let mut b = sc.r.clone();
-                    a.resize(padded, 0.0);
-                    b.resize(padded, 0.0);
-                    (a, b)
+fn param_event(events: &mut EventBuffer, id: u32, value: f64) {
+    events.push(&ParamValueEvent::new(0, ClapId::new(id),
+        Pckn::new(0u16, 0u16, 0u16, 0u32), value, Cookie::empty()));
+}
+
+/// Settings go in before `activate()`: that is where a plugin designs its FIR,
+/// loads its samples, sets its smoothers and fixes the latency it reports.
+fn flush_params(plugin: &mut Plugin, values: &ParamSet) {
+    let mut events = EventBuffer::new();
+    for (id, v) in values {
+        param_event(&mut events, *id, *v);
+    }
+    let mut replies = EventBuffer::new();
+    let mut handle = plugin.inactive_plugin_handle().expect("flushed before activate");
+    if let Some(ext) = handle.get_extension::<PluginParams>() {
+        ext.flush(&mut handle, &InputEvents::from_buffer(&events), &mut OutputEvents::from_buffer(&mut replies));
+    }
+}
+
+fn activate(plugin: &mut Plugin, id: &CStr, sr: f64) -> Result<StoppedPluginAudioProcessor<TH>, String> {
+    let config = PluginAudioConfiguration { sample_rate: sr, min_frames_count: BLOCK, max_frames_count: BLOCK };
+    plugin.activate(|_, _| (), config).map_err(|e| format!("{id:?}: activate: {e}"))
+}
+
+fn latency(plugin: &mut Plugin) -> usize {
+    let mut handle = plugin.plugin_handle();
+    handle.get_extension::<clack_extensions::latency::PluginLatency>()
+        .map_or(0, |ext| ext.get(&mut handle) as usize)
+}
+
+/// Run `work` on an audio thread while this one stays the plugin's main thread.
+/// `work` calls its argument between blocks: when the plugin has asked for its
+/// main-thread callback, the audio waits there until the callback has run, so
+/// the result never depends on how fast the machine is.
+fn on_audio_thread<T: Send>(
+    plugin: &mut Plugin, wake: &AtomicBool, work: impl FnOnce(&dyn Fn()) -> T + Send,
+) -> T {
+    let (ask, asked) = mpsc::channel::<()>();
+    let (done, served) = mpsc::channel::<()>();
+    std::thread::scope(|s| {
+        let audio = s.spawn(move || {
+            work(&|| {
+                if wake.swap(false, Ordering::AcqRel) && ask.send(()).is_ok() {
+                    let _ = served.recv();
                 }
-                None => (Vec::new(), Vec::new()),
-            };
-            let has_sc = io.sidechain.is_some();
+            })
+        });
+        for () in asked {
+            plugin.call_on_main_thread_callback();
+            let _ = done.send(());
+        }
+        audio.join().expect("audio thread")
+    })
+}
 
-            let mut out_l = vec![0.0f32; padded];
-            let mut out_r = vec![0.0f32; padded];
+/// One block through the plugin. `inputs` are its stereo input ports in order:
+/// the main one, then the sidechain key.
+fn run_block(
+    proc: &mut StartedPluginAudioProcessor<TH>, ports: &mut (AudioPorts, AudioPorts),
+    inputs: &mut [[&mut [f32]; 2]], mut output: [&mut [f32]; 2], events: &EventBuffer,
+) {
+    let input_audio = ports.0.with_input_buffers(inputs.iter_mut().map(|[l, r]| AudioPortBuffer {
+        latency: 0,
+        channels: AudioPortBufferType::f32_input_only(
+            [InputChannel::variable(&mut **l), InputChannel::variable(&mut **r)].into_iter()),
+    }));
+    let mut output_audio = ports.1.with_output_buffers([AudioPortBuffer {
+        latency: 0,
+        channels: AudioPortBufferType::f32_output_only(output.iter_mut().map(|b| &mut **b)),
+    }]);
+    let mut replies = EventBuffer::new();
+    proc.process(&input_audio, &mut output_audio, &InputEvents::from_buffer(events),
+        &mut OutputEvents::from_buffer(&mut replies), None, None).expect("process");
+}
 
-            // Initial param values, applied on the first block.
-            let mut init_events = EventBuffer::new();
-            for (id, v) in params.iter() {
-                init_events.push(&ParamValueEvent::new(
-                    0,
-                    ClapId::new(*id),
-                    Pckn::new(0u16, 0u16, 0u16, 0u32),
-                    *v,
-                    Cookie::empty(),
-                ));
+fn stereo_ports() -> (AudioPorts, AudioPorts) {
+    (AudioPorts::with_capacity(2, 2), AudioPorts::with_capacity(2, 1))
+}
+
+/// One effect stage over its whole input.
+fn render_effect(
+    entry: &PluginEntry, id: &CStr, params: &ParamSet, auto: &AutoSet, io: StageIo<'_>,
+) -> Result<Audio, String> {
+    let (mut plugin, wake) = instantiate(entry, id)?;
+    let mut opening = params.clone();
+    opening.extend(auto.iter().map(|(id, points)| (*id, interp_at(points, 0.0))));
+    flush_params(&mut plugin, &opening);
+    let (sr, frames, block) = (io.input.sr, io.input.frames(), BLOCK as usize);
+    let stopped = activate(&mut plugin, id, sr)?;
+    // A plugin that looks ahead (LinEq, Denoise) reports its delay; feed that
+    // many extra samples and drop as many from the front, so a stage's output
+    // lines up with its input as it does in a DAW with delay compensation.
+    let lat = latency(&mut plugin);
+    // Round UP: dropping the final partial block would silently shorten every
+    // render by up to BLOCK-1 samples.
+    let padded = (frames + lat).div_ceil(block) * block;
+    let mut inputs = vec![io.input.clone()];
+    inputs.extend(io.sidechain.cloned());
+    for a in &mut inputs {
+        a.resize(padded);
+    }
+    let mut out = Audio::silence(padded, sr);
+    let (stopped, mut out) = on_audio_thread(&mut plugin, &wake, move |serve_callback| {
+        let mut proc = stopped.start_processing().expect("start_processing");
+        let mut ports = stereo_ports();
+        for start in (0..padded).step_by(block) {
+            let end = start + block;
+            // One automation event per automated param per block. A block is
+            // 5.3 ms at 48 kHz: finer than a DAW's own automation grid, and
+            // enough for Freeze to land on the beat you asked for.
+            let mut events = EventBuffer::new();
+            for (id, points) in auto {
+                param_event(&mut events, *id, interp_at(points, start as f32 / sr as f32));
             }
+            let mut bufs: Vec<_> = inputs.iter_mut()
+                .map(|a| [&mut a.l[start..end], &mut a.r[start..end]]).collect();
+            run_block(&mut proc, &mut ports, &mut bufs, [&mut out.l[start..end], &mut out.r[start..end]], &events);
+            serve_callback();
+        }
+        (proc.stop_processing(), out)
+    });
+    let now = latency(&mut plugin);
+    plugin.deactivate(stopped);
+    if now != lat {
+        return Err(format!(
+            "{id:?}: its latency moved from {lat} to {now} samples during the render, so the part would \
+             slide against the rest of the mix. Set the parameter that moves it (compressor: Lookahead, \
+             Ceiling, OS) once in `params` instead of automating it"
+        ));
+    }
+    out.l.drain(..lat);
+    out.r.drain(..lat);
+    out.resize(frames);
+    Ok(out)
+}
 
-            let in_l_ref = &in_l;
-            let in_r_ref = &in_r;
-            let sc_l_ref = &sc_l;
-            let sc_r_ref = &sc_r;
-            let out_l_ref = &mut out_l;
-            let out_r_ref = &mut out_r;
-            let events_ref = &init_events;
-            let auto_ref = auto;
+/// The factory preset, through `clap.preset-load/2` (the Preset param is a
+/// label; a param event recalls nothing). Ambient has no such extension: its
+/// patch goes in as parameters.
+fn recall_preset(plugin: &mut Plugin, id: &CStr, motion: &InstrumentMotion, index: Option<usize>) -> Result<(), String> {
+    let Some(index) = index.filter(|_| !motion.ambient) else { return Ok(()) };
+    let key = CString::new(index.to_string()).unwrap();
+    let mut handle = plugin.plugin_handle();
+    let loaded = handle
+        .get_extension::<superduper_dsp_sdk::preset_load::PluginPresetLoad>()
+        .is_some_and(|ext| load_plugin_preset(&mut handle, &ext, &key));
+    loaded.then_some(()).ok_or_else(|| format!("{id:?}: preset {index} did not load (no clap.preset-load or unknown index)"))
+}
 
-            let stopped_back = std::thread::scope(|s| {
-                s.spawn(move || {
-                    let mut proc = stopped.start_processing().expect("start_processing");
-                    let mut in_ports = AudioPorts::with_capacity(2, 2);
-                    let mut out_ports = AudioPorts::with_capacity(2, 1);
+/// Text values go through the plugin's own parser (pack names, key names); an
+/// unknown text is an error, not a silent default.
+fn parse_texts(plugin: &mut Plugin, id: &CStr, texts: &TextParams) -> Result<ParamSet, String> {
+    let mut handle = plugin.plugin_handle();
+    let ext = handle.get_extension::<PluginParams>().ok_or_else(|| format!("{id:?}: no params extension"))?;
+    texts.iter().map(|(param, text)| {
+        let c = CString::new(text.as_str()).unwrap_or_default();
+        ext.text_to_value(&mut handle, ClapId::new(*param), &c).map(|v| (*param, v))
+            .ok_or_else(|| format!("{id:?}: param {param} does not understand \"{text}\""))
+    }).collect()
+}
 
-                    for blk in 0..n_blocks {
-                        let start = blk * block;
-                        let end = start + block;
+/// One instrument track: its notes, `frames` long. `n_in` is how many audio
+/// input ports it declares (fed silence).
+#[allow(clippy::too_many_arguments)]
+fn render_instrument(
+    entry: &PluginEntry, id: &CStr, n_in: usize, params: &ParamSet, texts: &TextParams,
+    motion: &InstrumentMotion, notes: &[NoteEv], frames: usize, sr: f64,
+) -> Result<Audio, String> {
+    let (mut plugin, wake) = instantiate(entry, id)?;
+    let mut params = params.clone();
+    params.extend(parse_texts(&mut plugin, id, texts)?);
+    let block = BLOCK as usize;
+    let n_blocks = frames.div_ceil(block);
+    let time = |blk: usize| (blk * block) as f32 / sr as f32;
+    // What a preset index means as parameters: Ambient's patch, then the user's
+    // own values, which win over any preset.
+    let settings = |index: Option<usize>| -> ParamSet {
+        let patch = index.filter(|_| motion.ambient).map(|i| &superduper_ambient::presets::PRESETS[i]);
+        patch.into_iter()
+            .flat_map(|p| superduper_ambient::PARAMS.iter().zip(p.values).map(|(d, v)| (d.id, v as f64)))
+            .chain(params.iter().copied())
+            .collect()
+    };
+    let curves = |blk: usize| motion.curves.iter()
+        .map(move |(d, points)| (d.id, interp_at(points, time(blk)).clamp(d.min, d.max)));
 
-                        let mut chunk_l = in_l_ref[start..end].to_vec();
-                        let mut chunk_r = in_r_ref[start..end].to_vec();
-                        let mut key_l = if has_sc { sc_l_ref[start..end].to_vec() } else { Vec::new() };
-                        let mut key_r = if has_sc { sc_r_ref[start..end].to_vec() } else { Vec::new() };
+    // The preset first, so explicit params win.
+    recall_preset(&mut plugin, id, motion, motion.index(0.0))?;
+    let mut opening = settings(motion.index(0.0));
+    flush_params(&mut plugin, &opening.iter().copied().chain(curves(0)).collect());
+    let mut stopped = activate(&mut plugin, id, sr)?;
 
-                        let mut bufs = Vec::with_capacity(2);
-                        bufs.push(AudioPortBuffer {
-                            latency: 0,
-                            channels: AudioPortBufferType::f32_input_only(
-                                [
-                                    InputChannel::variable(chunk_l.as_mut_slice()),
-                                    InputChannel::variable(chunk_r.as_mut_slice()),
-                                ]
-                                .into_iter(),
-                            ),
-                        });
-                        if has_sc {
-                            bufs.push(AudioPortBuffer {
-                                latency: 0,
-                                channels: AudioPortBufferType::f32_input_only(
-                                    [
-                                        InputChannel::variable(key_l.as_mut_slice()),
-                                        InputChannel::variable(key_r.as_mut_slice()),
-                                    ]
-                                    .into_iter(),
-                                ),
-                            });
-                        }
-                        let input_audio = in_ports.with_input_buffers(bufs);
+    // Setup pass: one block carries every param, then the main-thread callback
+    // finishes what the audio thread may not do itself (Drum's kit, Sampler's
+    // file). The render pass sends the user params again.
+    let silence = vec![[vec![0.0f32; block], vec![0.0f32; block]]; n_in];
+    stopped = on_audio_thread(&mut plugin, &wake, |_| {
+        let mut proc = stopped.start_processing().expect("start_processing");
+        let mut events = EventBuffer::new();
+        for (id, v) in params.iter() {
+            param_event(&mut events, *id, *v);
+        }
+        let mut input = silence.clone();
+        let mut bufs: Vec<_> = input.iter_mut().map(|[l, r]| [&mut l[..], &mut r[..]]).collect();
+        let (mut l, mut r) = (vec![0.0; block], vec![0.0; block]);
+        run_block(&mut proc, &mut stereo_ports(), &mut bufs, [&mut l, &mut r], &events);
+        proc.stop_processing()
+    });
+    plugin.call_on_main_thread_callback();
 
-                        let l_buf = &mut out_l_ref[start..end];
-                        let r_buf = &mut out_r_ref[start..end];
-                        let mut out_chans: [&mut [f32]; 2] = [l_buf, r_buf];
-                        let mut output_audio = out_ports.with_output_buffers([AudioPortBuffer {
-                            latency: 0,
-                            channels: AudioPortBufferType::f32_output_only(
-                                out_chans.iter_mut().map(|b| &mut **b),
-                            ),
-                        }]);
-
-                        // One automation event per automated param per block. A
-                        // block is 5.3 ms at 48 kHz — finer than a DAW's own
-                        // automation grid, and enough for Freeze to land on the
-                        // beat you asked for.
-                        let mut blk_events = EventBuffer::new();
-                        if blk == 0 {
-                            for ev in events_ref.iter() {
-                                blk_events.push(ev);
-                            }
-                        }
-                        let t = start as f32 / sr as f32;
-                        for (id, points) in auto_ref.iter() {
-                            blk_events.push(&ParamValueEvent::new(
-                                0,
-                                ClapId::new(*id),
-                                Pckn::new(0u16, 0u16, 0u16, 0u32),
-                                interp_at(points, t),
-                                Cookie::empty(),
-                            ));
-                        }
-
-                        let inputs = InputEvents::from_buffer(&blk_events);
-                        let mut out_evs = EventBuffer::new();
-                        let mut outputs = OutputEvents::from_buffer(&mut out_evs);
-                        proc.process(
-                            &input_audio,
-                            &mut output_audio,
-                            &inputs,
-                            &mut outputs,
-                            None,
-                            None,
-                        )
-                        .expect("process");
+    let mut out = Audio::silence(n_blocks * block, sr);
+    // Stop only at a selector change. Recall on the host thread with the same
+    // activated instance so held voices and tails survive.
+    let mut first = 0;
+    while first < n_blocks {
+        let index = motion.index(time(first));
+        let limit = if motion.preset.len() <= 1 {
+            n_blocks
+        } else {
+            (first + 1..n_blocks).find(|&b| motion.index(time(b)) != index).unwrap_or(n_blocks)
+        };
+        if first != 0 {
+            recall_preset(&mut plugin, id, motion, index)?;
+            opening = settings(index);
+        }
+        let (opening, out) = (&opening, &mut out);
+        stopped = on_audio_thread(&mut plugin, &wake, |serve_callback| {
+            let mut proc = stopped.start_processing().expect("start_processing");
+            let mut ports = stereo_ports();
+            for blk in first..limit {
+                let (start, end) = (blk * block, (blk + 1) * block);
+                let mut events = EventBuffer::new();
+                if blk == first {
+                    for (id, v) in opening {
+                        param_event(&mut events, *id, *v);
                     }
-                    proc.stop_processing()
-                })
-                .join()
-                .expect("audio thread")
-            });
-            plugin.deactivate(stopped_back);
+                }
+                for (id, v) in curves(blk) {
+                    param_event(&mut events, id, v);
+                }
+                push_notes(&mut events, notes, start, end);
+                let mut input = silence.clone();
+                let mut bufs: Vec<_> = input.iter_mut().map(|[l, r]| [&mut l[..], &mut r[..]]).collect();
+                run_block(&mut proc, &mut ports, &mut bufs, [&mut out.l[start..end], &mut out.r[start..end]], &events);
+                serve_callback();
+            }
+            proc.stop_processing()
+        });
+        first = limit;
+    }
+    plugin.deactivate(stopped);
+    out.resize(frames);
+    Ok(out)
+}
 
-            out_l.drain(..lat);
-            out_r.drain(..lat);
-            out_l.truncate(frames);
-            out_r.truncate(frames);
-            Audio { l: out_l, r: out_r, sr }
+/// The note events that fall in `start..end`, in time order as CLAP wants them.
+fn push_notes(events: &mut EventBuffer, notes: &[NoteEv], start: usize, end: usize) {
+    let mut timed: Vec<(u32, usize, bool)> = Vec::new();
+    for (i, n) in notes.iter().enumerate() {
+        if n.on >= start && n.on < end {
+            timed.push(((n.on - start) as u32, i, true));
+        }
+        if n.off >= start && n.off < end {
+            timed.push(((n.off - start) as u32, i, false));
+        }
+    }
+    timed.sort_by_key(|e| e.0);
+    for (off, i, is_on) in timed {
+        let pckn = Pckn::new(0u16, 0u16, notes[i].key, 0u32);
+        if is_on {
+            events.push(&NoteOnEvent::new(off, pckn, notes[i].vel));
+        } else {
+            events.push(&NoteOffEvent::new(off, pckn, 1.0));
+        }
+    }
+}
+
+macro_rules! impl_instrument {
+    ($fn_name:ident, $plugin_ty:path, $bundle_id:literal, $entry_path:literal, $n_in:expr) => {
+        fn $fn_name(params: &ParamSet, texts: &TextParams, motion: &InstrumentMotion,
+                    notes: &[NoteEv], frames: usize, sr: f64) -> Result<Audio, String> {
+            let entry = PluginEntry::load_from_clack::<SinglePluginEntry<$plugin_ty>>(concat_cstr!($entry_path))
+                .expect("plugin entry");
+            render_instrument(&entry, concat_cstr!($bundle_id), $n_in, params, texts, motion, notes, frames, sr)
         }
     };
 }
@@ -436,303 +556,10 @@ macro_rules! impl_stage {
 /// `&'static CStr` from a literal — the `c"…"` macro's lifetime doesn't satisfy
 /// the clack-host APIs.
 macro_rules! concat_cstr {
-    ($lit:literal) => {{
-        // SAFETY: the literal is ASCII and we append the NUL ourselves.
-        unsafe { std::ffi::CStr::from_bytes_with_nul_unchecked(concat!($lit, "\0").as_bytes()) }
+    ($($lit:literal)+) => {{
+        // SAFETY: the literals are ASCII and we append the NUL ourselves.
+        unsafe { CStr::from_bytes_with_nul_unchecked(concat!($($lit,)+ "\0").as_bytes()) }
     }};
-}
-
-impl_stage!(stage_eq,         superduper_eq::SuperDuperEq,                 "co.superduperai.eq",         "/sdsp-chain/eq");
-impl_stage!(stage_lineq,      superduper_lineq::SuperDuperLinEq,           "co.superduperai.lineq",      "/sdsp-chain/lineq");
-impl_stage!(stage_compressor, superduper_compressor::SuperDuperCompressor, "co.superduperai.compressor", "/sdsp-chain/comp");
-impl_stage!(stage_saturator,  superduper_saturator::SuperDuperSaturator,   "co.superduperai.saturator",  "/sdsp-chain/sat");
-impl_stage!(stage_limiter,    superduper_limiter::SuperDuperLimiter,       "co.superduperai.limiter",    "/sdsp-chain/lim");
-impl_stage!(stage_midside,    superduper_midside::SuperDuperMidSide,       "co.superduperai.midside",    "/sdsp-chain/ms");
-impl_stage!(stage_vocal,      superduper_vocal::SuperDuperVocal,           "co.superduperai.vocal",      "/sdsp-chain/voc");
-impl_stage!(stage_filter,     superduper_filter::SuperDuperFilter,         "co.superduperai.filter",     "/sdsp-chain/flt");
-impl_stage!(stage_reverb,     superduper_reverb::SuperDuperReverb,         "co.superduperai.reverb",     "/sdsp-chain/rev");
-impl_stage!(stage_supermass,  superduper_supermass::SuperDuperSupermass,   "co.superduperai.supermass",  "/sdsp-chain/sm");
-impl_stage!(stage_delay,      superduper_delay::SuperDuperDelay,           "co.superduperai.delay",      "/sdsp-chain/dly");
-impl_stage!(stage_chorus,     superduper_chorus::SuperDuperChorus,         "co.superduperai.chorus",     "/sdsp-chain/cho");
-impl_stage!(stage_formant,    superduper_formant::SuperDuperFormant,       "co.superduperai.formant",    "/sdsp-chain/fmt");
-impl_stage!(stage_granular,   superduper_granular::SuperDuperGranular,     "co.superduperai.granular",   "/sdsp-chain/gran");
-impl_stage!(stage_stretch,    superduper_stretch::SuperDuperStretch,       "co.superduperai.stretch",    "/sdsp-chain/str");
-impl_stage!(stage_pitch,      superduper_pitch::SuperDuperPitch,           "co.superduperai.pitch",      "/sdsp-chain/pit");
-impl_stage!(stage_tune,       superduper_tune::SuperDuperTune,             "co.superduperai.tune",       "/sdsp-chain/tun");
-impl_stage!(stage_vocoder,    superduper_vocoder::SuperDuperVocoder,       "co.superduperai.vocoder",    "/sdsp-chain/voc2");
-impl_stage!(stage_harmonic,   superduper_harmonic::SuperDuperHarmonic,     "co.superduperai.harmonic",   "/sdsp-chain/harm");
-impl_stage!(stage_wind,       superduper_wind::SuperDuperWind,             "co.superduperai.wind",       "/sdsp-chain/wind");
-impl_stage!(stage_soothe,     superduper_soothe::SuperDuperSoothe,         "co.superduperai.soothe",     "/sdsp-chain/sth");
-impl_stage!(stage_space,      superduper_space::SuperDuperSpace,           "co.superduperai.space",      "/sdsp-chain/spc");
-impl_stage!(stage_multiband,  superduper_multiband::SuperDuperMultiband,   "co.superduperai.multiband",  "/sdsp-chain/mb");
-impl_stage!(stage_morph,      superduper_morph::SuperDuperMorph,           "co.superduperai.morph",      "/sdsp-chain/mrf");
-impl_stage!(stage_double,     superduper_double::SuperDuperDouble,         "co.superduperai.double",     "/sdsp-chain/dbl");
-impl_stage!(stage_denoise,    superduper_denoise::SuperDuperDenoise,       "co.superduperai.denoise",    "/sdsp-chain/dns");
-
-fn param_event(events: &mut EventBuffer, id: u32, value: f64) {
-    events.push(&ParamValueEvent::new(0, ClapId::new(id),
-        Pckn::new(0u16, 0u16, 0u16, 0u32), value, Cookie::empty()));
-}
-
-macro_rules! impl_instrument {
-    ($fn_name:ident, $plugin_ty:path, $bundle_id:literal, $entry_path:literal, $n_in:expr) => {
-        fn $fn_name(
-            params: &ParamSet,
-            texts: &TextParams,
-            motion: &InstrumentMotion,
-            notes: &[NoteEv],
-            frames: usize,
-            sr: f64,
-        ) -> Result<Audio, String> {
-            let entry = PluginEntry::load_from_clack::<SinglePluginEntry<$plugin_ty>>(
-                concat_cstr!($entry_path),
-            )
-            .expect("plugin entry");
-            let host_info =
-                HostInfo::new("sdsp-chain", "SuperDuperAI", "https://superduperai.co", "0.1")
-                    .unwrap();
-            let mut plugin = PluginInstance::<TH>::new(
-                |_| TS,
-                |_| (),
-                &entry,
-                concat_cstr!($bundle_id),
-                &host_info,
-            )
-            .expect("instantiate");
-
-            // Text values go through the plugin's own parser (pack names,
-            // key names); an unknown text is an error, not a silent default.
-            let mut params: ParamSet = params.clone();
-            if !texts.is_empty() {
-                let mut handle = plugin.plugin_handle();
-                let ext = handle.get_extension::<PluginParams>().expect("params extension");
-                for (id, text) in texts {
-                    let c = std::ffi::CString::new(text.as_str()).unwrap_or_default();
-                    match ext.text_to_value(&mut handle, ClapId::new(*id), &c) {
-                        Some(v) => params.push((*id, v)),
-                        None => return Err(format!("{}: param {id} does not understand \"{text}\"", $bundle_id)),
-                    }
-                }
-            }
-            let params = &params;
-
-            // The factory preset, through `clap.preset-load/2` (the Preset
-            // param is a label; a param event recalls nothing). Before
-            // activate(), so the first block already plays the preset.
-            let recall = |plugin: &mut PluginInstance<TH>, index: Option<usize>| {
-                let Some(pval) = index else { return };
-                if motion.ambient { return; }
-                let key = std::ffi::CString::new(pval.to_string()).unwrap();
-                let mut handle = plugin.plugin_handle();
-                let loaded = handle
-                    .get_extension::<superduper_dsp_sdk::preset_load::PluginPresetLoad>()
-                    .map(|ext| load_plugin_preset(&mut handle, &ext, &key))
-                    .unwrap_or(false);
-                assert!(loaded, "{}: preset {} did not load (no clap.preset-load or unknown index)", $bundle_id, pval);
-            };
-            recall(&mut plugin, motion.index(0.));
-
-            let block = BLOCK as usize;
-            let n_blocks = (frames + block - 1) / block;
-            let padded = n_blocks * block;
-            let n_in: usize = $n_in; // audio input ports the plugin declares (fed silence)
-
-            let mut stopped = plugin
-                .activate(
-                    |_, _| (),
-                    PluginAudioConfiguration {
-                        sample_rate: sr,
-                        min_frames_count: BLOCK,
-                        max_frames_count: BLOCK,
-                    },
-                )
-                .expect("activate");
-
-            // Setup pass: sample loading is a main-thread operation by
-            // design — the audio thread only detects the param move and
-            // requests a callback (pending-sample). One block carries every
-            // param, then the main-thread callback applies them. The render
-            // pass re-sends the user params so they override whatever the
-            // preset loaded.
-            {
-                let stopped_in = stopped;
-                let stopped_back = std::thread::scope(|s| {
-                    s.spawn(move || {
-                        let mut proc =
-                            stopped_in.start_processing().expect("start_processing");
-                        let mut in_ports = AudioPorts::with_capacity(2, n_in.max(1));
-                        let mut out_ports = AudioPorts::with_capacity(2, 1);
-                        let mut evs = EventBuffer::new();
-                        for (id, v) in params.iter() {
-                            param_event(&mut evs, *id, *v);
-                        }
-                        let inputs = InputEvents::from_buffer(&evs);
-                        let mut out_evs = EventBuffer::new();
-                        let mut outputs = OutputEvents::from_buffer(&mut out_evs);
-                        let mut z_l = vec![0.0f32; block];
-                        let mut z_r = vec![0.0f32; block];
-                        let mut bufs = Vec::with_capacity(n_in);
-                        if n_in > 0 {
-                            bufs.push(AudioPortBuffer {
-                                latency: 0,
-                                channels: AudioPortBufferType::f32_input_only(
-                                    [
-                                        InputChannel::variable(z_l.as_mut_slice()),
-                                        InputChannel::variable(z_r.as_mut_slice()),
-                                    ]
-                                    .into_iter(),
-                                ),
-                            });
-                        }
-                        let input_audio = in_ports.with_input_buffers(bufs);
-                        let mut o_l = vec![0.0f32; block];
-                        let mut o_r = vec![0.0f32; block];
-                        let mut out_chans: [&mut [f32]; 2] = [&mut o_l, &mut o_r];
-                        let mut output_audio =
-                            out_ports.with_output_buffers([AudioPortBuffer {
-                                latency: 0,
-                                channels: AudioPortBufferType::f32_output_only(
-                                    out_chans.iter_mut().map(|b| &mut **b),
-                                ),
-                            }]);
-                        proc.process(
-                            &input_audio,
-                            &mut output_audio,
-                            &inputs,
-                            &mut outputs,
-                            None,
-                            None,
-                        )
-                        .expect("process");
-                        proc.stop_processing()
-                    })
-                    .join()
-                    .expect("setup thread")
-                });
-                stopped = stopped_back;
-                plugin.call_on_main_thread_callback();
-            }
-
-            let mut out_l = vec![0.0f32; padded];
-            let mut out_r = vec![0.0f32; padded];
-            // Stop only at a selector change. Recall on the host thread with
-            // the same activated instance so held voices and tails survive.
-            let mut first = 0;
-            while first < n_blocks {
-                let at = |blk: usize| motion.index((blk * block) as f32 / sr as f32);
-                let index = at(first);
-                let limit = if motion.preset.len() <= 1 {
-                    n_blocks
-                } else {
-                    (first + 1..n_blocks).find(|&b| at(b) != index).unwrap_or(n_blocks)
-                };
-                if first != 0 { recall(&mut plugin, index); }
-                let out_l_ref = &mut out_l;
-                let out_r_ref = &mut out_r;
-                stopped = std::thread::scope(|s| {
-                    s.spawn(move || {
-                        let mut proc = stopped.start_processing().expect("start_processing");
-                        let mut in_ports = AudioPorts::with_capacity(2, n_in.max(1));
-                        let mut out_ports = AudioPorts::with_capacity(2, 1);
-
-                        for blk in first..limit {
-                            let start = blk * block;
-                            let end = start + block;
-
-                            // CLAP wants events in time order within the block.
-                            let mut timed: Vec<(u32, usize, bool)> = Vec::new();
-                            for (i, n) in notes.iter().enumerate() {
-                                if n.on >= start && n.on < end {
-                                    timed.push(((n.on - start) as u32, i, true));
-                                }
-                                if n.off >= start && n.off < end {
-                                    timed.push(((n.off - start) as u32, i, false));
-                                }
-                            }
-                            timed.sort_by_key(|e| e.0);
-
-                            let mut evs = EventBuffer::new();
-                            if blk == first {
-                                if motion.ambient {
-                                    if let Some(i) = index {
-                                        let patch = &superduper_ambient::presets::PRESETS[i];
-                                        for (d, v) in superduper_ambient::PARAMS.iter().zip(patch.values) {
-                                            param_event(&mut evs, d.id, v as f64);
-                                        }
-                                    }
-                                }
-                                for (id, v) in params.iter() {
-                                    param_event(&mut evs, *id, *v);
-                                }
-                            }
-                            for (d, points) in &motion.curves {
-                                let v = interp_at(points, start as f32 / sr as f32);
-                                param_event(&mut evs, d.id, v.clamp(d.min, d.max));
-                            }
-                            for (off, i, is_on) in timed {
-                                let n = &notes[i];
-                                let pckn = Pckn::new(0u16, 0u16, n.key, 0u32);
-                                if is_on {
-                                    evs.push(&NoteOnEvent::new(off, pckn, n.vel));
-                                } else {
-                                    evs.push(&NoteOffEvent::new(off, pckn, 1.0));
-                                }
-                            }
-                            let inputs = InputEvents::from_buffer(&evs);
-                            let mut out_evs = EventBuffer::new();
-                            let mut outputs = OutputEvents::from_buffer(&mut out_evs);
-
-                            let mut z_l = vec![0.0f32; block];
-                            let mut z_r = vec![0.0f32; block];
-                            let mut bufs = Vec::with_capacity(n_in);
-                            if n_in > 0 {
-                                bufs.push(AudioPortBuffer {
-                                    latency: 0,
-                                    channels: AudioPortBufferType::f32_input_only(
-                                        [
-                                            InputChannel::variable(z_l.as_mut_slice()),
-                                            InputChannel::variable(z_r.as_mut_slice()),
-                                        ]
-                                        .into_iter(),
-                                    ),
-                                });
-                            }
-                            let input_audio = in_ports.with_input_buffers(bufs);
-
-                            let l_buf = &mut out_l_ref[start..end];
-                            let r_buf = &mut out_r_ref[start..end];
-                            let mut out_chans: [&mut [f32]; 2] = [l_buf, r_buf];
-                            let mut output_audio =
-                                out_ports.with_output_buffers([AudioPortBuffer {
-                                    latency: 0,
-                                    channels: AudioPortBufferType::f32_output_only(
-                                        out_chans.iter_mut().map(|b| &mut **b),
-                                    ),
-                                }]);
-                            proc.process(
-                                &input_audio,
-                                &mut output_audio,
-                                &inputs,
-                                &mut outputs,
-                                None,
-                                None,
-                            )
-                            .expect("process");
-                        }
-                        proc.stop_processing()
-                    })
-                    .join()
-                    .expect("audio thread")
-                });
-                first = limit;
-            }
-            plugin.deactivate(stopped);
-
-            out_l.truncate(frames);
-            out_r.truncate(frames);
-            Ok(Audio { l: out_l, r: out_r, sr })
-        }
-    };
 }
 
 impl_instrument!(inst_wave,    superduper_wave::SuperDuperWave,       "co.superduperai.wave",    "/sdsp-chain/iwav", 0);
@@ -747,39 +574,56 @@ impl_instrument!(inst_ambient, superduper_ambient::SuperDuperAmbient, "co.superd
 impl_instrument!(inst_piano,   superduper_piano::SuperDuperPiano,     "co.superduperai.piano",   "/sdsp-chain/ipno", 0);
 impl_instrument!(inst_wind,    superduper_wind::SuperDuperWind,       "co.superduperai.wind",    "/sdsp-chain/iwnd", 1);
 
+/// A registry row: the effect's crate and type, and whether it reads input port 1.
+macro_rules! effect {
+    ($key:literal, $krate:ident, $ty:ident, $sidechain:literal) => {
+        PluginSpec {
+            key: $key,
+            params: $krate::PARAMS,
+            presets: || $krate::presets::PRESETS.iter().map(|p| p.name).collect(),
+            render: |params, auto, io| {
+                let entry = PluginEntry::load_from_clack::<SinglePluginEntry<$krate::$ty>>(concat_cstr!("/sdsp-chain/" $key))
+                    .expect("plugin entry");
+                render_effect(&entry, concat_cstr!("co.superduperai." $key), params, auto, io)
+            },
+            sidechain: $sidechain,
+        }
+    };
+}
+
 fn registry() -> &'static [PluginSpec] {
     &[
-        PluginSpec { key: "eq",         params: superduper_eq::PARAMS,         presets: || superduper_eq::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_eq,         sidechain: false },
-        PluginSpec { key: "lineq",      params: superduper_lineq::PARAMS,      presets: || superduper_lineq::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_lineq,      sidechain: false },
-        PluginSpec { key: "compressor", params: superduper_compressor::PARAMS, presets: || superduper_compressor::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_compressor, sidechain: true  },
-        PluginSpec { key: "saturator",  params: superduper_saturator::PARAMS,  presets: || superduper_saturator::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_saturator,  sidechain: false },
-        PluginSpec { key: "limiter",    params: superduper_limiter::PARAMS,    presets: || superduper_limiter::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_limiter,    sidechain: false },
-        PluginSpec { key: "midside",    params: superduper_midside::PARAMS,    presets: || superduper_midside::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_midside,    sidechain: false },
-        PluginSpec { key: "vocal",      params: superduper_vocal::PARAMS,      presets: || superduper_vocal::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_vocal,      sidechain: false },
-        PluginSpec { key: "filter",     params: superduper_filter::PARAMS,     presets: || superduper_filter::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_filter,     sidechain: false },
-        PluginSpec { key: "reverb",     params: superduper_reverb::PARAMS,     presets: || superduper_reverb::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_reverb,     sidechain: true  },
-        PluginSpec { key: "supermass",  params: superduper_supermass::PARAMS,  presets: || superduper_supermass::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_supermass,  sidechain: true  },
-        PluginSpec { key: "delay",      params: superduper_delay::PARAMS,      presets: || superduper_delay::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_delay,      sidechain: true  },
-        PluginSpec { key: "chorus",     params: superduper_chorus::PARAMS,     presets: || superduper_chorus::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_chorus,     sidechain: false },
-        PluginSpec { key: "formant",    params: superduper_formant::PARAMS,    presets: || superduper_formant::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_formant,    sidechain: true  },
-        PluginSpec { key: "granular",   params: superduper_granular::PARAMS,   presets: || superduper_granular::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_granular,   sidechain: false },
-        PluginSpec { key: "stretch",    params: superduper_stretch::PARAMS,    presets: || superduper_stretch::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_stretch,    sidechain: false },
+        effect!("eq",         superduper_eq,          SuperDuperEq,         false),
+        effect!("lineq",      superduper_lineq,       SuperDuperLinEq,      false),
+        effect!("compressor", superduper_compressor,  SuperDuperCompressor, true),
+        effect!("saturator",  superduper_saturator,   SuperDuperSaturator,  false),
+        effect!("limiter",    superduper_limiter,     SuperDuperLimiter,    false),
+        effect!("midside",    superduper_midside,     SuperDuperMidSide,    false),
+        effect!("vocal",      superduper_vocal,       SuperDuperVocal,      false),
+        effect!("filter",     superduper_filter,      SuperDuperFilter,     false),
+        effect!("reverb",     superduper_reverb,      SuperDuperReverb,     true),
+        effect!("supermass",  superduper_supermass,   SuperDuperSupermass,  true),
+        effect!("delay",      superduper_delay,       SuperDuperDelay,      true),
+        effect!("chorus",     superduper_chorus,      SuperDuperChorus,     false),
+        effect!("formant",    superduper_formant,     SuperDuperFormant,    true),
+        effect!("granular",   superduper_granular,    SuperDuperGranular,   false),
+        effect!("stretch",    superduper_stretch,     SuperDuperStretch,    false),
         // Pitch/Tune matter here because two takes can only be merged musically
         // once they share a fundamental; Vocoder's sidechain is its Carrier.
-        PluginSpec { key: "pitch",      params: superduper_pitch::PARAMS,      presets: || superduper_pitch::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_pitch,      sidechain: false },
-        PluginSpec { key: "tune",       params: superduper_tune::PARAMS,       presets: || superduper_tune::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_tune,       sidechain: true  },
-        PluginSpec { key: "vocoder",    params: superduper_vocoder::PARAMS,    presets: || superduper_vocoder::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_vocoder,    sidechain: true  },
-        PluginSpec { key: "harmonic",   params: superduper_harmonic::PARAMS,   presets: || superduper_harmonic::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_harmonic,   sidechain: false },
-        PluginSpec { key: "wind",       params: superduper_wind::PARAMS,       presets: || superduper_wind::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_wind,       sidechain: false },
-        PluginSpec { key: "soothe",     params: superduper_soothe::PARAMS,     presets: || superduper_soothe::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_soothe,     sidechain: false },
-        PluginSpec { key: "space",      params: superduper_space::PARAMS,      presets: || superduper_space::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_space,      sidechain: false },
-        PluginSpec { key: "multiband",  params: superduper_multiband::PARAMS,  presets: || superduper_multiband::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_multiband,  sidechain: false },
+        effect!("pitch",      superduper_pitch,       SuperDuperPitch,      false),
+        effect!("tune",       superduper_tune,        SuperDuperTune,       true),
+        effect!("vocoder",    superduper_vocoder,     SuperDuperVocoder,    true),
+        effect!("harmonic",   superduper_harmonic,    SuperDuperHarmonic,   false),
+        effect!("wind",       superduper_wind,        SuperDuperWind,       false),
+        effect!("soothe",     superduper_soothe,      SuperDuperSoothe,     false),
+        effect!("space",      superduper_space,       SuperDuperSpace,      false),
+        effect!("multiband",  superduper_multiband,   SuperDuperMultiband,  false),
         // Morph's sidechain is the target timbre; Double is a vocal doubler.
-        PluginSpec { key: "morph",      params: superduper_morph::PARAMS,      presets: || superduper_morph::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_morph,      sidechain: true  },
-        PluginSpec { key: "double",     params: superduper_double::PARAMS,     presets: || superduper_double::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_double,     sidechain: false },
+        effect!("morph",      superduper_morph,       SuperDuperMorph,      true),
+        effect!("double",     superduper_double,      SuperDuperDouble,     false),
         // Learn offline = automate it: `automate = { Learn = [[0.0, 1.0], [1.5, 1.0], [1.51, 0.0]] }`
         // learns the first 1.5 s (noise only) and freezes that profile for the rest.
-        PluginSpec { key: "denoise",    params: superduper_denoise::PARAMS,    presets: || superduper_denoise::presets::PRESETS.iter().map(|p| p.name).collect(), render: stage_denoise,    sidechain: false },
+        effect!("denoise",    superduper_denoise,     SuperDuperDenoise,    false),
     ]
 }
 
@@ -1203,6 +1047,10 @@ fn resolve_stage(cfg: &StageCfg) -> Result<ResolvedStage, String> {
         params.insert(0, (0, 0.0));
     }
     let auto = automation(&cfg.plugin, &cfg.automate, spec.params, |k| resolve_param(spec, k))?;
+    // Every move of its curve is a new FIR, swapped in with a step in the sound.
+    if spec.key == "lineq" && !auto.is_empty() {
+        return Err("lineq.automate: LinEq cannot move while it plays; set it in `params`, or automate `eq`".into());
+    }
     Ok(ResolvedStage { spec, params, auto, sidechain: cfg.sidechain.clone() })
 }
 

@@ -383,7 +383,15 @@ pub struct PluginMainThread<'a> {
     gui_handle: Option<baseview::WindowHandle>,
     gui_resize: gui::ResizeBridge,
 }
-impl<'a> clack_plugin::plugin::PluginMainThread<'a, PluginShared> for PluginMainThread<'a> {}
+impl<'a> clack_plugin::plugin::PluginMainThread<'a, PluginShared> for PluginMainThread<'a> {
+    /// A host that calls this after moving Instrument (sdsp-chain, before its
+    /// first block) gets the pack loaded when it returns. No `needs_load` test
+    /// first: the loader thread may be halfway through that same load, and
+    /// `loader_step` waits for it.
+    fn on_main_thread(&mut self) {
+        loader_step(self.shared);
+    }
+}
 
 pub struct PluginAudioProcessor<'a> {
     shared: &'a PluginShared,

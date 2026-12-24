@@ -172,7 +172,9 @@ automate = { Freeze = [[0.0, 0.0], [11.9, 0.0], [12.0, 1.0]] }
 ```
 
 Breakpoints are `[[seconds, value]]`, linearly interpolated, clamped outside the
-range, applied once per 256-sample block (5.3 ms at 48 kHz). This is the only way to
+range, applied once per 256-sample block (5.3 ms at 48 kHz). Two things cannot move and are errors:
+any `lineq` parameter (its filter is designed once), and a parameter that moves a plugin's latency
+(compressor `Lookahead`, `Ceiling`, `OS`): set those in `params`. This is the only way to
 show anything time-varying in a headless render — Freeze catching a moment, a voice
 handing a phrase over, a filter opening.
 

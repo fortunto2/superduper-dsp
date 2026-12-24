@@ -42,6 +42,10 @@ fn sum(parts: &[Vec<f64>]) -> Vec<f64> {
 
 /// 16-bit stereo PCM, both channels the same (the quantisation tools/test_mixopt.py uses).
 fn write_wav(path: &Path, x: &[f64]) {
+    write_wav_at(path, x, SR);
+}
+
+fn write_wav_at(path: &Path, x: &[f64], sr: u32) {
     let data_len = (x.len() * 4) as u32;
     let mut d = Vec::new();
     d.extend(b"RIFF");
@@ -50,8 +54,8 @@ fn write_wav(path: &Path, x: &[f64]) {
     d.extend(16u32.to_le_bytes());
     d.extend(1u16.to_le_bytes());
     d.extend(2u16.to_le_bytes());
-    d.extend(SR.to_le_bytes());
-    d.extend((SR * 4).to_le_bytes());
+    d.extend(sr.to_le_bytes());
+    d.extend((sr * 4).to_le_bytes());
     d.extend(4u16.to_le_bytes());
     d.extend(16u16.to_le_bytes());
     d.extend(b"data");
@@ -288,6 +292,27 @@ fn names_that_differ_only_outside_ascii_are_separate_stems() {
     ev.measure(&[0.0]).unwrap();
     let share = ev.last_masking[0].worst_share;
     assert!(share < 0.2, "300 Hz against 3 kHz: {share}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn an_instrument_stem_renders_at_the_rate_of_the_mix() {
+    let d = scratch("rate");
+    write_wav_at(&d.join("a.wav"), &tone(300.0, 0.14), 44_100);
+    let mut cfg: toml::Value = toml::from_str(
+        "[[track]]\nname = \"keys\"\ninstrument = \"pad\"\ngain_db = 0.0\nnotes = [[0.0, 1.0, 60, 100]]\n\
+         [[track]]\nname = \"a\"\ninput = \"a.wav\"\n",
+    )
+    .unwrap();
+    let mut ev = setup(&mut cfg, &d, &["keys.gain_db:-12:0"], "masking", None);
+    ev.measure(&[0.0]).unwrap();
+    let rates: Vec<f64> = std::fs::read_dir(d.join("w"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "wav"))
+        .map(|p| crate::check::load(&p, None, None).unwrap().sr)
+        .collect();
+    assert_eq!(rates, [44_100.0, 44_100.0]);
     let _ = std::fs::remove_dir_all(&d);
 }
 

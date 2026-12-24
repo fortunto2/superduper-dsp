@@ -488,8 +488,9 @@ fn keys_of(tr: &Table, cfg: &Value) -> Vec<String> {
     refs
 }
 
-/// One track alone, pre-master: the tracks it keys off stay as muted keys.
-pub fn stem_config(cfg: &Value, name: &str) -> Value {
+/// One track alone, pre-master: the tracks it keys off stay as muted keys. `rate` is the mix's own: an
+/// instrument has none, and alone it would render at the default instead.
+pub fn stem_config(cfg: &Value, name: &str, rate: Option<f64>) -> Value {
     let by: BTreeMap<String, &Table> = tracks_of(cfg)
         .into_iter()
         .filter_map(|t| Some((t.get("name")?.as_str()?.to_string(), t)))
@@ -510,6 +511,9 @@ pub fn stem_config(cfg: &Value, name: &str) -> Value {
         .filter(|(k, _)| !["track", "master", "out"].contains(&k.as_str()))
     {
         out.insert(k.clone(), v.clone());
+    }
+    if let Some(sr) = rate {
+        out.insert("sample_rate".into(), Value::Float(sr));
     }
     let mut tracks = vec![];
     for t in tracks_of(cfg) {
@@ -652,7 +656,7 @@ mod tests {
 
     #[test]
     fn a_stem_keeps_the_track_and_mutes_the_tracks_it_ducks_from() {
-        let s = stem_config(&cfg(), "bass");
+        let s = stem_config(&cfg(), "bass", None);
         let names: Vec<(&str, bool)> = s["track"]
             .as_array()
             .unwrap()

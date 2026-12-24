@@ -242,6 +242,8 @@ pub struct Evaluator {
     cfg: Cfg,
     /// The audible tracks: a muted one plays in the mix only as a key, so it is no stem.
     names: Vec<String>,
+    /// The mix's rate, set by its first WAV; None for a mix of instruments only.
+    rate: Option<f64>,
     work: PathBuf,
     span: Span,
     ref_bands: Option<Vec<f64>>,
@@ -313,12 +315,19 @@ impl Evaluator {
         let jobs = std::thread::available_parallelism()
             .map_or(2, |n| n.get())
             .min(8);
+        let rate = tracks_of(&cfg)
+            .iter()
+            .find_map(|t| t.get("input")?.as_str())
+            .filter(|_| s.terms.iter().any(|(k, _)| k == "masking" || k == "level"))
+            .map(|p| read_wav(Path::new(p)).map(|a| a.sr))
+            .transpose()?;
         let mut ev = Evaluator {
             chain: s.chain.to_path_buf(),
             targets: s.targets,
             terms: s.terms,
             cfg,
             names,
+            rate,
             work,
             span: s.span,
             ref_bands,
@@ -367,7 +376,7 @@ impl Evaluator {
                                 .collect();
                             let wav = render(
                                 &self.chain,
-                                &stem_config(cfg, name),
+                                &stem_config(cfg, name, self.rate),
                                 &self.work.join(format!("stem-{i}-{safe}.toml")),
                                 &self.work.join(format!("stem-{i}-{safe}.wav")),
                             )?;

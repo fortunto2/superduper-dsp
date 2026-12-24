@@ -175,6 +175,13 @@ impl Recorder {
         self.open = false;
     }
 
+    /// Forget every take. The count of samples read from the ring stays: the markers still to
+    /// come are stamped with it, and from zero the next take lost as much audio as had been
+    /// read before the Clear.
+    pub fn clear(&mut self) {
+        *self = Self { consumed: self.consumed, ..Self::default() };
+    }
+
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -224,6 +231,7 @@ impl Recorder {
                     self.fresh_session_pending = false;
                     self.truncated = false;
                 }
+                self.prune();
                 self.takes.push(Take { song_start: song_pos, sr, tempo, samples: Vec::new() });
                 self.open = true;
             }
@@ -231,16 +239,35 @@ impl Recorder {
         }
     }
 
+    /// Drop the closed takes `best_take` can no longer return: it compares each take only with
+    /// the best one before it, so the best so far stands for all of them. The last one stays
+    /// too, whatever its length. Without this a looping transport kept every pass (about
+    /// 690 MB an hour at 48 kHz).
+    fn prune(&mut self) {
+        let (best, last) = (self.best_index(), self.takes.len().saturating_sub(1));
+        let mut i = 0;
+        self.takes.retain(|_| {
+            let keep = i == last || Some(i) == best;
+            i += 1;
+            keep
+        });
+    }
+
     /// The take worth analysing: the longest, the latest of near-equal ones (a looped section
     /// recorded several times: the last full pass, not the partial one at the end).
     pub fn best_take(&self) -> Option<&Take> {
-        let mut best: Option<&Take> = None;
-        for t in self.takes.iter().filter(|t| t.seconds() >= 0.5) {
-            if best.is_none_or(|b| t.seconds() >= b.seconds() * 0.98) {
-                best = Some(t);
+        self.best_index().map(|i| &self.takes[i])
+    }
+
+    fn best_index(&self) -> Option<usize> {
+        let mut best: Option<(usize, f64)> = None;
+        for (i, t) in self.takes.iter().enumerate() {
+            let secs = t.seconds();
+            if secs >= 0.5 && best.is_none_or(|(_, b)| secs >= b * 0.98) {
+                best = Some((i, secs));
             }
         }
-        best
+        best.map(|(i, _)| i)
     }
 
     pub fn total_seconds(&self) -> f64 {
@@ -379,5 +406,42 @@ mod tests {
         let best = rec.best_take().unwrap();
         assert!((best.seconds() - 8.0).abs() < 1e-9);
         assert!(std::ptr::eq(best, &rec.takes[1]));
+    }
+
+    #[test]
+    fn a_take_after_clear_keeps_all_its_audio() {
+        let (mut tx, mut rx) = channel(1000);
+        let mut rec = Recorder::default();
+        run(&mut tx, &mut rx, &mut rec, Some(0.0), 5000, 1.0);
+        run(&mut tx, &mut rx, &mut rec, None, 0, 0.0);
+        rec.clear();
+        assert!(rec.takes.is_empty() && !rec.is_open());
+        run(&mut tx, &mut rx, &mut rec, Some(0.0), 2000, 2.0);
+        run(&mut tx, &mut rx, &mut rec, None, 0, 0.0);
+        assert_eq!(rec.takes.len(), 1);
+        assert_eq!(rec.takes[0].samples, vec![2.0; 2000]);
+    }
+
+    /// A looping transport closes a take on every wrap. Memory must stay bounded, and the take
+    /// chosen must be the one that would be chosen had every pass been kept.
+    #[test]
+    fn looping_keeps_few_takes_and_the_same_best_one() {
+        let sr = 1000;
+        let (mut tx, mut rx) = channel(sr);
+        let mut rec = Recorder::default();
+        let mut all = Recorder::default();
+        // partial, near-equal, slowly shrinking, too short and longer passes
+        let passes = [300usize, 2000, 1980, 1945, 1910, 700, 100, 1900, 3000, 2950, 2000, 100, 200, 2900, 400];
+        for (i, &n) in passes.iter().cycle().take(200).enumerate() {
+            let v = i as f32;
+            run(&mut tx, &mut rx, &mut rec, Some(0.0), n, v);
+            all.takes.push(Take { song_start: 0.0, sr, tempo: 120.0, samples: vec![v; n] });
+            assert!(rec.takes.len() <= 3, "{} takes held after pass {i}", rec.takes.len());
+            assert_eq!(
+                rec.best_take().map(|t| (t.samples[0], t.samples.len())),
+                all.best_take().map(|t| (t.samples[0], t.samples.len())),
+                "pass {i}"
+            );
+        }
     }
 }

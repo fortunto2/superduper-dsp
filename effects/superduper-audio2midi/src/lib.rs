@@ -121,11 +121,22 @@ pub struct Inner {
 impl Inner {
     /// New transcription for the GUI, the state, the mailbox and the audio thread.
     pub fn publish(&self, rec: Option<Arc<Record>>, set: Arc<NoteSet>) {
+        self.publish_if(|| true, rec, set);
+    }
+
+    /// `publish` unless `still_wanted` says no; returns what it said. It is asked under the
+    /// `record` lock, so a Clear requested after the answer is published after this result.
+    pub fn publish_if(&self, still_wanted: impl FnOnce() -> bool, rec: Option<Arc<Record>>, set: Arc<NoteSet>) -> bool {
+        let mut record = self.record.lock();
+        if !still_wanted() {
+            return false;
+        }
         self.note_count.store(rec.as_ref().map_or(0, |r| r.notes.len() as u32), Ordering::Relaxed);
-        *self.record.lock() = rec;
+        *record = rec;
         let stale = self.pending.lock().replace(set);
         drop(stale);
         self.retired.lock().clear();
+        true
     }
 }
 

@@ -70,6 +70,8 @@ impl Worker {
             self.handled_clear = clear;
             self.rec = Recorder::default();
             self.rec.reset_counters();
+            // A repeat asked for before the Clear was about the audio just forgotten.
+            s.rerun.store(false, Ordering::Relaxed);
             s.publish(None, Arc::new(NoteSet::default()));
             *s.status.lock() = "cleared".into();
         }
@@ -105,15 +107,20 @@ impl Worker {
         // Keep the audio for a re-analysis with other settings: the next take replaces it.
         let settings = settings_from_params(|i| s.params[i].load(Ordering::Relaxed));
         let inner = Arc::clone(s);
+        let clears = self.handled_clear;
         let spawned = std::thread::Builder::new().name("sdsp-a2m-analyse".into()).spawn(move || {
             struct Done<'a>(&'a Inner);
             impl Drop for Done<'_> {
                 fn drop(&mut self) {
                     self.0.analysing.store(false, Ordering::Release);
+                    // Asked for meanwhile: also when this one failed or a Clear cancelled it.
+                    if self.0.rerun.swap(false, Ordering::Relaxed) {
+                        self.0.analyse_req.fetch_add(1, Ordering::Release);
+                    }
                 }
             }
             let _done = Done(&inner);
-            run_analysis(&inner, &take, settings);
+            run_analysis(&inner, &take, settings, clears);
         });
         if spawned.is_err() {
             s.analysing.store(false, Ordering::Release);
@@ -121,20 +128,23 @@ impl Worker {
     }
 }
 
-/// Transcribe one take and publish the result. Blocking; also used directly by tests.
-pub fn run_analysis(s: &Inner, take: &crate::capture::Take, settings: Settings) {
+/// Transcribe one take and publish the result. Blocking. `clears` is the count of Clear requests
+/// already carried out when the take was picked: a later one cancels the analysis and its result.
+fn run_analysis(s: &Inner, take: &crate::capture::Take, settings: Settings, clears: u32) {
+    let wanted = || s.clear_req.load(Ordering::Acquire) == clears;
+    let cancelled = || *s.status.lock() = "cleared".into();
     s.progress.store(0.0, Ordering::Relaxed);
     *s.status.lock() = format!("analysing {:.1} s…", take.seconds());
     let t0 = std::time::Instant::now();
     let result = Transcriber::new().and_then(|t| {
         t.transcribe(&take.samples, take.sr, &settings, |f| {
             s.progress.store(f, Ordering::Relaxed);
-            true
+            wanted()
         })
     });
     let analysis = match result {
-        Ok(Some(a)) => a,
-        Ok(None) => return,
+        Ok(Some(a)) if wanted() => a,
+        Ok(_) => return cancelled(),
         Err(e) => {
             slog!("analysis failed: {e}");
             *s.status.lock() = format!("analysis failed: {e}");
@@ -162,12 +172,11 @@ pub fn run_analysis(s: &Inner, take: &crate::capture::Take, settings: Settings) 
         Some(p) => format!("{n} notes in {:.1} s, saved {}", t0.elapsed().as_secs_f64(), p.display()),
         None => format!("{n} notes in {:.1} s (export failed)", t0.elapsed().as_secs_f64()),
     };
-    s.publish(Some(Arc::new(rec)), set);
+    if !s.publish_if(wanted, Some(Arc::new(rec)), set) {
+        return cancelled();
+    }
     *s.status.lock() = msg;
     ANALYSES_COMPLETED.fetch_add(1, Ordering::SeqCst);
-    if s.rerun.swap(false, Ordering::Relaxed) {
-        s.analyse_req.fetch_add(1, Ordering::Release);
-    }
 }
 
 fn export_record(s: &Inner, rec: &mut Record) {
@@ -184,5 +193,60 @@ fn export_record(s: &Inner, rec: &mut Record) {
     let json = mid.with_extension("json");
     if std::fs::write(&json, serde_json::to_vec_pretty(&rec.to_json()).unwrap_or_default()).is_ok() {
         rec.json_path = Some(json);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capture::Take;
+
+    fn tone(song_start: f64) -> Take {
+        let samples = (0..96_000).map(|i| (i as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin() * 0.5).collect();
+        Take { song_start, sr: 48_000, tempo: 120.0, samples }
+    }
+
+    /// Clear while an analysis runs: its notes must not come back when it finishes, and an
+    /// Analyse asked for after the Clear must still run.
+    #[test]
+    fn clear_during_an_analysis_sticks() {
+        let out_dir = std::env::temp_dir().join(format!("sdsp-a2m-clear-{}", std::process::id()));
+        let mut inner = crate::PluginShared::new().inner;
+        Arc::get_mut(&mut inner).expect("no other handle yet").out_dir = out_dir.clone();
+        let mut w = Worker::default();
+        let wait = |s: &Inner| {
+            let t0 = std::time::Instant::now();
+            while s.analysing.load(Ordering::Acquire) {
+                assert!(t0.elapsed().as_secs() < 120, "the analysis never ended");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+
+        w.rec.takes = vec![tone(10.0)];
+        crate::request_analyse(&inner);
+        w.step(&inner);
+        assert!(inner.analysing.load(Ordering::Acquire), "the analysis must be running for this test to mean anything");
+        crate::request_clear(&inner);
+        w.step(&inner);
+        wait(&inner);
+        assert!(inner.record.lock().is_none(), "the cleared notes came back");
+        assert_eq!(inner.note_count.load(Ordering::Relaxed), 0);
+        assert!(inner.pending.lock().as_ref().is_some_and(|set| set.ev.is_empty()), "the player got the cleared notes");
+
+        // cleared again mid-analysis, then new audio and a new request while the old one winds down
+        w.rec.takes = vec![tone(10.0)];
+        crate::request_analyse(&inner);
+        w.step(&inner);
+        crate::request_clear(&inner);
+        w.step(&inner);
+        w.rec.takes = vec![tone(50.0)];
+        crate::request_analyse(&inner);
+        let t0 = std::time::Instant::now();
+        while inner.record.lock().is_none() && t0.elapsed().as_secs() < 120 {
+            w.step(&inner);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(inner.record.lock().as_ref().map(|r| r.take_start), Some(50.0));
+        let _ = std::fs::remove_dir_all(&out_dir);
     }
 }

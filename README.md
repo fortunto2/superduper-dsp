@@ -324,7 +324,7 @@ cargo run --release -p sdsp-runner -- \
 
 ```
 sdk/                  — CLAP plumbing helpers (ParamDef, apply_param_events,
-                        emit_dirty_param_events, emit_gesture_events,
+                        emit_param_edits,
                         save/load_simple_state, output_slice, …)
 sdk-build/            — build.rs helper that injects SDSP_BUILD_NUM / DATE
 sdk-macros/           — proc-macro params!{} (M2)

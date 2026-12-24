@@ -21,19 +21,17 @@
 //! ```
 
 use atomic_float::AtomicF32;
-use clack_plugin::events::event_types::{ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent};
-use clack_plugin::events::Pckn;
 use clack_plugin::prelude::*;
 use clack_plugin::process::audio::PortPair;
-use clack_plugin::utils::{ClapId, Cookie};
 use std::sync::atomic::{AtomicBool, Ordering};
-use superduper_dsp_sdk::clap_helpers::{apply_param_events, split_io};
+use superduper_dsp_sdk::clap_helpers::{apply_param_events, emit_param_edits, split_io, ParamDef};
 
 use crate::gui::LiveScope;
 
 /// What the block runner needs from a plugin's shared state. Every plugin
 /// already has these fields under these names; `impl_shared_host!` wires them.
 pub trait SharedHost {
+    fn defs(&self) -> &'static [ParamDef];
     fn params(&self) -> &[AtomicF32];
     fn dirty_params(&self) -> &[AtomicBool];
     fn gesture_begin(&self) -> &[AtomicBool];
@@ -42,11 +40,13 @@ pub trait SharedHost {
     fn scope(&self) -> &LiveScope;
 }
 
-/// `impl SharedHost` for a struct with the conventional fields.
+/// `impl SharedHost` for a struct with the conventional fields, next to the
+/// plugin's `PARAMS` table.
 #[macro_export]
 macro_rules! impl_shared_host {
     ($ty:ty) => {
         impl $crate::effect::SharedHost for $ty {
+            fn defs(&self) -> &'static [::superduper_dsp_sdk::clap_helpers::ParamDef] { PARAMS }
             fn params(&self) -> &[::atomic_float::AtomicF32] { &self.params }
             fn dirty_params(&self) -> &[::std::sync::atomic::AtomicBool] { &self.dirty_params }
             fn gesture_begin(&self) -> &[::std::sync::atomic::AtomicBool] { &self.gesture_begin }
@@ -85,38 +85,8 @@ pub fn begin_events<S: SharedHost>(shared: &S, process: &Process, events: &mut E
     let guard = superduper_dsp_sdk::denormals::Guard::new();
     shared.scope().begin_block(process.transport);
     apply_param_events(shared.params(), events.input);
-    emit_edits(shared, events.output);
+    emit_param_edits(shared.defs(), shared.params(), shared.dirty_params(), shared.gesture_begin(), shared.gesture_end(), events.output);
     guard
-}
-
-/// What the user did in the window since the last block, to the host: per
-/// parameter gesture Begin, then Value, then End. A host in touch / latch mode
-/// records only inside a gesture, so a Value ahead of its Begin was lost.
-///
-/// The flags are read in the opposite order to the one a GUI edit raises them
-/// in (End last): an End seen here has its Value and Begin seen too.
-fn emit_edits<S: SharedHost>(shared: &S, output: &mut OutputEvents) {
-    let flags = shared.dirty_params().iter().zip(shared.gesture_begin()).zip(shared.gesture_end());
-    for (i, (value, ((dirty, begin), end))) in shared.params().iter().zip(flags).enumerate() {
-        let id = ClapId::new(i as u32);
-        let ended = end.swap(false, Ordering::AcqRel);
-        let moved = dirty.swap(false, Ordering::AcqRel);
-        let began = begin.swap(false, Ordering::AcqRel);
-        // A full host queue puts the flag back: the next block retries.
-        if began && output.try_push(ParamGestureBeginEvent::new(0, id)).is_err() {
-            begin.store(true, Ordering::Release);
-        }
-        if moved {
-            let note = Pckn::new(0u16, 0u16, 0u16, 0u32);
-            let ev = ParamValueEvent::new(0, id, note, value.load(Ordering::Relaxed) as f64, Cookie::empty());
-            if output.try_push(ev).is_err() {
-                dirty.store(true, Ordering::Release);
-            }
-        }
-        if ended && output.try_push(ParamGestureEndEvent::new(0, id)).is_err() {
-            end.store(true, Ordering::Release);
-        }
-    }
 }
 
 /// The audio half, every port pair. Denormals flushed for the block.
@@ -206,7 +176,15 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clack_plugin::events::io::EventBuffer;
+    use clack_plugin::events::event_types::{ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent};
+    use clack_plugin::events::io::{EventBuffer, OutputEventBuffer, TryPushError};
+    use clack_plugin::events::UnknownEvent;
+    use clack_plugin::utils::ClapId;
+
+    const PARAMS: &[ParamDef] = &[
+        ParamDef { id: 0, name: b"Mix", min: 0.0, max: 1.0, default: 0.5, unit: "" },
+        ParamDef { id: 1, name: b"Mode", min: 0.0, max: 3.0, default: 0.0, unit: "" },
+    ];
 
     struct Shared {
         params: [AtomicF32; 2],
@@ -218,18 +196,31 @@ mod tests {
     }
     crate::impl_shared_host!(Shared);
 
+    /// A host queue with room for so many events.
+    struct Queue(EventBuffer, usize);
+    impl OutputEventBuffer for Queue {
+        fn try_push(&mut self, event: &UnknownEvent) -> Result<(), TryPushError> {
+            self.1 = self.1.checked_sub(1).ok_or(TryPushError::new())?;
+            OutputEventBuffer::try_push(&mut self.0, event)
+        }
+    }
+
     /// One block's front half, as the host sees it.
     fn block(s: &Shared) -> Vec<String> {
-        let (input, mut out) = (EventBuffer::new(), EventBuffer::new());
+        block_with_room(s, usize::MAX)
+    }
+
+    fn block_with_room(s: &Shared, room: usize) -> Vec<String> {
+        let (input, mut out) = (EventBuffer::new(), Queue(EventBuffer::new(), room));
         let process = Process { transport: None, steady_time: None };
         {
-            let (input, mut output) = (input.as_input(), out.as_output());
+            let (input, mut output) = (input.as_input(), OutputEvents::from_buffer(&mut out));
             let mut events = Events { input: &input, output: &mut output };
             let _denormals = begin_events(s, &process, &mut events);
         }
         let id = |p: Option<ClapId>| p.map_or(u32::MAX, |i| i.get());
         // clack's `as_core_event` does not know the gesture events: ask by type.
-        out.iter()
+        out.0.iter()
             .map(|e| {
                 if let Some(b) = e.as_event::<ParamGestureBeginEvent>() {
                     format!("begin {}", id(b.param_id()))
@@ -244,16 +235,76 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn an_edit_reaches_the_host_as_begin_value_end() {
-        let s = Shared {
+    fn shared() -> Shared {
+        Shared {
             params: [AtomicF32::new(0.25), AtomicF32::new(0.5)],
             dirty_params: Default::default(),
             gesture_begin: Default::default(),
             gesture_end: Default::default(),
             bypass: AtomicBool::new(false),
             scope: LiveScope::new(64),
-        };
+        }
+    }
+
+    /// The window and the audio thread really run at once: whichever store of
+    /// an edit a block lands between, the host gets Begin, Value, End.
+    #[test]
+    fn a_click_during_a_block_is_still_a_whole_gesture() {
+        let s = shared();
+        let idle = || [&s.gesture_end[1], &s.dirty_params[1], &s.gesture_begin[1]].iter().all(|f| !f.load(Ordering::Acquire));
+        let done = AtomicBool::new(false);
+        const EDITS: usize = 100_000;
+        let heard = std::thread::scope(|t| {
+            let host = t.spawn(|| {
+                let mut heard = Vec::new();
+                while !done.load(Ordering::Acquire) { heard.extend(block(&s)); }
+                heard.extend(block(&s));
+                heard
+            });
+            let ctl = crate::ui_kit::Ctl::new(&s.params, PARAMS, &s.dirty_params, &s.gesture_begin, &s.gesture_end);
+            for i in 0..EDITS {
+                // Without the wait every edit would fall at the same point of a block.
+                for _ in 0..i * 7 % 512 { std::hint::spin_loop(); }
+                ctl.set(1, (i % 4) as f32);
+                while !idle() { std::hint::spin_loop(); }
+            }
+            done.store(true, Ordering::Release);
+            host.join().unwrap()
+        });
+        for (i, edit) in heard.chunks(3).enumerate() {
+            assert_eq!(edit, ["begin 1".to_string(), format!("1 = {}", i % 4), "end 1".to_string()], "edit {i}");
+        }
+        assert_eq!(heard.len(), 3 * EDITS);
+    }
+
+    /// A stored value the table does not allow (Compressor's Voice Duck keeps
+    /// SC HPF at 100 on a 0..=3 selector) is a different setting once a host
+    /// clamps it and plays it back.
+    #[test]
+    fn a_value_outside_its_range_never_reaches_the_host() {
+        let s = shared();
+        for bad in [100.0, -1.0, f32::NAN] {
+            crate::gui::recall_params(&s.params, &[0.75, bad], &s.dirty_params);
+            assert_eq!(block(&s), ["0 = 0.75"]);
+        }
+        crate::gui::recall_params(&s.params, &[1.0, 3.0], &s.dirty_params);
+        assert_eq!(block(&s), ["0 = 1", "1 = 3"], "the ends of the range are in it");
+    }
+
+    #[test]
+    fn a_full_queue_delays_the_rest_of_the_edits_in_order() {
+        let s = shared();
+        let ctl = crate::ui_kit::Ctl::new(&s.params, PARAMS, &s.dirty_params, &s.gesture_begin, &s.gesture_end);
+        ctl.set(0, 1.0);
+        ctl.set(1, 2.0);
+        assert_eq!(block_with_room(&s, 1), ["begin 0"]);
+        assert_eq!(block_with_room(&s, 3), ["0 = 1", "end 0", "begin 1"]);
+        assert_eq!(block(&s), ["1 = 2", "end 1"]);
+    }
+
+    #[test]
+    fn an_edit_reaches_the_host_as_begin_value_end() {
+        let s = shared();
         let raise = |f: &AtomicBool| f.store(true, Ordering::Relaxed);
         // A click on a choice raises all three within one block.
         raise(&s.dirty_params[1]);

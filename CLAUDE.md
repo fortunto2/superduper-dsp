@@ -546,7 +546,8 @@ in their display name. Released for macOS arm64 + Windows x64 via CI.
   host on the next `process()` block so REAPER / Bitwig / Studio One
   record them into FX automation lanes. Driven by a
   `dirty_params: [AtomicBool; PARAMS.len()]` array; GUI marks dirty,
-  audio thread flushes via `sdk::clap_helpers::emit_dirty_param_events`.
+  audio thread flushes via `sdk::clap_helpers::emit_param_edits`
+  (effects: inside `effect::begin_events`).
 - **CLAP state extension** — params + bypass round-trip through
   `Save FX chain preset…` and project save. Wave/Kubyz additionally
   persist their custom data (Wave: drawn frame_a curve; Kubyz: 16
@@ -563,10 +564,10 @@ in their display name. Released for macOS arm64 + Windows x64 via CI.
   on `drag_stopped` so DAWs in *touch* or *latch* automation modes
   see one continuous edit rather than disconnected automation points.
   Two parallel `[AtomicBool; PARAMS.len()]` arrays (`gesture_begin`,
-  `gesture_end`) wire GUI → audio thread; audio thread calls
-  `sdk::clap_helpers::emit_gesture_events` once per `process()` block,
-  ordered after `emit_dirty_param_events` so the host receives
-  `Begin → Value → End` for each drag.
+  `gesture_end`) wire GUI → audio thread; the same `emit_param_edits` sends
+  them, so the host receives `Begin → Value → End` per parameter. The GUI
+  raises the flags in that order (`Ctl::set` for a click), or a block that
+  lands between two stores sends a bare Value.
 - **Booleans → LED toggles, enums → radio rows** — boolean params
   (Plos On, Hum On, Ess Listen, Time Sync, …) render as `[●] ON` /
   `[ ] OFF` LED buttons. Enum-style params (Saturator Type, Compressor
@@ -1316,8 +1317,9 @@ the release workflow read the same row.
     — REAPER won't record into its FX envelope without explicit events
     coming back out of `process()`. Pattern: per-param `dirty: AtomicBool`
     raised by the GUI, audio thread runs
-    `emit_dirty_param_events(&shared.params, &shared.dirty_params,
-    events.output)` once at the top of every `process()`.
+    `emit_param_edits(PARAMS, …, events.output)` once at the top of every
+    `process()`. It withholds a value outside its range: a host clamps it,
+    and the clamped one played back is another setting.
 
 21b. **MIDI CC handlers must NOT raise the dirty bit.** Otherwise the
     plugin re-emits every incoming CC as a ParamValueEvent, REAPER

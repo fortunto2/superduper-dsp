@@ -165,7 +165,7 @@ pub fn learn_param_row(
         let slider_resp = ui.add(slider);
         if slider_resp.changed() {
             atom.store(value, Ordering::Relaxed);
-            dirty.store(true, Ordering::Relaxed);
+            dirty.store(true, Ordering::Release);
         }
         label_resp.union(slider_resp)
     });
@@ -235,16 +235,16 @@ pub fn learn_param_row_g(
         let slider_resp = ui.add(slider);
         if slider_resp.drag_started() {
             if let Some(b) = gesture.begin.get(param_idx) {
-                b.store(true, Ordering::Relaxed);
+                b.store(true, Ordering::Release);
             }
         }
         if slider_resp.changed() {
             atom.store(value, Ordering::Relaxed);
-            dirty.store(true, Ordering::Relaxed);
+            dirty.store(true, Ordering::Release);
         }
         if slider_resp.drag_stopped() {
             if let Some(e) = gesture.end.get(param_idx) {
-                e.store(true, Ordering::Relaxed);
+                e.store(true, Ordering::Release);
             }
         }
         label_resp.union(slider_resp)
@@ -926,7 +926,7 @@ pub fn recall_params(params: &[AtomicF32], values: &[f32], dirty: &[AtomicBool])
     for (i, (atom, v)) in params.iter().zip(values).enumerate() {
         atom.store(*v, Ordering::Relaxed);
         if let Some(d) = dirty.get(i) {
-            d.store(true, Ordering::Relaxed);
+            d.store(true, Ordering::Release);
         }
     }
 }
@@ -939,7 +939,7 @@ pub fn init_params(params: &[AtomicF32], defs: &[ParamDef], dirty: &[AtomicBool]
             atom.store(def.default as f32, Ordering::Relaxed);
         }
         if let Some(d) = dirty.get(i) {
-            d.store(true, Ordering::Relaxed);
+            d.store(true, Ordering::Release);
         }
     }
 }
@@ -987,7 +987,7 @@ pub fn dirty_param_row(
     param_row(ui, atom, def);
     let after = atom.load(Ordering::Relaxed);
     if (after - before).abs() > 1e-9 {
-        dirty.store(true, Ordering::Relaxed);
+        dirty.store(true, Ordering::Release);
     }
 }
 
@@ -1003,6 +1003,16 @@ pub fn dirty_param_row(
 pub struct GestureBridge<'a> {
     pub begin: &'a [AtomicBool],
     pub end: &'a [AtomicBool],
+}
+
+impl GestureBridge<'_> {
+    /// A discrete edit whose value is already stored: Begin, dirty, End, in
+    /// the order `emit_param_edits` relies on.
+    fn pulse(&self, dirty: &AtomicBool, i: usize) {
+        if let Some(b) = self.begin.get(i) { b.store(true, Ordering::Release); }
+        dirty.store(true, Ordering::Release);
+        if let Some(e) = self.end.get(i) { e.store(true, Ordering::Release); }
+    }
 }
 
 /// Same as `dirty_param_row` but also fires CLAP gesture begin/end events
@@ -1039,16 +1049,16 @@ pub fn dirty_param_row_g(
         let resp = ui.add(slider);
         if resp.drag_started() {
             if let Some(b) = gesture.begin.get(param_idx) {
-                b.store(true, Ordering::Relaxed);
+                b.store(true, Ordering::Release);
             }
         }
         if resp.changed() {
             atom.store(value, Ordering::Relaxed);
-            dirty.store(true, Ordering::Relaxed);
+            dirty.store(true, Ordering::Release);
         }
         if resp.drag_stopped() {
             if let Some(e) = gesture.end.get(param_idx) {
-                e.store(true, Ordering::Relaxed);
+                e.store(true, Ordering::Release);
             }
         }
     });
@@ -1087,7 +1097,7 @@ pub fn dirty_toggle_row(
     toggle_row(ui, atom, def);
     let after = atom.load(Ordering::Relaxed);
     if (after - before).abs() > 1e-9 {
-        dirty.store(true, Ordering::Relaxed);
+        dirty.store(true, Ordering::Release);
     }
 }
 
@@ -1103,15 +1113,9 @@ pub fn dirty_toggle_row_g(
     let resp = toggle_row(ui, atom, def);
     let after = atom.load(Ordering::Relaxed);
     if (after - before).abs() > 1e-9 {
-        dirty.store(true, Ordering::Relaxed);
         // Toggle is a discrete step — pulse begin+end on the same frame
         // so touch-automation latches close instantly.
-        if let Some(b) = gesture.begin.get(param_idx) {
-            b.store(true, Ordering::Relaxed);
-        }
-        if let Some(e) = gesture.end.get(param_idx) {
-            e.store(true, Ordering::Relaxed);
-        }
+        gesture.pulse(dirty, param_idx);
     }
     let _ = resp;
 }
@@ -1150,7 +1154,7 @@ pub fn dirty_choice_row(
     dirty: &AtomicBool,
 ) {
     if choice_row(ui, atom, def, options) {
-        dirty.store(true, Ordering::Relaxed);
+        dirty.store(true, Ordering::Release);
     }
 }
 
@@ -1164,13 +1168,7 @@ pub fn dirty_choice_row_g(
     param_idx: usize,
 ) {
     if choice_row(ui, atom, def, options) {
-        dirty.store(true, Ordering::Relaxed);
-        if let Some(b) = gesture.begin.get(param_idx) {
-            b.store(true, Ordering::Relaxed);
-        }
-        if let Some(e) = gesture.end.get(param_idx) {
-            e.store(true, Ordering::Relaxed);
-        }
+        gesture.pulse(dirty, param_idx);
     }
 }
 

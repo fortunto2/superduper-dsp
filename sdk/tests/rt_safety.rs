@@ -85,16 +85,17 @@ fn strip_comments(body: &str) -> String {
         .join("\n")
 }
 
-/// Reading `dirty_params` after `emit_dirty_param_events` has consumed them.
+/// Reading `dirty_params` after `emit_param_edits` (or `begin_events`, which
+/// calls it) has consumed them.
 ///
 /// This is the LinEQ bug, and it is invisible on inspection: both lines look
 /// correct, the emit is where every plugin puts it, and the check reads a field
 /// that exists. The plugin simply never notices host automation. Anything that
-/// needs "did a parameter move this block" should take it from
-/// `clap_helpers::begin_block`, which samples before clearing.
+/// needs "did a parameter move this block" compares value snapshots.
 #[test]
-fn nothing_reads_dirty_flags_after_emitting_them() {
+fn edits_leave_through_one_door_and_nothing_reads_the_flags_after() {
     let mut offenders = Vec::new();
+    let mut scanned = 0;
     for entry in std::fs::read_dir(effects_dir()).expect("effects/ exists") {
         let dir = entry.expect("readable entry").path();
         let lib = dir.join("src/lib.rs");
@@ -103,13 +104,27 @@ fn nothing_reads_dirty_flags_after_emitting_them() {
         }
         let crate_name = dir.file_name().unwrap().to_string_lossy().to_string();
         let src = std::fs::read_to_string(&lib).expect("readable lib.rs");
-        for (line, body) in process_bodies(&src) {
+        let calls = ["emit_param_edits(", "begin_events(", "stereo_block("];
+        let bodies = process_bodies(&src);
+        if src.contains("dirty_params") && !bodies.iter().any(|(_, b)| calls.iter().any(|c| strip_comments(b).contains(c))) {
+            offenders.push(format!("{crate_name}/src/lib.rs keeps dirty_params and process() never sends them"));
+        }
+        for (line, body) in bodies {
             let code = strip_comments(&body);
-            let Some(emit) = code.find("emit_dirty_param_events") else { continue };
+            // One door to the host: `emit_param_edits`, which the effects reach
+            // through `begin_events`. A hand-written loop gets the order of
+            // Begin, Value and End wrong (eight instruments did, 2026-12-25).
+            for own in ["ParamValueEvent::new(", "ParamGestureBeginEvent::new(", "ParamGestureEndEvent::new("] {
+                if code.contains(own) {
+                    offenders.push(format!("{crate_name}/src/lib.rs:{line} sends its own {own}..): use emit_param_edits"));
+                }
+            }
+            let Some(emit) = calls.iter().filter_map(|c| code.find(c)).min() else { continue };
+            scanned += 1;
             // Look for an actual READ of the flags — `dirty_params[i].load(..)`
             // or `dirty_params.iter()` — not merely the identifier appearing
             // again, which it does in the emit call's own argument list.
-            let after = &code[emit + "emit_dirty_param_events".len()..];
+            let after = &code[emit..];
             let reads_flags = after.split("dirty_params").skip(1).any(|tail| {
                 let head: String = tail.chars().take(60).collect();
                 head.contains(".load(") || head.contains(".iter()")
@@ -121,9 +136,10 @@ fn nothing_reads_dirty_flags_after_emitting_them() {
             }
         }
     }
+    assert!(scanned > 20, "expected every plugin to emit its edits, only saw {scanned}");
     assert!(
         offenders.is_empty(),
-        "dirty flags read after they are cleared:\n  {}\n\n         Use clap_helpers::begin_block and read its `changed` field instead.",
+        "edits sent past the shared emitter, or dirty flags read after it cleared them (compare a snapshot of the values instead):\n  {}",
         offenders.join("\n  ")
     );
 }

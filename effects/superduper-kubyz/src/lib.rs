@@ -24,10 +24,8 @@ pub use superduper_synth_core::kubyz::voice as voice;
 
 use atomic_float::AtomicF32;
 use clack_common::events::Match;
-use clack_common::events::Pckn;
-use clack_common::events::event_types::ParamValueEvent;
 use clack_common::events::spaces::CoreEventSpace;
-use clack_common::utils::{ClapId, Cookie};
+use clack_common::utils::ClapId;
 use clack_extensions::audio_ports::{
     AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts,
     PluginAudioPortsImpl,
@@ -894,21 +892,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // Flush any GUI-driven param changes into the host's output queue
         // FIRST so REAPER sees them at the start of this block and records
         // them into the automation lane.
-        for (i, flag) in self.shared.dirty_params.iter().enumerate() {
-            if flag.swap(false, Ordering::AcqRel) {
-                let value = self.shared.params[i].load(Ordering::Relaxed) as f64;
-                let ev = ParamValueEvent::new(
-                    0,
-                    ClapId::new(i as u32),
-                    Pckn::new(0u16, 0u16, 0u16, 0u32),
-                    value,
-                    Cookie::empty(),
-                );
-                let _ = events.output.try_push(&ev);
-            }
-        }
-        superduper_dsp_sdk::clap_helpers::emit_gesture_events(
-            &self.shared.gesture_begin, &self.shared.gesture_end, events.output);
+        superduper_dsp_sdk::clap_helpers::emit_param_edits(
+            PARAMS, &self.shared.params, &self.shared.dirty_params, &self.shared.gesture_begin, &self.shared.gesture_end, events.output);
         let bypassed = self.shared.bypass.load(Ordering::Relaxed);
 
         for mut port_pair in &mut audio {

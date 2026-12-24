@@ -190,7 +190,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 /// and, on Match, sets Pitch to the semitone interval (nearest octave) that
 /// moves it to the chosen target key.
 fn key_match_ui(ui: &mut egui::Ui, state: &GuiState) {
-    use std::sync::atomic::Ordering::Relaxed;
+    use std::sync::atomic::Ordering::{Relaxed, Release};
     let shared = &state.shared;
 
     ui.horizontal(|ui| {
@@ -206,7 +206,7 @@ fn key_match_ui(ui: &mut egui::Ui, state: &GuiState) {
             });
         if sel != cur {
             shared.params[P_TARGET_KEY].store(sel as f32, Relaxed);
-            shared.dirty_params[P_TARGET_KEY].store(true, Relaxed);
+            shared.dirty_params[P_TARGET_KEY].store(true, Release);
         }
 
         // Compute the suggested shift (detected → target, nearest octave).
@@ -225,12 +225,12 @@ fn key_match_ui(ui: &mut egui::Ui, state: &GuiState) {
             if let Some(iv) = suggestion {
                 let pitch = (iv as f32).clamp(-24.0, 24.0);
                 shared.params[P_PITCH].store(pitch, Relaxed);
-                shared.dirty_params[P_PITCH].store(true, Relaxed);
                 if let Some(b) = shared.gesture_begin.get(P_PITCH) {
-                    b.store(true, Relaxed);
+                    b.store(true, Release);
                 }
+                shared.dirty_params[P_PITCH].store(true, Release);
                 if let Some(e) = shared.gesture_end.get(P_PITCH) {
-                    e.store(true, Relaxed);
+                    e.store(true, Release);
                 }
             }
         }

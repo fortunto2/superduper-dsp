@@ -173,8 +173,6 @@ pub fn apply(shared: &crate::SharedParamsInner, preset: &Preset) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::Ordering::Relaxed;
-
     #[test]
     fn factory_presets_fit_the_table_and_reach_the_host() {
         let table: Vec<_> = super::PRESETS.iter().map(|p| (p.name, &p.values[..])).collect();
@@ -182,7 +180,7 @@ mod tests {
         sdsp_test_kit::params::check_presets("superduper-reverb", crate::PARAMS, &table, known, |i| {
             let s = crate::PluginShared::new().shared_handle();
             super::apply(&s, &super::PRESETS[i]);
-            s.params.iter().zip(&s.dirty_params).map(|(v, d)| (v.load(Relaxed), d.load(Relaxed))).collect()
+            sdsp_test_kit::params::heard_by_host(crate::PARAMS, &s.params, &s.dirty_params)
         });
     }
 }

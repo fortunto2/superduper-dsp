@@ -504,15 +504,20 @@ impl<'a> Ctl<'a> {
         self.params.get(i).map(|a| a.load(Ordering::Relaxed)).unwrap_or(0.0)
     }
 
-    /// Write a value the way a GUI edit must: store, dirty, and a begin+end
-    /// gesture pulse (a discrete step closes a touch latch at once).
+    /// A discrete edit (click, wheel step, reset): a whole gesture at once, in
+    /// the order `emit_param_edits` relies on.
     pub fn set(&self, i: usize, v: f32) {
+        flag(self.begin, i);
+        self.drag_to(i, v);
+        flag(self.end, i);
+    }
+
+    /// A value inside a gesture that is already open.
+    fn drag_to(&self, i: usize, v: f32) {
         if let Some(a) = self.params.get(i) {
             a.store(v, Ordering::Relaxed);
         }
         flag(self.dirty, i);
-        flag(self.begin, i);
-        flag(self.end, i);
     }
 
     fn text(&self, i: usize, v: f32) -> String {
@@ -584,8 +589,6 @@ impl<'a> Ctl<'a> {
             if scroll != 0.0 {
                 n = (n + scroll * 0.002).clamp(0.0, 1.0);
                 changed = true;
-                flag(self.begin, i);
-                flag(self.end, i);
             }
         }
         if resp.double_clicked() {
@@ -594,10 +597,7 @@ impl<'a> Ctl<'a> {
             self.set(i, v);
         } else if changed {
             v = from_norm(def, n);
-            if let Some(a) = self.params.get(i) {
-                a.store(v, Ordering::Relaxed);
-            }
-            flag(self.dirty, i);
+            if resp.dragged() || resp.drag_stopped() { self.drag_to(i, v) } else { self.set(i, v) }
         }
         if resp.drag_stopped() {
             flag(self.end, i);
@@ -732,14 +732,8 @@ impl<'a> Ctl<'a> {
                 flag(self.begin, i);
             }
             if r.changed() {
-                if let Some(a) = self.params.get(i) {
-                    a.store(from_norm(def, n), Ordering::Relaxed);
-                }
-                flag(self.dirty, i);
-                if !r.dragged() {
-                    flag(self.begin, i);
-                    flag(self.end, i);
-                }
+                let v = from_norm(def, n);
+                if r.dragged() || r.drag_stopped() { self.drag_to(i, v) } else { self.set(i, v) }
             }
             if r.drag_stopped() {
                 flag(self.end, i);
@@ -757,9 +751,10 @@ impl<'a> Ctl<'a> {
     }
 }
 
+/// `Release`: the audio thread that sees this flag sees every store before it.
 fn flag(flags: &[AtomicBool], i: usize) {
     if let Some(f) = flags.get(i) {
-        f.store(true, Ordering::Relaxed);
+        f.store(true, Ordering::Release);
     }
 }
 

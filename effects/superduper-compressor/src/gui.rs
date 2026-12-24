@@ -258,7 +258,7 @@ fn transfer_curve(ui: &mut egui::Ui, state: &GuiState, side: f32) {
 
     // Drag sideways = Threshold, one gesture per drag (lesson 21g).
     if resp.drag_started() {
-        sh.gesture_begin[P_THRESHOLD].store(true, Ordering::Relaxed);
+        sh.gesture_begin[P_THRESHOLD].store(true, Ordering::Release);
     }
     if resp.dragged() {
         let dx = resp.drag_delta().x;
@@ -266,11 +266,11 @@ fn transfer_curve(ui: &mut egui::Ui, state: &GuiState, side: f32) {
             let def = &PARAMS[P_THRESHOLD];
             let v = (th + dx * -DB_FLOOR / r.width()).clamp(def.min as f32, def.max as f32);
             sh.params[P_THRESHOLD].store(v, Ordering::Relaxed);
-            sh.dirty_params[P_THRESHOLD].store(true, Ordering::Relaxed);
+            sh.dirty_params[P_THRESHOLD].store(true, Ordering::Release);
         }
     }
     if resp.drag_stopped() {
-        sh.gesture_end[P_THRESHOLD].store(true, Ordering::Relaxed);
+        sh.gesture_end[P_THRESHOLD].store(true, Ordering::Release);
     }
 
     let grid = egui::Stroke::new(1.0_f32, t.lcd_dim);

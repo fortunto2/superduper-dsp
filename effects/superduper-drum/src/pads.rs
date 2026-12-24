@@ -325,7 +325,7 @@ pub fn assign_quiet(shared: &SharedParamsInner, pad: usize, idx: usize) {
 
 pub fn set_source(shared: &SharedParamsInner, pad: usize, value: u8) {
     shared.params[P_SRC0 + pad].store(value as f32, Ordering::Relaxed);
-    shared.dirty_params[P_SRC0 + pad].store(true, Ordering::Relaxed);
+    shared.dirty_params[P_SRC0 + pad].store(true, Ordering::Release);
 }
 
 /// Step through `pad`'s list (optionally only `positions`, a filtered view).

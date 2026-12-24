@@ -17,18 +17,18 @@ macro_rules! progress {
 /// A key can also be another track in the same config, written `track:<name>`.
 /// That is what makes ducking possible headlessly: the kick's finished render
 /// becomes the key that pulls the bass down, with no DAW routing involved.
-struct SidechainCache {
+pub(crate) struct SidechainCache {
     files: BTreeMap<String, Audio>,
     /// Tracks already rendered this run, by name, for `track:` keys.
     tracks: BTreeMap<String, Audio>,
 }
 
 impl SidechainCache {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self { files: BTreeMap::new(), tracks: BTreeMap::new() }
     }
     /// Publish a finished track so later tracks can key off it.
-    fn publish(&mut self, name: &str, audio: &Audio) {
+    pub(crate) fn publish(&mut self, name: &str, audio: &Audio) {
         self.tracks.insert(name.to_string(), audio.clone());
     }
     fn get(&mut self, path: &str, frames: usize, sr: f64) -> Result<&Audio, String> {
@@ -56,7 +56,7 @@ impl SidechainCache {
     }
 }
 
-fn run_chain(
+pub(crate) fn run_chain(
     label: &str,
     mut cur: Audio,
     stages: &[ResolvedStage],
@@ -93,6 +93,9 @@ fn run_chain(
                 warn_no_bpm(st.spec.key, name);
             }
         }
+        if st.spec.key == "morph" {
+            check_morph_target(st, sc.is_some())?;
+        }
         let io = StageIo { input: &cur, sidechain: sc.as_ref(), bpm };
         cur = (st.spec.render)(&st.params, &st.auto, io)?;
         let mut tag = format!("{label}{}. {}", i + 1, st.spec.key);
@@ -102,6 +105,20 @@ fn run_chain(
         if report { measure(&tag, &cur); }
     }
     Ok(cur)
+}
+
+/// Morph without a target timbre passes the voice through untouched, which reads as a finished render.
+fn check_morph_target(st: &ResolvedStage, keyed: bool) -> Result<(), String> {
+    let takes = |source: f64| ever(st.spec.params, "Source", &st.params, |id| st.points(id), |v| v.round() == source);
+    if takes(0.0) && !keyed {
+        return Err("morph: Source 0 takes its timbre from the sidechain and this stage has none; \
+                    set `sidechain`, or Source = 2 (the Kubyz model)".into());
+    }
+    if takes(1.0) {
+        return Err("morph: Source 1 is a timbre captured in the plugin window, and a render has none; \
+                    use Source 0 with a `sidechain`, or 2 (the Kubyz model)".into());
+    }
+    Ok(())
 }
 
 /// dB breakpoints → a per-sample linear gain curve. With no breakpoints this is

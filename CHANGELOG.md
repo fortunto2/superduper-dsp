@@ -31,3 +31,5 @@ differently than before.
   machine. Settings from the last edit in the plugin window (Tongue ST and others a preset does not write) used
   to leak in. Without a preset it still plays that last edit and prints a note.
   **Changes the sound of existing mixes** rendered where Kubyz had been edited.
+- `sdsp-chain`: `morph` with Source 0 (Sidechain) and no sidechain, or with Source 1 (Captured), is an error.
+  It passed the voice through dry and reported success.

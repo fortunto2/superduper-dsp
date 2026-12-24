@@ -518,3 +518,18 @@ fn a_kubyz_preset_does_not_depend_on_the_last_edit() {
     // The planted file is one the plugin reads: without a preset it does change the sound.
     assert!(play("kubyz-c", false, "") != play("kubyz-d", true, ""), "the planted last.json is not read");
 }
+
+#[test]
+fn a_morph_without_a_target_is_an_error() {
+    let morph = |stage: &str, sidechain: Option<&str>| {
+        let st = resolve_stage(&toml::from_str(&format!("plugin='morph'\n{stage}")).unwrap()).unwrap();
+        let mut keys = render::SidechainCache::new();
+        keys.publish("target", &tone(110.0, 0.4, 0.3));
+        render::run_chain("", tone(220.0, 0.4, 0.3), &[st], sidechain, &mut keys, None, false)
+    };
+    assert!(morph("params={Source=0}", None).err().expect("no sidechain, render passed").contains("sidechain"));
+    assert!(morph("automate={Source=[[0,2],[0.1,0]]}", None).is_err());
+    assert!(morph("params={Source=1}", Some("track:target")).err().expect("nothing captured, render passed").contains("captured"));
+    assert!(morph("params={Source=0}", Some("track:target")).is_ok());
+    assert!(morph("", None).is_ok(), "the model needs no key");
+}

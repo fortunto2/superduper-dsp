@@ -89,7 +89,8 @@ decodes its `Sample` slot headlessly.
 - **piano**: SuperDuper Piano, an SFZ multisample player (packs under `~/Music/SFZ`,
   Salamander Grand V3 by default). The pack loads inside activation, before the first
   block (~2 s for Salamander). No factory presets: `--presets piano` lists the packs,
-  `params = { Instrument = <index> }` picks one; `Hold = 1` latches the sustain pedal,
+  `params = { Instrument = <index> }` picks one (automated, it changes the pack at that block and cuts
+  the notes still held); `Hold = 1` latches the sustain pedal,
   `Release`, `Tone`, `Width`, `Vel Curve` shape it. Velocity is real dynamics (v100 vs v20
   ≈ 27 dB). Output defaults to −6 dB: raise `gain_db` in a mix.
 - **space** (effect): SuperDuper Space, a source placed in a room. `Distance` and `Spread`
@@ -120,8 +121,8 @@ The same goes for the TOML itself: an unknown key, or a key where nothing reads 
 on a WAV track, `[[stage]]` next to `[[track]]`), stops the render and is named.
 
 **Presets.** `preset = <index>` on a stage or on an instrument `[[track]]` recalls a factory preset
-(`--presets <plugin>` lists them); `params` win over it. The `Preset` *parameter* is only a label, so
-a stage that sets it is refused.
+(`--presets <plugin>` lists them); `params` win over it. An instrument track also takes the name:
+`params = { Preset = "Choir" }`. On a stage the `Preset` *parameter* is only a label, so a stage that sets it is refused.
 
 ## Single chain (simple case)
 
@@ -197,7 +198,7 @@ Stages that have no sidechain input just ignore it.
 Plugins with a sidechain input: `compressor`, `reverb`, `supermass`, `delay`,
 `formant` (its `Voice` input — this is what Follow mode tracks), `vocal` (read when `Ext Key = 1`),
 `tune` (`Target` = Sidechain follows its pitch), `vocoder` (the carrier), `morph` (the target timbre,
-`Source = 0`; without a key that is an error). Until the key first sounds, a keyed stage stays idle.
+`Source = 0`; without a key that is an error, and so is a `Source` ramp between 0 and 2: it passes 1, make it a step). Until the key first sounds, a keyed stage stays idle.
 
 ## Plugins
 

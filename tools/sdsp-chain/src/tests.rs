@@ -140,8 +140,14 @@ fn latency_is_read_with_the_stage_s_own_settings() {
 #[test]
 fn what_cannot_stay_aligned_or_clean_is_an_error() {
     let input = tone(440.0, 0.3, 0.5);
-    let moving = through("plugin='compressor'\nautomate={Lookahead=[[0,0],[0.4,15]]}", &input, None);
-    assert!(moving.err().expect("latency moved, render passed").contains("latency"));
+    // The second and third come back to where they began.
+    for curve in ["automate={Lookahead=[[0,0],[0.4,15]]}", "automate={Lookahead=[[0,0],[0.2,15],[0.4,0]]}",
+                  "params={OS=2}\nautomate={Ceiling=[[0,0],[0.2,-1],[0.4,0]]}"] {
+        let moving = through(&format!("plugin='compressor'\n{curve}"), &input, None);
+        assert!(moving.err().unwrap_or_else(|| panic!("{curve}: latency moved, render passed")).contains("latency"));
+    }
+    let still = through("plugin='compressor'\nautomate={Threshold=[[0,0],[0.4,-30]]}", &input, None);
+    assert!(still.is_ok(), "a curve that moves no latency was refused");
     let curve = through("plugin='lineq'\nautomate={Output=[[0,0],[0.4,-6]]}", &input, None);
     assert!(curve.err().expect("LinEq automated, render passed").contains("lineq"));
 }
@@ -157,41 +163,81 @@ fn scratch(name: &str) -> PathBuf {
 /// The sibling binary on `toml`, for what a test process cannot share: the
 /// environment (`cargo build -p sdsp-chain` first).
 fn run_binary(dir: &Path, toml: &str, env: &[(&str, &Path)]) -> Audio {
-    let bin = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("sdsp-chain");
-    assert!(bin.is_file(), "build the binary first: cargo build -p sdsp-chain ({})", bin.display());
-    std::fs::write(dir.join("chain.toml"), toml).unwrap();
-    let out = std::process::Command::new(bin).current_dir(dir)
-        // Another test may hold Kubyz's switch in this process while the child starts.
-        .env_remove("SUPERDUPER_KUBYZ_FACTORY").envs(env.iter().copied())
-        .args(["chain.toml", "unused.wav", "out.wav"]).output().unwrap();
+    let out = run_status(dir, toml, env);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     Audio::load(&dir.join("out.wav")).unwrap()
 }
 
-#[test]
-fn the_piano_plays_the_asked_pack_from_the_first_frame() {
-    let dir = scratch("packs");
-    // Pack 0 holds a 200 Hz tone, pack 1 a 1000 Hz one.
-    for (name, hz) in [("A", 200.0), ("B", 1000.0)] {
+fn run_status(dir: &Path, toml: &str, env: &[(&str, &Path)]) -> std::process::Output {
+    let bin = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("sdsp-chain");
+    assert!(bin.is_file(), "build the binary first: cargo build -p sdsp-chain ({})", bin.display());
+    std::fs::write(dir.join("chain.toml"), toml).unwrap();
+    std::process::Command::new(bin).current_dir(dir)
+        // Another test may hold Kubyz's switch in this process while the child starts.
+        .env_remove("SUPERDUPER_KUBYZ_FACTORY").envs(env.iter().copied())
+        .args(["chain.toml", "unused.wav", "out.wav"]).output().unwrap()
+}
+
+/// Two packs to point the piano at: 0 holds a 200 Hz tone; 1, the one a new Piano prefers, a 1000 Hz one.
+fn two_packs(name: &str) -> PathBuf {
+    let dir = scratch(name);
+    for (name, hz) in [("A", 200.0), ("SalamanderGrandPiano", 1000.0)] {
         std::fs::create_dir_all(dir.join(name)).unwrap();
         let a = tone(hz, 0.5, 1.0);
         write_stereo_f32_wav(&dir.join(name).join("s.wav"), &a.l, &a.r, SR as u32).unwrap();
-        std::fs::write(dir.join(name).join("t.sfz"), "<region> sample=s.wav lokey=0 hikey=127 pitch_keycenter=60\n").unwrap();
+        std::fs::write(dir.join(name).join(format!("{name}.sfz")), "<region> sample=s.wav lokey=0 hikey=127 pitch_keycenter=60\n").unwrap();
     }
-    let out = run_binary(&dir,
-        "[[track]]\ninstrument='piano'\nnotes=[[0.0, 0.5, 60, 100]]\nparams={Instrument=1}\n",
-        &[("SUPERDUPER_PIANO_ROOT", &dir)]);
-    // Zero crossings in the first 100 ms: 200 for 1 kHz, 40 for 200 Hz.
-    let start = &out.l[..4800];
-    let crossings = start.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count();
-    assert!((190..=210).contains(&crossings), "{crossings} zero crossings in 100 ms");
+    dir
+}
+
+/// The pitch of the 100 ms after `from` seconds, by its zero crossings.
+fn pitch(a: &Audio, from: f64) -> f64 {
+    let start = (from * SR) as usize;
+    a.l[start..start + 4800].windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count() as f64 * 5.0
+}
+
+#[test]
+fn the_piano_plays_the_asked_pack_from_the_first_frame() {
+    let dir = two_packs("packs");
+    // Without Instrument it is the plugin's own choice, Salamander; with it, that pack, 0 included.
+    for (params, hz) in [("params={Instrument=0}", 200.0), ("params={Instrument=1}", 1000.0), ("", 1000.0),
+                         ("params={Instrument=1}\nautomate={Instrument=[[0,0]]}", 200.0)] {
+        let out = run_binary(&dir, &format!("[[track]]\ninstrument='piano'\nnotes=[[0.0, 0.5, 60, 100]]\n{params}\n"),
+            &[("SUPERDUPER_PIANO_ROOT", &dir)]);
+        assert!((pitch(&out, 0.0) - hz).abs() < 50.0, "{params:?} played {} Hz", pitch(&out, 0.0));
+    }
+}
+
+#[test]
+fn an_automated_piano_pack_changes_at_its_block() {
+    let dir = two_packs("pack-curve");
+    let out = run_binary(&dir, "[[track]]\ninstrument='piano'\nnotes=[[0.0, 0.9, 60, 100], [0.6, 0.3, 62, 100]]\n\
+        automate={Instrument=[[0,0],[0.5,0],[0.5,1]]}\n", &[("SUPERDUPER_PIANO_ROOT", &dir)]);
+    assert!((pitch(&out, 0.0) - 200.0).abs() < 50.0, "opens at {} Hz", pitch(&out, 0.0));
+    // A new pack cuts the held note: the first block that starts after 0.5 s is silent, the one before is not.
+    let block = (0.5 * SR) as usize / BLOCK as usize * BLOCK as usize + BLOCK as usize;
+    let last = (0..(0.59 * SR) as usize).rfind(|&i| out.l[i].abs() > 1e-4).unwrap();
+    assert!((block - 16..block).contains(&last), "the old pack sounds until {last}, the curve moves at {block}");
+    // Key 62 is two semitones above the recorded 1000 Hz.
+    assert!((pitch(&out, 0.65) - 1122.0).abs() < 50.0, "then {} Hz", pitch(&out, 0.65));
+}
+
+#[test]
+fn a_piano_pack_that_is_not_there_is_an_error() {
+    let dir = two_packs("no-pack");
+    for (asked, missing) in [("params={Instrument=2}", "2"), ("automate={Instrument=[[0,0],[0.1,7]]}", "7")] {
+        let failed = run_status(&dir, &format!("[[track]]\ninstrument='piano'\nnotes=[[0.0, 0.2, 60]]\n{asked}\n"),
+            &[("SUPERDUPER_PIANO_ROOT", &dir)]);
+        let said = String::from_utf8_lossy(&failed.stderr).into_owned();
+        assert!(!failed.status.success() && said.contains(&format!("Instrument = {missing}")), "{asked}: {said}");
+    }
 }
 
 /// The piano plays its SFZ pack headlessly: activate() loads it before the first
 /// block. Skipped (with a line on stderr) where no pack is installed, as in CI.
 #[test]
 fn the_piano_plays_a4_at_440_and_velocity_is_dynamics() {
-    if piano_packs().is_empty() {
+    if piano::packs().is_empty() {
         eprintln!("skipped: no SFZ pack under ~/Music/SFZ");
         return;
     }
@@ -529,7 +575,13 @@ fn a_morph_without_a_target_is_an_error() {
     };
     assert!(morph("params={Source=0}", None).err().expect("no sidechain, render passed").contains("sidechain"));
     assert!(morph("automate={Source=[[0,2],[0.1,0]]}", None).is_err());
-    assert!(morph("params={Source=1}", Some("track:target")).err().expect("nothing captured, render passed").contains("captured"));
+    for captured in ["params={Source=1}", "automate={Source=[[0,2],[0.2,0]]}", "automate={Source=[[0,0],[0.2,2]]}"] {
+        let refused = morph(captured, Some("track:target")).err();
+        assert!(refused.unwrap_or_else(|| panic!("{captured}: nothing captured, render passed")).contains("captured"));
+    }
+    // A step passes no value between its ends, and a point after the end is never played.
+    assert!(morph("automate={Source=[[0,2],[0.1,2],[0.1,0]]}", Some("track:target")).is_ok());
+    assert!(morph("automate={Source=[[0,2],[5,2],[6,0]]}", None).is_ok());
     assert!(morph("params={Source=0}", Some("track:target")).is_ok());
     assert!(morph("", None).is_ok(), "the model needs no key");
 }
@@ -542,6 +594,20 @@ fn a_verify_usage_error_is_not_a_verdict() {
     assert_eq!(code(&["verify", "only-one.toml"]), Some(3));
     assert_eq!(code(&["verify", "a.toml", "b.toml", "--question", "taste"]), Some(3));
     assert_eq!(code(&["--params", "nosuch"]), Some(1));
+    assert!(verify::USAGE.contains("no verdict 3"), "the help leaves an exit code out");
+}
+
+#[test]
+fn an_instrument_preset_is_recalled_by_name_too() {
+    let play = |set: &str| {
+        let cfg: Config = toml::from_str(&format!("[[track]]\ninstrument='pad'\nnotes=[[0.0, 0.5, 57]]\n{set}")).unwrap();
+        render(&cfg, None, None).map(|a| a.l)
+    };
+    let name = superduper_pad::presets::PRESETS[3].name;
+    let named = play(&format!("params={{Preset='{name}'}}")).unwrap();
+    assert!(named == play("preset=3").unwrap(), "'{name}' is not preset 3");
+    assert!(named != play("preset=0").unwrap(), "preset 3 sounds like preset 0: the test proves nothing");
+    assert!(play("params={Preset='No Such Patch'}").unwrap_err().contains("No Such Patch"));
 }
 
 #[test]

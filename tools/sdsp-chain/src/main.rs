@@ -68,6 +68,7 @@ mod nelder_mead;
 mod opt;
 mod opt_dsp;
 mod opt_spec;
+mod piano;
 mod render;
 mod verify;
 mod verify_print;
@@ -124,17 +125,22 @@ const BLOCK: u32 = 256;
 // Host boilerplate
 // ===========================================================================
 
-struct TS {
-    /// Raised by `request_callback`, served by `on_audio_thread`.
-    wake: Arc<AtomicBool>,
+/// What a plugin has asked its host for.
+#[derive(Default)]
+struct Asked {
+    /// Its main-thread callback, served by `on_audio_thread`.
+    callback: AtomicBool,
+    /// A restart: its latency moved while it played, even if it has moved back.
+    restart: AtomicBool,
 }
+struct TS(Arc<Asked>);
 impl SharedHandler<'_> for TS {
-    /// Our plugins ask for a restart when their latency moves; `render_effect`
-    /// compares the latency itself after the last block.
-    fn request_restart(&self) {}
+    fn request_restart(&self) {
+        self.0.restart.store(true, Ordering::Release);
+    }
     fn request_process(&self) {}
     fn request_callback(&self) {
-        self.wake.store(true, Ordering::Release);
+        self.0.callback.store(true, Ordering::Release);
     }
 }
 impl HostLogImpl for TS {
@@ -265,14 +271,14 @@ struct PluginSpec {
 
 type Plugin = PluginInstance<TH>;
 
-/// A plugin and the flag it raises when it wants its main-thread callback.
-fn instantiate(entry: &PluginEntry, id: &CStr) -> Result<(Plugin, Arc<AtomicBool>), String> {
+/// A plugin and what it asks of its host.
+fn instantiate(entry: &PluginEntry, id: &CStr) -> Result<(Plugin, Arc<Asked>), String> {
     let host_info = HostInfo::new("sdsp-chain", "SuperDuperAI", "https://superduperai.co", "0.1").unwrap();
-    let wake = Arc::new(AtomicBool::new(false));
-    let shared = TS { wake: Arc::clone(&wake) };
+    let asked = Arc::new(Asked::default());
+    let shared = TS(Arc::clone(&asked));
     let plugin = Plugin::new(move |_| shared, |_| (), entry, id, &host_info)
         .map_err(|e| format!("{id:?}: instantiate: {e}"))?;
-    Ok((plugin, wake))
+    Ok((plugin, asked))
 }
 
 /// An instrument, from its factory state when it plays a preset. A new Kubyz
@@ -280,7 +286,7 @@ fn instantiate(entry: &PluginEntry, id: &CStr) -> Result<(Plugin, Arc<AtomicBool
 /// the same config sounded different on every machine.
 fn instantiate_instrument(
     entry: &PluginEntry, id: &CStr, motion: &InstrumentMotion,
-) -> Result<(Plugin, Arc<AtomicBool>), String> {
+) -> Result<(Plugin, Arc<Asked>), String> {
     const FACTORY: &str = "SUPERDUPER_KUBYZ_FACTORY";
     // The switch is the process's: one instrument opens at a time.
     static OPENING: Mutex<()> = Mutex::new(());
@@ -373,22 +379,22 @@ fn latency(plugin: &mut Plugin) -> usize {
 
 /// Run `work` on an audio thread while this one stays the plugin's main thread.
 /// `work` calls its argument between blocks: when the plugin has asked for its
-/// main-thread callback, the audio waits there until the callback has run, so
-/// the result never depends on how fast the machine is.
+/// main-thread callback, or `work` says it is due, the audio waits there until the
+/// callback has run. What a plugin does in it lands on the same sample on any machine.
 fn on_audio_thread<T: Send>(
-    plugin: &mut Plugin, wake: &AtomicBool, work: impl FnOnce(&dyn Fn()) -> T + Send,
+    plugin: &mut Plugin, asked: &Asked, work: impl FnOnce(&dyn Fn(bool)) -> T + Send,
 ) -> T {
-    let (ask, asked) = mpsc::channel::<()>();
+    let (ask, calls) = mpsc::channel::<()>();
     let (done, served) = mpsc::channel::<()>();
     std::thread::scope(|s| {
         let audio = s.spawn(move || {
-            work(&|| {
-                if wake.swap(false, Ordering::AcqRel) && ask.send(()).is_ok() {
+            work(&|due| {
+                if (asked.callback.swap(false, Ordering::AcqRel) || due) && ask.send(()).is_ok() {
                     let _ = served.recv();
                 }
             })
         });
-        for () in asked {
+        for () in calls {
             plugin.call_on_main_thread_callback();
             let _ = done.send(());
         }
@@ -424,7 +430,7 @@ fn stereo_ports() -> (AudioPorts, AudioPorts) {
 fn render_effect(
     entry: &PluginEntry, id: &CStr, defs: &[ParamDef], params: &ParamSet, auto: &AutoSet, io: StageIo<'_>,
 ) -> Result<Audio, String> {
-    let (mut plugin, wake) = instantiate(entry, id)?;
+    let (mut plugin, asked) = instantiate(entry, id)?;
     let moving = |t: f32| auto.iter().map(move |(id, points)| (*id, clamped(defs, *id, interp_at(points, t))));
     let mut opening = params.clone();
     opening.extend(moving(0.0));
@@ -450,7 +456,7 @@ fn render_effect(
         *first = 1e-9;
     }
     let mut out = Audio::silence(padded, sr);
-    let (stopped, mut out) = on_audio_thread(&mut plugin, &wake, move |serve_callback| {
+    let (stopped, mut out) = on_audio_thread(&mut plugin, &asked, move |serve_callback| {
         let mut proc = stopped.start_processing().expect("start_processing");
         let mut ports = stereo_ports();
         for start in (0..padded).step_by(block) {
@@ -469,15 +475,15 @@ fn render_effect(
             let mut bufs: Vec<_> = inputs.iter_mut()
                 .map(|a| [&mut a.l[start..end], &mut a.r[start..end]]).collect();
             run_block(&mut proc, &mut ports, &mut bufs, [&mut out.l[start..end], &mut out.r[start..end]], &events, io.bpm);
-            serve_callback();
+            serve_callback(false);
         }
         (proc.stop_processing(), out)
     });
-    let now = latency(&mut plugin);
+    let moved = asked.restart.load(Ordering::Acquire) || latency(&mut plugin) != lat;
     plugin.deactivate(stopped);
-    if now != lat {
+    if moved {
         return Err(format!(
-            "{id:?}: its latency moved from {lat} to {now} samples during the render, so the part would \
+            "{id:?}: its latency moved during the render (it began at {lat} samples), so the part would \
              slide against the rest of the mix. Set the parameter that moves it (compressor: Lookahead, \
              Ceiling, OS) once in `params` instead of automating it"
         ));
@@ -520,7 +526,7 @@ fn render_instrument(
     entry: &PluginEntry, id: &CStr, n_in: usize, params: &ParamSet, texts: &TextParams,
     motion: &InstrumentMotion, notes: &[NoteEv], frames: usize, sr: f64,
 ) -> Result<Audio, String> {
-    let (mut plugin, wake) = instantiate_instrument(entry, id, motion)?;
+    let (mut plugin, asked) = instantiate_instrument(entry, id, motion)?;
     let mut params = params.clone();
     params.extend(parse_texts(&mut plugin, id, texts)?);
     let block = BLOCK as usize;
@@ -535,23 +541,31 @@ fn render_instrument(
             .chain(params.iter().copied())
             .collect()
     };
+    // Piano hears of its next pack one block early: the callback between the two
+    // blocks loads it, so it plays from the block the curve names.
+    let is_pack = |d: &ParamDef| piano::is(id) && d.id == piano::INSTRUMENT;
     let curves = |blk: usize| motion.curves.iter()
-        .map(move |(d, points)| (d.id, interp_at(points, time(blk)).clamp(d.min, d.max)));
+        .map(move |(d, points)| (d.id, interp_at(points, time(blk + is_pack(d) as usize)).clamp(d.min, d.max)));
+    let pack = |blk: usize| motion.curves.iter().zip(curves(blk)).find(|((d, _), _)| is_pack(d)).map(|(_, (_, v))| v.round());
 
     // The preset first, so explicit params win.
     recall_preset(&mut plugin, id, motion, motion.index(0.0))?;
     let mut opening = settings(motion.index(0.0));
-    flush_params(&mut plugin, &opening.iter().copied().chain(curves(0)).collect());
+    let start: ParamSet = opening.iter().copied().chain(curves(0)).collect();
+    if piano::is(id) {
+        piano::open(&mut plugin, &start, motion)?;
+    }
+    flush_params(&mut plugin, &start);
     let mut stopped = activate(&mut plugin, id, sr)?;
 
     // Setup pass: one block carries every param, then the main-thread callback
     // finishes what the audio thread may not do itself (Drum's kit, Sampler's
     // file). The render pass sends the user params again.
     let silence = vec![[vec![0.0f32; block], vec![0.0f32; block]]; n_in];
-    stopped = on_audio_thread(&mut plugin, &wake, |_| {
+    stopped = on_audio_thread(&mut plugin, &asked, |_| {
         let mut proc = stopped.start_processing().expect("start_processing");
         let mut events = EventBuffer::new();
-        for (id, v) in params.iter() {
+        for (id, v) in &start {
             param_event(&mut events, *id, *v);
         }
         let mut input = silence.clone();
@@ -578,7 +592,7 @@ fn render_instrument(
             opening = settings(index);
         }
         let (opening, out) = (&opening, &mut out);
-        stopped = on_audio_thread(&mut plugin, &wake, |serve_callback| {
+        stopped = on_audio_thread(&mut plugin, &asked, |serve_callback| {
             let mut proc = stopped.start_processing().expect("start_processing");
             let mut ports = stereo_ports();
             for blk in first..limit {
@@ -596,7 +610,7 @@ fn render_instrument(
                 let mut input = silence.clone();
                 let mut bufs: Vec<_> = input.iter_mut().map(|[l, r]| [&mut l[..], &mut r[..]]).collect();
                 run_block(&mut proc, &mut ports, &mut bufs, [&mut out.l[start..end], &mut out.r[start..end]], &events, motion.bpm);
-                serve_callback();
+                serve_callback(blk > 0 && pack(blk) != pack(blk - 1));
             }
             proc.stop_processing()
         });
@@ -657,8 +671,6 @@ impl_instrument!(inst_drum,    superduper_drum::SuperDuperDrum,       "co.superd
 impl_instrument!(inst_sampler, superduper_sampler::SuperDuperSampler, "co.superduperai.sampler", "/sdsp-chain/ismp", 0);
 impl_instrument!(inst_ambient, superduper_ambient::SuperDuperAmbient, "co.superduperai.ambient", "/sdsp-chain/iamb", 0);
 // Wind declares one in-place stereo pair (Overlay mode reads it) — feed silence.
-// The piano loads its SFZ pack inside activate() (prepare_activation waits for
-// the loader), so the first rendered block already has the samples.
 impl_instrument!(inst_piano,   superduper_piano::SuperDuperPiano,     "co.superduperai.piano",   "/sdsp-chain/ipno", 0);
 impl_instrument!(inst_wind,    superduper_wind::SuperDuperWind,       "co.superduperai.wind",    "/sdsp-chain/iwnd", 1);
 
@@ -821,7 +833,7 @@ fn instruments() -> Vec<InstrumentSpec> {
         // default). No factory presets: `--presets piano` lists the packs, and
         // `params = { Instrument = <index> }` picks one.
         InstrumentSpec { key: "piano", params: superduper_piano::PARAMS,
-                         presets: piano_packs,
+                         presets: piano::packs,
                          render: inst_piano },
         // Wind is also a registry effect (Overlay mode); as an instrument it
         // plays its 8-voice poly engine.
@@ -829,14 +841,6 @@ fn instruments() -> Vec<InstrumentSpec> {
                          presets: || superduper_wind::presets::PRESETS.iter().map(|p| p.name).collect(),
                          render: inst_wind },
     ]
-}
-
-/// The SFZ packs the piano would see, in its own index order.
-fn piano_packs() -> Vec<&'static str> {
-    superduper_synth_core::sfz::load::scan_packs(&superduper_synth_core::sfz::load::default_pack_root())
-        .into_iter()
-        .map(|e| &*Box::leak(format!("{} / {}", e.pack, e.name).into_boxed_str()))
-        .collect()
 }
 
 /// resolve_param over a bare table (instruments aren't PluginSpecs).

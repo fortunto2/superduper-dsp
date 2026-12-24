@@ -9,11 +9,17 @@ differently than before.
   rendered flat), a compressor with its own Lookahead, Ceiling or OS stays aligned, smoothed knobs start at
   their value instead of gliding from the default, Piano plays the asked pack from the first note.
   **Changes the sound of existing mixes.**
-- `sdsp-chain`: automating LinEq, or a parameter that moves a plugin's latency, is an error.
+- `sdsp-chain`: automating LinEq, or a parameter that moves a plugin's latency, is an error, also when the curve
+  ends where it began.
+- `sdsp-chain`: `params = { Instrument = 0 }` on a `piano` track plays pack 0; it played Salamander wherever that
+  was. An index with no pack is an error, and an automated `Instrument` changes the pack at the block the curve
+  names, not when the disk is done. **Changes the sound of existing mixes** with these settings.
 - `sdsp-chain`: an unknown or misplaced key in the TOML is an error that names it (it was ignored). `[[stage]]`
   next to `[[track]]`, and `notes`, `preset`, `params`, `automate` or `duration_s` on a WAV track, are errors too.
 - `sdsp-chain`: `preset = <index>` works on an effect stage. `params = { Preset = N }` there never recalled
-  anything and is now an error that says so.
+  anything and is now an error that says so. `ui-gallery film` draws the stage's preset too.
+- `sdsp-chain`: `params = { Preset = "Choir" }` on an instrument track recalls that preset; it played the default
+  patch. An unknown name is an error. **Changes the sound of existing mixes** that carried a name.
 - `sdsp-chain`: `duck_db` is the depth of the duck in dB. It was used as a ratio, so a loud key ducked far
   deeper than asked (`duck_db = 5` under a kick at 0 dBFS took about 21 dB). Raise `duck_db` where the old
   depth was wanted. **Changes the sound of existing mixes.**
@@ -31,7 +37,8 @@ differently than before.
   machine. Settings from the last edit in the plugin window (Tongue ST and others a preset does not write) used
   to leak in. Without a preset it still plays that last edit and prints a note.
   **Changes the sound of existing mixes** rendered where Kubyz had been edited.
-- `sdsp-chain`: `morph` with Source 0 (Sidechain) and no sidechain, or with Source 1 (Captured), is an error.
+- `sdsp-chain`: `morph` with Source 0 (Sidechain) and no sidechain, or with Source 1 (Captured), is an error, also
+  where a ramp only passes through 1.
   It passed the voice through dry and reported success.
 - `sdsp-chain verify`: a usage error or an unreadable file exits 3. It exited 1, which means UNDO.
 - `sdsp-chain`: repeated notes on one key that touch or overlap all sound; the end of the first used to

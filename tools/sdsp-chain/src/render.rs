@@ -94,7 +94,7 @@ pub(crate) fn run_chain(
             }
         }
         if st.spec.key == "morph" {
-            check_morph_target(st, sc.is_some())?;
+            check_morph_target(st, sc.is_some(), &cur)?;
         }
         let io = StageIo { input: &cur, sidechain: sc.as_ref(), bpm };
         cur = (st.spec.render)(&st.params, &st.auto, io)?;
@@ -108,15 +108,24 @@ pub(crate) fn run_chain(
 }
 
 /// Morph without a target timbre passes the voice through untouched, which reads as a finished render.
-fn check_morph_target(st: &ResolvedStage, keyed: bool) -> Result<(), String> {
-    let takes = |source: f64| ever(st.spec.params, "Source", &st.params, |id| st.points(id), |v| v.round() == source);
+/// Source is a choice of three, so a curve is judged by every value the stage will be sent, one per
+/// block: a ramp from 2 to 0 stops at 1 on the way.
+fn check_morph_target(st: &ResolvedStage, keyed: bool, input: &Audio) -> Result<(), String> {
+    let id = superduper_morph::P_SOURCE as u32;
+    let blocks = (input.frames() + superduper_morph::engine::LATENCY).div_ceil(BLOCK as usize);
+    let played: Option<Vec<(f32, f64)>> = st.points(id).map(|points| (0..blocks).map(|b| {
+        let t = (b * BLOCK as usize) as f32 / input.sr as f32;
+        (t, clamped(st.spec.params, id, interp_at(points, t)))
+    }).collect());
+    let takes = |source: f64| ever(st.spec.params, "Source", &st.params, |_| played.as_deref(), |v| v.round() == source);
     if takes(0.0) && !keyed {
         return Err("morph: Source 0 takes its timbre from the sidechain and this stage has none; \
                     set `sidechain`, or Source = 2 (the Kubyz model)".into());
     }
     if takes(1.0) {
         return Err("morph: Source 1 is a timbre captured in the plugin window, and a render has none; \
-                    use Source 0 with a `sidechain`, or 2 (the Kubyz model)".into());
+                    use Source 0 with a `sidechain`, or 2 (the Kubyz model). A curve between 0 and 2 passes 1: \
+                    make it a step, two points at the same second".into());
     }
     Ok(())
 }
@@ -431,7 +440,15 @@ pub(crate) fn instrument_job(t: &TrackCfg, tname: &str, ikey: &String) -> Result
     let mut texts = TextParams::new();
     for (key, val) in t.params.iter() {
         if let Some(text) = val.as_str() {
-            texts.push((resolve_param_in(ikey, ispec.params, key)?, text.to_string()));
+            let id = ispec.param(key)?;
+            if ispec.param("Preset").ok() == Some(id) {
+                // A name for the recall, not for the label the plugin's parser would set.
+                let index = (ispec.presets)().iter().position(|n| n.eq_ignore_ascii_case(text.trim()));
+                let index = index.ok_or_else(|| format!("{ikey}: no preset called \"{text}\", see `--presets {ikey}`"))?;
+                params.push((id, index as f64));
+            } else {
+                texts.push((id, text.to_string()));
+            }
             continue;
         }
         let v = val

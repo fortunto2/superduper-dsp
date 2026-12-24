@@ -533,3 +533,13 @@ fn a_morph_without_a_target_is_an_error() {
     assert!(morph("params={Source=0}", Some("track:target")).is_ok());
     assert!(morph("", None).is_ok(), "the model needs no key");
 }
+
+#[test]
+fn a_verify_usage_error_is_not_a_verdict() {
+    let bin = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("sdsp-chain");
+    assert!(bin.is_file(), "build the binary first: cargo build -p sdsp-chain ({})", bin.display());
+    let code = |args: &[&str]| std::process::Command::new(&bin).args(args).output().unwrap().status.code();
+    assert_eq!(code(&["verify", "only-one.toml"]), Some(3));
+    assert_eq!(code(&["verify", "a.toml", "b.toml", "--question", "taste"]), Some(3));
+    assert_eq!(code(&["--params", "nosuch"]), Some(1));
+}

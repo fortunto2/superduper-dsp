@@ -33,3 +33,4 @@ differently than before.
   **Changes the sound of existing mixes** rendered where Kubyz had been edited.
 - `sdsp-chain`: `morph` with Source 0 (Sidechain) and no sidechain, or with Source 1 (Captured), is an error.
   It passed the voice through dry and reported success.
+- `sdsp-chain verify`: a usage error or an unreadable file exits 3. It exited 1, which means UNDO.

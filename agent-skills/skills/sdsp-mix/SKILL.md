@@ -608,7 +608,8 @@ section, gain-matched: `mixcheck.py mix.wav --start A --end B --ref ref.wav
 **Keeping a change honestly**: `references/verify.md` — `sdsp-chain verify
 before.toml after.toml --question masking` keeps a move only when the live bus
 and the offline render agree on it; one instrument is a reason to look, never
-to keep. **Searching for the numbers**: `references/optimize.md` —
+to keep. Its exit code is the answer: 0 KEEP, 1 UNDO, 2 UNKNOWN; 3 means it
+never got to one (a wrong flag, a missing file), so fix the call. **Searching for the numbers**: `references/optimize.md` —
 `sdsp-chain opt base.toml --vary "gtr.eq.Mid Gain:-12:0" --loss
 "ref:ref.wav,masking"` runs a bounded Nelder–Mead over a whitelist of chain
 params (0.14 s per evaluation, every step logged); the EQ step after register

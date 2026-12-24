@@ -12,6 +12,9 @@
 //! sdsp-chain --params <plugin>      # that plugin's parameter table
 //! ```
 //!
+//! Exit code: 0 done, 1 error. `verify` alone answers with it: 0 KEEP, 1 UNDO,
+//! 2 UNKNOWN, 3 no verdict (a usage error, a file it cannot read).
+//!
 //! # Single chain (the simple case)
 //! ```toml
 //! [[stage]]
@@ -1221,7 +1224,11 @@ fn measure(label: &str, a: &Audio) {
 pub fn cli() {
     if let Err(e) = real_main() {
         eprintln!("sdsp-chain: {e}");
-        std::process::exit(1);
+        // `verify` answers with its exit code (0 KEEP, 1 UNDO, 2 UNKNOWN): a
+        // question it could not take must not read as one of the answers.
+        let verify = std::env::args().nth(1).is_some_and(|a| a == "verify");
+        if verify { eprintln!("sdsp-chain verify: no verdict (exit 3)"); }
+        std::process::exit(if verify { 3 } else { 1 });
     }
 }
 

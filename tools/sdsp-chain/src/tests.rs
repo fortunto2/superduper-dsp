@@ -543,3 +543,29 @@ fn a_verify_usage_error_is_not_a_verdict() {
     assert_eq!(code(&["verify", "a.toml", "b.toml", "--question", "taste"]), Some(3));
     assert_eq!(code(&["--params", "nosuch"]), Some(1));
 }
+
+#[test]
+fn notes_that_meet_on_one_key_all_sound() {
+    let at = |s: f64| (s * SR).round() as usize;
+    let evs = |notes: &[(f64, f64)]| -> Vec<(usize, usize)> {
+        let notes: Vec<_> = notes.iter().map(|&(s, d)| (s, d, 45u16, 0.8)).collect();
+        render::note_events(&notes, at(20.0), SR).iter().map(|n| (n.on, n.off)).collect()
+    };
+    // 0.3 s notes at 100 BPM: start + duration lands a hair past the next start.
+    for i in 1..40 {
+        let (a, b) = (i as f64 * 0.3, (i + 1) as f64 * 0.3);
+        assert_eq!(evs(&[(a, 0.3), (b, 0.3)])[0].1, evs(&[(b, 0.3)])[0].0, "note {i} does not end where the next starts");
+    }
+    // Overlapping: one end, the latest.
+    assert_eq!(evs(&[(0.0, 3.0), (1.0, 0.5)]), [(0, usize::MAX), (at(1.0), at(3.0))]);
+    // And in the sound: the second note is there, after the first one's end time.
+    let play = |notes: &[(f64, f64)]| {
+        let notes: Vec<_> = notes.iter().map(|&(s, d)| (s, d, 45u16, 0.8)).collect();
+        let motion = InstrumentMotion { preset: vec![(0.0, 1.0)], last_index: 1, ..Default::default() };
+        let frames = at(3.0);
+        inst_pad(&vec![(5, 0.01), (8, 0.05)], &vec![], &motion, &render::note_events(&notes, frames, SR), frames, SR).unwrap()
+    };
+    let held = level(&play(&[(0.0, 2.8)]), 1.8, 2.6);
+    let overlapped = level(&play(&[(0.0, 1.2), (1.0, 1.8)]), 1.8, 2.6);
+    assert!((held - overlapped).abs() < 6.0, "held {held:.1} dB, after an overlap {overlapped:.1} dB");
+}

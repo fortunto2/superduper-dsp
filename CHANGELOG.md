@@ -34,3 +34,5 @@ differently than before.
 - `sdsp-chain`: `morph` with Source 0 (Sidechain) and no sidechain, or with Source 1 (Captured), is an error.
   It passed the voice through dry and reported success.
 - `sdsp-chain verify`: a usage error or an unreadable file exits 3. It exited 1, which means UNDO.
+- `sdsp-chain`: repeated notes on one key that touch or overlap all sound; the end of the first used to
+  silence the second. **Changes the sound of existing mixes** with such notes.

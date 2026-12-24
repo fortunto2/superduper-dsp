@@ -100,6 +100,7 @@ decodes its `Sample` slot headlessly.
   the (pack, path)-sorted position from the bank scan.
 - An all-instrument config has no WAV to take the rate from: `sample_rate =
   48000` at the top level (that is also the default).
+- Notes on one key may touch or overlap: each one starts, and the key is released at the latest end.
 - Track length = last note end (or `duration_s`), plus global `tail_s` for
   releases and reverb tails.
 

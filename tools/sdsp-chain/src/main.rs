@@ -615,7 +615,8 @@ fn push_notes(events: &mut EventBuffer, notes: &[NoteEv], start: usize, end: usi
             timed.push(((n.off - start) as u32, i, false));
         }
     }
-    timed.sort_by_key(|e| e.0);
+    // At one instant the ends come first, or a key's end would cut the note that follows it.
+    timed.sort_by_key(|e| (e.0, e.2));
     for (off, i, is_on) in timed {
         let pckn = Pckn::new(0u16, 0u16, notes[i].key, 0u32);
         if is_on {
@@ -975,7 +976,7 @@ fn parse_notes(raw: &[toml::Value], label: &str) -> Result<Vec<(f64, f64, u16, f
                 "track '{label}': notes[{i}] midi note {midi} must be an integer 0..127"
             ));
         }
-        if start < 0.0 || dur <= 0.0 {
+        if !(start >= 0.0 && dur > 0.0 && (start + dur).is_finite()) {
             return Err(format!(
                 "track '{label}': notes[{i}] needs start ≥ 0 and dur > 0 (got {start}, {dur})"
             ));

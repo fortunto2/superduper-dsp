@@ -526,6 +526,29 @@ fn needed_frames(t: &Track, sr: f64) -> usize {
     }
 }
 
+/// Notes in samples. A key has one note-off for all it holds, so notes that meet
+/// or overlap on one key share it: the last of them ends the key, and the ones
+/// before it have none (`usize::MAX`). A note that starts where another ends
+/// comes after that end, whichever way the two times round.
+pub(crate) fn note_events(notes: &[(f64, f64, u16, f64)], frames: usize, sr: f64) -> Vec<NoteEv> {
+    let last = frames.saturating_sub(1);
+    let at = |t: f64| (t * sr).round() as usize;
+    let mut evs: Vec<NoteEv> = notes.iter()
+        .map(|&(s, d, key, vel)| NoteEv { on: at(s), off: at(s + d).max(at(s) + 1).min(last), key, vel })
+        .collect();
+    evs.sort_by_key(|n| n.on);
+    let mut sounding: BTreeMap<u16, usize> = BTreeMap::new();
+    for i in 0..evs.len() {
+        if let Some(j) = sounding.insert(evs[i].key, i) {
+            if evs[j].off > evs[i].on {
+                evs[i].off = evs[i].off.max(evs[j].off);
+                evs[j].off = usize::MAX;
+            }
+        }
+    }
+    evs
+}
+
 /// Render every instrument track to `frames`, pad every WAV track to it.
 /// Returns the notes of each instrument track by index (library renders only).
 fn render_instruments(
@@ -537,16 +560,7 @@ fn render_instruments(
     let mut written_notes = BTreeMap::new();
     for (index, t) in tracks.iter_mut().enumerate() {
         if let Some(job) = t.instr.take() {
-            let evs: Vec<NoteEv> = job
-                .notes
-                .iter()
-                .map(|&(s, d, k, v)| NoteEv {
-                    on: (s * sr) as usize,
-                    off: (((s + d) * sr) as usize).min(frames.saturating_sub(1)),
-                    key: k,
-                    vel: v,
-                })
-                .collect();
+            let evs = note_events(&job.notes, frames, sr);
             progress!(report, "── {} ← {} ({} notes)", t.name, job.key, evs.len());
             t.audio = (job.render)(&job.params, &job.texts, &job.motion, &evs, frames, sr)?;
             if !report { written_notes.insert(index, job.notes); }

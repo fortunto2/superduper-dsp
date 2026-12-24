@@ -37,3 +37,4 @@ _work/
 tools/sdsp-mash/*.toml
 !tools/sdsp-mash/example.toml
 !tools/sdsp-mash/Cargo.toml
+.claude/scheduled_tasks.lock

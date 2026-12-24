@@ -426,8 +426,8 @@ pub(crate) fn instrument_job(t: &TrackCfg, tname: &str, ikey: &String) -> Result
         params.push((id, in_range(ikey, ispec.params, id, v)?));
     }
     let motion = InstrumentMotion::resolve(&ispec, t.preset, &mut params, &t.automate)?;
-    if ikey == "wave" && motion.preset.is_empty() {
-        eprintln!("  note: wave without a preset uses ~/.superduper-dsp/wave/last.json");
+    if ["wave", "kubyz"].contains(&ikey.as_str()) && motion.preset.is_empty() {
+        eprintln!("  note: {ikey} without a preset uses ~/.superduper-dsp/{ikey}/last.json");
     }
     Ok(InstrJob {
         key: ikey.clone(),

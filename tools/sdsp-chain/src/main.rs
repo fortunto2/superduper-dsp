@@ -79,7 +79,7 @@ use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 
 use clack_common::events::event_types::{NoteOffEvent, NoteOnEvent, ParamValueEvent, TransportEvent, TransportFlags};
 use clack_common::events::{EventFlags, EventHeader, Pckn};
@@ -267,6 +267,24 @@ fn instantiate(entry: &PluginEntry, id: &CStr) -> Result<(Plugin, Arc<AtomicBool
     let plugin = Plugin::new(move |_| shared, |_| (), entry, id, &host_info)
         .map_err(|e| format!("{id:?}: instantiate: {e}"))?;
     Ok((plugin, wake))
+}
+
+/// An instrument, from its factory state when it plays a preset. A new Kubyz
+/// opens with the user's last edit and its presets write only part of that, so
+/// the same config sounded different on every machine.
+fn instantiate_instrument(
+    entry: &PluginEntry, id: &CStr, motion: &InstrumentMotion,
+) -> Result<(Plugin, Arc<AtomicBool>), String> {
+    const FACTORY: &str = "SUPERDUPER_KUBYZ_FACTORY";
+    // The switch is the process's: one instrument opens at a time.
+    static OPENING: Mutex<()> = Mutex::new(());
+    let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+    let kubyz = id.to_bytes() == b"co.superduperai.kubyz";
+    let switch = kubyz && !motion.preset.is_empty() && std::env::var_os(FACTORY).is_none();
+    if switch { std::env::set_var(FACTORY, "1"); }
+    let opened = instantiate(entry, id);
+    if switch { std::env::remove_var(FACTORY); }
+    opened
 }
 
 fn param_event(events: &mut EventBuffer, id: u32, value: f64) {
@@ -496,7 +514,7 @@ fn render_instrument(
     entry: &PluginEntry, id: &CStr, n_in: usize, params: &ParamSet, texts: &TextParams,
     motion: &InstrumentMotion, notes: &[NoteEv], frames: usize, sr: f64,
 ) -> Result<Audio, String> {
-    let (mut plugin, wake) = instantiate(entry, id)?;
+    let (mut plugin, wake) = instantiate_instrument(entry, id, motion)?;
     let mut params = params.clone();
     params.extend(parse_texts(&mut plugin, id, texts)?);
     let block = BLOCK as usize;

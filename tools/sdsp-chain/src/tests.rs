@@ -160,7 +160,9 @@ fn run_binary(dir: &Path, toml: &str, env: &[(&str, &Path)]) -> Audio {
     let bin = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("sdsp-chain");
     assert!(bin.is_file(), "build the binary first: cargo build -p sdsp-chain ({})", bin.display());
     std::fs::write(dir.join("chain.toml"), toml).unwrap();
-    let out = std::process::Command::new(bin).current_dir(dir).envs(env.iter().copied())
+    let out = std::process::Command::new(bin).current_dir(dir)
+        // Another test may hold Kubyz's switch in this process while the child starts.
+        .env_remove("SUPERDUPER_KUBYZ_FACTORY").envs(env.iter().copied())
         .args(["chain.toml", "unused.wav", "out.wav"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     Audio::load(&dir.join("out.wav")).unwrap()
@@ -494,4 +496,25 @@ fn gain_points_play_in_time_order_however_they_are_written() {
     // The curve is an absolute level: gain_db is not added to it.
     let drop = level(&input, 1.95, 2.0) - level(&ordered, 1.95, 2.0);
     assert!(drop < 1.0, "the end of the curve sits {drop:.1} dB down");
+}
+
+#[test]
+fn a_kubyz_preset_does_not_depend_on_the_last_edit() {
+    let track = "[[track]]\ninstrument='kubyz'\nnotes=[[0.0, 0.8, 45, 100]]\n";
+    let play = |name: &str, last_edit: bool, preset: &str| {
+        let dir = scratch(name);
+        if last_edit {
+            // Tongue ST = 7, everything else as shipped.
+            let params: Vec<f64> = superduper_kubyz::PARAMS.iter()
+                .map(|d| if param_name(d) == "Tongue ST" { 7.0 } else { d.default }).collect();
+            let last = serde_json::json!({"version": 1, "name": "last", "params": params, "extra": {
+                "harmonics": vec![1.0; 16], "formant_bw": [100.0, 120.0, 150.0], "formant_gain": [1.0, 1.0, 1.0]}});
+            std::fs::create_dir_all(dir.join(".superduper-dsp/kubyz")).unwrap();
+            std::fs::write(dir.join(".superduper-dsp/kubyz/last.json"), last.to_string()).unwrap();
+        }
+        run_binary(&dir, &format!("{track}{preset}"), &[("HOME", &dir)]).l
+    };
+    assert!(play("kubyz-a", false, "preset=1\n") == play("kubyz-b", true, "preset=1\n"), "last.json leaked into preset 1");
+    // The planted file is one the plugin reads: without a preset it does change the sound.
+    assert!(play("kubyz-c", false, "") != play("kubyz-d", true, ""), "the planted last.json is not read");
 }

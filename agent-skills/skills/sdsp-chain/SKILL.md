@@ -78,7 +78,7 @@ decodes its `Sample` slot headlessly.
 - **Preset/sample recall is main-thread work**, so the render runs a setup
   dry run first (one block with the events + the main-thread callback), then the
   real run where user `params` are re-sent — params always override the preset.
-- **wave without `preset` plays `~/.superduper-dsp/wave/last.json`** — whatever
+- **wave and kubyz without `preset` play `~/.superduper-dsp/<key>/last.json`** — whatever
   was last edited in the GUI. Set `preset` for reproducible renders (the CLI
   prints a note when you don't).
 - **ambient ignores notes** (autonomous drone): set `duration_s` on the track.

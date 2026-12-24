@@ -27,3 +27,7 @@ differently than before.
 - `sdsp-chain`: `gain_automate` points may come in any order; out of order they played as one held value.
   A track with both `gain_db` and `gain_automate` prints a note that the curve is the whole level.
   **Changes the sound of existing mixes** with unordered points.
+- `sdsp-chain`: a `kubyz` track with a `preset` starts from the factory state, so it renders the same on every
+  machine. Settings from the last edit in the plugin window (Tongue ST and others a preset does not write) used
+  to leak in. Without a preset it still plays that last edit and prints a note.
+  **Changes the sound of existing mixes** rendered where Kubyz had been edited.

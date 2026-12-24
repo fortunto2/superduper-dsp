@@ -346,12 +346,15 @@ impl Evaluator {
 
     fn render_stems(&self, cfg: &Cfg) -> Result<BTreeMap<String, PathBuf>, String> {
         let mut out = BTreeMap::new();
-        for chunk in self.names.chunks(self.jobs.max(1)) {
+        let numbered: Vec<(usize, &String)> = self.names.iter().enumerate().collect();
+        for chunk in numbered.chunks(self.jobs.max(1)) {
             let results: Vec<Result<(String, PathBuf), String>> = std::thread::scope(|sc| {
                 let handles: Vec<_> = chunk
                     .iter()
-                    .map(|name| {
+                    .map(|&(i, name)| {
                         sc.spawn(move || {
+                            // The number keeps names apart that look alike in ASCII or on a
+                            // case-insensitive disk.
                             let safe: String = name
                                 .chars()
                                 .map(|c| {
@@ -365,8 +368,8 @@ impl Evaluator {
                             let wav = render(
                                 &self.chain,
                                 &stem_config(cfg, name),
-                                &self.work.join(format!("stem-{safe}.toml")),
-                                &self.work.join(format!("stem-{safe}.wav")),
+                                &self.work.join(format!("stem-{i}-{safe}.toml")),
+                                &self.work.join(format!("stem-{i}-{safe}.wav")),
                             )?;
                             Ok((name.clone(), wav))
                         })

@@ -275,6 +275,23 @@ fn stems_are_read_inside_the_span() {
 }
 
 #[test]
+fn names_that_differ_only_outside_ascii_are_separate_stems() {
+    let d = scratch("names");
+    write_wav(&d.join("low.wav"), &tone(300.0, 0.14));
+    write_wav(&d.join("high.wav"), &tone(3000.0, 0.14));
+    let mut cfg: toml::Value = toml::from_str(
+        "[[track]]\nname = \"бас\"\ninput = \"low.wav\"\ngain_db = 0.0\n\
+         [[track]]\nname = \"тон\"\ninput = \"high.wav\"\n",
+    )
+    .unwrap();
+    let mut ev = setup(&mut cfg, &d, &["бас.gain_db:-12:0"], "masking", None);
+    ev.measure(&[0.0]).unwrap();
+    let share = ev.last_masking[0].worst_share;
+    assert!(share < 0.2, "300 Hz against 3 kHz: {share}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn level_penalty_charges_a_fader_drop_past_2_db_but_not_a_narrow_bell() {
     // Five octaves of tone so the stem carries energy in five bus bands: a fader move drops all of them
     // (the median sees it), a Q 3 bell at 440 Hz drops one.

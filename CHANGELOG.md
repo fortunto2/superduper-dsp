@@ -21,3 +21,6 @@ differently than before.
   **Changes the sound of existing mixes.**
 - `sdsp-chain`: `bpm` at the top level sets the tempo that synced parameters follow (they always ran at
   120 BPM). A synced parameter without it still plays at 120 and prints a warning.
+- `sdsp-chain`: a parameter outside its range is clamped, as the warning always said; NaN and infinity are
+  errors. The raw value used to reach the plugin (limiter `Ceiling = 1` peaked at +1 dBFS).
+  **Changes the sound of existing mixes** that carried such a value.

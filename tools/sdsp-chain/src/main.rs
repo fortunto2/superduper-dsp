@@ -398,11 +398,12 @@ fn stereo_ports() -> (AudioPorts, AudioPorts) {
 
 /// One effect stage over its whole input.
 fn render_effect(
-    entry: &PluginEntry, id: &CStr, params: &ParamSet, auto: &AutoSet, io: StageIo<'_>,
+    entry: &PluginEntry, id: &CStr, defs: &[ParamDef], params: &ParamSet, auto: &AutoSet, io: StageIo<'_>,
 ) -> Result<Audio, String> {
     let (mut plugin, wake) = instantiate(entry, id)?;
+    let moving = |t: f32| auto.iter().map(move |(id, points)| (*id, clamped(defs, *id, interp_at(points, t))));
     let mut opening = params.clone();
-    opening.extend(auto.iter().map(|(id, points)| (*id, interp_at(points, 0.0))));
+    opening.extend(moving(0.0));
     flush_params(&mut plugin, &opening);
     let (sr, frames, block) = (io.input.sr, io.input.frames(), BLOCK as usize);
     let stopped = activate(&mut plugin, id, sr)?;
@@ -438,8 +439,8 @@ fn render_effect(
             if let Some(bpm) = io.bpm.filter(|_| start == 0) {
                 events.push(&tempo(bpm));
             }
-            for (id, points) in auto {
-                param_event(&mut events, *id, interp_at(points, start as f32 / sr as f32));
+            for (id, v) in moving(start as f32 / sr as f32) {
+                param_event(&mut events, id, v);
             }
             let mut bufs: Vec<_> = inputs.iter_mut()
                 .map(|a| [&mut a.l[start..end], &mut a.r[start..end]]).collect();
@@ -650,7 +651,7 @@ macro_rules! effect {
             render: |params, auto, io| {
                 let entry = PluginEntry::load_from_clack::<SinglePluginEntry<$krate::$ty>>(concat_cstr!("/sdsp-chain/" $key))
                     .expect("plugin entry");
-                render_effect(&entry, concat_cstr!("co.superduperai." $key), params, auto, io)
+                render_effect(&entry, concat_cstr!("co.superduperai." $key), $krate::PARAMS, params, auto, io)
             },
             sidechain: $sidechain,
         }
@@ -875,13 +876,16 @@ fn resolve_param(spec: &PluginSpec, key: &str) -> Result<u32, String> {
     ))
 }
 
-/// Warn when a value sits outside the parameter's declared range — the plugin
-/// will clamp it, and a silently clamped value looks like the config was ignored.
-fn check_range(label: &str, defs: &[ParamDef], id: u32, v: f64) {
+/// `v` held to the parameter's declared range, with a warning when that changes
+/// it: the plugins store what they are sent, so nobody else clamps it.
+fn in_range(label: &str, defs: &[ParamDef], id: u32, v: f64) -> Result<f64, String> {
+    if !v.is_finite() {
+        return Err(format!("{label}: parameter {id} is {v}, not a number it can hold"));
+    }
     if let Some(d) = defs.iter().find(|d| d.id == id) {
         if v < d.min || v > d.max {
             eprintln!(
-                "  warning: {}.{} = {v} is outside {}..{} and will be clamped",
+                "  warning: {}.{} = {v} is outside {}..{} and is clamped",
                 label,
                 param_name(d),
                 d.min,
@@ -889,6 +893,11 @@ fn check_range(label: &str, defs: &[ParamDef], id: u32, v: f64) {
             );
         }
     }
+    Ok(clamped(defs, id, v))
+}
+
+fn clamped(defs: &[ParamDef], id: u32, v: f64) -> f64 {
+    defs.iter().find(|d| d.id == id).map_or(v, |d| v.clamp(d.min, d.max))
 }
 
 /// Value of a breakpoint list at time `t` (seconds), linearly interpolated,
@@ -1105,7 +1114,12 @@ fn automation(label: &str, table: &toml::Table,
         let mut points = Vec::new();
         for item in list {
             let (t, v) = automation_point(label, key, item)?;
-            check_range(label, defs, id, v);
+            // The line between two points is clamped as it plays, so a ramp that
+            // overshoots reaches the limit where it would have crossed it.
+            in_range(label, defs, id, v)?;
+            if !t.is_finite() {
+                return Err(format!("{label}.automate.{key}: {t} is not a time"));
+            }
             points.push((t as f32, v));
         }
         points.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1120,8 +1134,8 @@ fn automation(label: &str, table: &toml::Table,
 fn preset_params(spec: &PluginSpec, index: f64) -> Result<ParamSet, String> {
     let values = (index >= 0.0 && index.fract() == 0.0).then(|| (spec.preset_values)(index as usize)).flatten()
         .ok_or_else(|| format!("{0}.preset = {index}: no such preset, see `--presets {0}`", spec.key))?;
-    Ok(spec.params.iter().zip(values).filter(|(d, _)| param_name(d) != "Preset")
-        .map(|(d, v)| (d.id, v as f64)).collect())
+    spec.params.iter().zip(values).filter(|(d, _)| param_name(d) != "Preset")
+        .map(|(d, v)| Ok((d.id, in_range(spec.key, spec.params, d.id, v as f64)?))).collect()
 }
 
 fn resolve_stage(cfg: &StageCfg) -> Result<ResolvedStage, String> {
@@ -1147,8 +1161,7 @@ fn resolve_stage(cfg: &StageCfg) -> Result<ResolvedStage, String> {
             .or_else(|| val.as_bool().map(|b| if b { 1.0 } else { 0.0 }))
             .ok_or_else(|| format!("{}.{key}: expected a number", cfg.plugin))?;
         let id = resolve_param(spec, key)?;
-        check_range(spec.key, spec.params, id, v);
-        params.push((id, v));
+        params.push((id, in_range(spec.key, spec.params, id, v)?));
     }
     let auto = automation(&cfg.plugin, &cfg.automate, spec.params, |k| resolve_param(spec, k))?;
     // Every move of its curve is a new FIR, swapped in with a step in the sound.

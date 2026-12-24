@@ -418,8 +418,7 @@ pub(crate) fn instrument_job(t: &TrackCfg, tname: &str, ikey: &String) -> Result
             .or_else(|| val.as_bool().map(|b| if b { 1.0 } else { 0.0 }))
             .ok_or_else(|| format!("{ikey}.{key}: expected a number"))?;
         let id = ispec.param(key)?;
-        check_range(ikey, ispec.params, id, v);
-        params.push((id, v));
+        params.push((id, in_range(ikey, ispec.params, id, v)?));
     }
     let motion = InstrumentMotion::resolve(&ispec, t.preset, &mut params, &t.automate)?;
     if ikey == "wave" && motion.preset.is_empty() {

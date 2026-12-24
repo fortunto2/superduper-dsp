@@ -459,3 +459,22 @@ fn a_synced_parameter_without_bpm_is_noticed() {
         assert!(tables_for(key).unwrap().0.iter().any(|d| param_name(d) == *name), "{key} has no {name}");
     }
 }
+
+#[test]
+fn a_value_out_of_range_is_held_to_the_range() {
+    let input = tone(1000.0, 0.9, 0.5);
+    let peak = |a: &Audio| a.l.iter().chain(&a.r).fold(0.0f32, |m, x| m.max(x.abs()));
+    for stage in ["plugin='limiter'\nparams={Input=12.0, Ceiling=3.0}",
+                  "plugin='limiter'\nparams={Input=12.0}\nautomate={Ceiling=[[0,3],[0.4,3]]}"] {
+        let out = through(stage, &input, None).unwrap();
+        assert!(peak(&out) <= 1.0, "{stage}: peak {}", peak(&out));
+    }
+    // A ramp past the limit meets it where it crosses it, not at its end.
+    let points = [(0.0, 0.0), (10.0, 2.0)];
+    assert_eq!(clamped(superduper_delay::PARAMS, 5, interp_at(&points, 7.5)), 1.0);
+    assert_eq!(clamped(superduper_delay::PARAMS, 5, interp_at(&points, 2.5)), 0.5);
+    for bad in ["plugin='eq'\nparams={HP=nan}", "plugin='eq'\nparams={HP=inf}",
+                "plugin='eq'\nautomate={HP=[[0,nan]]}", "plugin='eq'\nautomate={HP=[[nan,90]]}"] {
+        assert!(resolve_stage(&toml::from_str(bad).unwrap()).is_err(), "{bad} was accepted");
+    }
+}

@@ -168,7 +168,7 @@ params = { Input = 8.0, Ceiling = -1.0 }
 
 Track keys: `name`, `input`, `sidechain`, `gain_db`, `gain_automate`, `pan`, `mute`, `duck_from`, `duck_db`,
 `duck_release_ms`, `[[track.stage]]`; an instrument track has `instrument`, `preset`, `notes`, `params`, `automate`
-and `duration_s` instead of `input`.
+and `duration_s` instead of `input`. `gain_automate` is the track's whole level: `gain_db` is not added to it.
 
 ## Automation — parameters over time
 

@@ -24,3 +24,6 @@ differently than before.
 - `sdsp-chain`: a parameter outside its range is clamped, as the warning always said; NaN and infinity are
   errors. The raw value used to reach the plugin (limiter `Ceiling = 1` peaked at +1 dBFS).
   **Changes the sound of existing mixes** that carried such a value.
+- `sdsp-chain`: `gain_automate` points may come in any order; out of order they played as one held value.
+  A track with both `gain_db` and `gain_automate` prints a note that the curve is the whole level.
+  **Changes the sound of existing mixes** with unordered points.

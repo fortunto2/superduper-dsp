@@ -369,6 +369,11 @@ fn build_track(i: usize, t: &TrackCfg, cli_input: Option<&PathBuf>) -> Result<Tr
     if let Some(key) = &t.duck_from {
         stages.push(duck_stage(t, key)?);
     }
+    if t.gain_db.is_some() && !t.gain_automate.is_empty() {
+        eprintln!("  note: track '{tname}' sets gain_db and gain_automate; the curve is the level and gain_db is not added");
+    }
+    let mut gain_automate = t.gain_automate.clone();
+    gain_automate.sort_by(|a, b| a[0].total_cmp(&b[0]));
     Ok(Track {
         name: tname,
         audio,
@@ -377,7 +382,7 @@ fn build_track(i: usize, t: &TrackCfg, cli_input: Option<&PathBuf>) -> Result<Tr
         sidechain: t.sidechain.clone(),
         gain_db: t.gain_db.unwrap_or(0.0),
         pan: t.pan.unwrap_or(0.0) as f32,
-        gain_automate: t.gain_automate.clone(),
+        gain_automate,
         mute: t.mute,
     })
 }

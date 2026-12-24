@@ -478,3 +478,20 @@ fn a_value_out_of_range_is_held_to_the_range() {
         assert!(resolve_stage(&toml::from_str(bad).unwrap()).is_err(), "{bad} was accepted");
     }
 }
+
+#[test]
+fn gain_points_play_in_time_order_however_they_are_written() {
+    let dir = scratch("gain");
+    let input = tone(440.0, 0.5, 2.0);
+    write_stereo_f32_wav(&dir.join("in.wav"), &input.l, &input.r, SR as u32).unwrap();
+    let mix = |points: &str| {
+        let cfg: Config = toml::from_str(&format!(
+            "[[track]]\ninput='{}/in.wav'\ngain_db=-3.0\ngain_automate={points}\n", dir.display())).unwrap();
+        render(&cfg, None, None).unwrap()
+    };
+    let ordered = mix("[[0.0, -40.0], [1.0, -20.0], [2.0, 0.0]]");
+    assert!(ordered.l == mix("[[2.0, 0.0], [0.0, -40.0], [1.0, -20.0]]").l, "the order of the points changed the sound");
+    // The curve is an absolute level: gain_db is not added to it.
+    let drop = level(&input, 1.95, 2.0) - level(&ordered, 1.95, 2.0);
+    assert!(drop < 1.0, "the end of the curve sits {drop:.1} dB down");
+}

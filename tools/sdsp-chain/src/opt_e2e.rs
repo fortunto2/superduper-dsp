@@ -204,6 +204,30 @@ fn masking_share_falls_under_a_10_db_cut() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// Two tones 5 Hz apart, both loud: the pair that clashes in every frame where both play.
+fn clashing_pair(d: &Path, tracks: &str) -> toml::Value {
+    let amp = 10f64.powf(-20.0 / 20.0) * 2f64.sqrt();
+    write_wav(&d.join("a.wav"), &tone(300.0, amp));
+    write_wav(&d.join("b.wav"), &tone(305.0, amp));
+    toml::from_str(tracks).unwrap()
+}
+
+#[test]
+fn a_muted_track_is_not_a_stem() {
+    let d = scratch("muted");
+    let mut cfg = clashing_pair(
+        &d,
+        "[[track]]\nname = \"a\"\ninput = \"a.wav\"\ngain_db = 0.0\n\
+         [[track]]\nname = \"b\"\ninput = \"b.wav\"\nmute = true\n",
+    );
+    let mut ev = setup(&mut cfg, &d, &["a.gain_db:-12:0"], "masking,level", None);
+    let r = ev.measure(&[0.0]).unwrap();
+    assert_eq!(term(&r, "masking"), 0.0, "the mix does not play b");
+    let levels = r.1.levels.unwrap();
+    assert_eq!(levels.keys().collect::<Vec<_>>(), ["a"]);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[test]
 fn level_penalty_charges_a_fader_drop_past_2_db_but_not_a_narrow_bell() {
     // Five octaves of tone so the stem carries energy in five bus bands: a fader move drops all of them

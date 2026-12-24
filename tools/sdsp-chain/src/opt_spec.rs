@@ -152,13 +152,18 @@ pub fn param_table<'a>(
 // Whitelist: which (track, stage, param) may move, and between what
 // ---------------------------------------------------------------------------
 
-fn tracks_of(cfg: &Value) -> Vec<&Table> {
+pub fn tracks_of(cfg: &Value) -> Vec<&Table> {
     cfg.get("track")
         .and_then(|t| t.as_array())
         .into_iter()
         .flatten()
         .filter_map(|t| t.as_table())
         .collect()
+}
+
+/// `mute = true` in the config: the track renders as a key and is not heard.
+pub fn is_muted(track: &Table) -> bool {
+    track.get("mute").and_then(|m| m.as_bool()) == Some(true)
 }
 
 /// The table a target writes into: a track (for gain_db/pan) or one of its stages.

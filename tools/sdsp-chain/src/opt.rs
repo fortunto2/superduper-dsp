@@ -19,7 +19,8 @@ use crate::check::{self, BANDS};
 use crate::nelder_mead::{self, Settings};
 use crate::opt_dsp::{self as dsp, MaskRow, HOP, LEVEL_FREE_DB, N_FFT};
 use crate::opt_spec::{
-    absolutise, apply_values, param_table_cache, parse_loss, parse_vary, stem_config, Target, Terms,
+    absolutise, apply_values, is_muted, param_table_cache, parse_loss, parse_vary, stem_config,
+    tracks_of, Target, Terms,
 };
 
 pub const USAGE: &str = "Usage: sdsp-chain opt <base.toml> --vary \"track.stage.param:lo:hi\" [...] --loss \"ref:ref.wav,masking,loudness,level\"
@@ -239,6 +240,7 @@ pub struct Evaluator {
     targets: Vec<Target>,
     terms: Vec<(String, f64)>,
     cfg: Cfg,
+    /// The audible tracks: a muted one plays in the mix only as a key, so it is no stem.
     names: Vec<String>,
     work: PathBuf,
     span: Span,
@@ -267,11 +269,8 @@ pub struct EvalSetup<'a> {
 impl Evaluator {
     pub fn new(s: EvalSetup) -> Result<Self, String> {
         let cfg = absolutise(s.cfg, s.base_dir);
-        let names: Vec<String> = cfg
-            .get("track")
-            .and_then(|t| t.as_array())
-            .into_iter()
-            .flatten()
+        let names: Vec<String> = tracks_of(&cfg)
+            .iter()
             .map(|t| {
                 t.get("name")
                     .and_then(|n| n.as_str())
@@ -285,6 +284,12 @@ impl Evaluator {
         if uniq.len() != names.len() || names.iter().any(|n| n.is_empty()) {
             return Err("every [[track]] needs a unique `name` for stems to be addressable".into());
         }
+        let names: Vec<String> = tracks_of(&cfg)
+            .iter()
+            .zip(names)
+            .filter(|(t, _)| !is_muted(t))
+            .map(|(_, n)| n)
+            .collect();
         let work = s
             .work
             .map(Path::to_path_buf)

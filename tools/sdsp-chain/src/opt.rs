@@ -22,6 +22,7 @@ use crate::opt_spec::{
     absolutise, apply_values, is_muted, param_table_cache, parse_loss, parse_vary, stem_config,
     tracks_of, Target, Terms,
 };
+use crate::render::{extent, Extent};
 
 pub const USAGE: &str = "Usage: sdsp-chain opt <base.toml> --vary \"track.stage.param:lo:hi\" [...] --loss \"ref:ref.wav,masking,loudness,level\"
                        [--iters 60] [--step 0.25] [--out best.toml] [--resume] [--span A:B] [--ref-span A:B]
@@ -139,10 +140,13 @@ fn cut(l: &[f64], r: &[f64], sr: f64, span: Span) -> Result<(Vec<f64>, Vec<f64>)
     };
     let i0 = (a * sr) as usize;
     let i1 = b.map_or(l.len(), |b| (b * sr) as usize);
-    if i1 <= i0 || i0 >= l.len() {
+    let seconds = l.len() as f64 / sr;
+    if i0 >= l.len() {
+        return Err(format!("span: {seconds:.1} s of audio never reaches {a} s"));
+    }
+    if i1 <= i0 {
         return Err(format!(
-            "empty section {a}..{b:?} s (file is {:.1} s)",
-            l.len() as f64 / sr
+            "empty section {a}..{b:?} s (file is {seconds:.1} s)"
         ));
     }
     Ok((
@@ -242,8 +246,8 @@ pub struct Evaluator {
     cfg: Cfg,
     /// The audible tracks: a muted one plays in the mix only as a key, so it is no stem.
     names: Vec<String>,
-    /// The mix's rate, set by its first WAV; None for a mix of instruments only.
-    rate: Option<f64>,
+    /// The rate and length every stem renders at; None when no term reads stems.
+    mix: Option<Extent>,
     work: PathBuf,
     span: Span,
     ref_bands: Option<Vec<f64>>,
@@ -315,11 +319,12 @@ impl Evaluator {
         let jobs = std::thread::available_parallelism()
             .map_or(2, |n| n.get())
             .min(8);
-        let rate = tracks_of(&cfg)
+        // Only faders and effect parameters vary, so the base's extent holds for every candidate.
+        let mix = s
+            .terms
             .iter()
-            .find_map(|t| t.get("input")?.as_str())
-            .filter(|_| s.terms.iter().any(|(k, _)| k == "masking" || k == "level"))
-            .map(|p| read_wav(Path::new(p)).map(|a| a.sr))
+            .any(|(k, _)| k == "masking" || k == "level")
+            .then(|| extent(&cfg.clone().try_into().map_err(|e| format!("{e}"))?))
             .transpose()?;
         let mut ev = Evaluator {
             chain: s.chain.to_path_buf(),
@@ -327,7 +332,7 @@ impl Evaluator {
             terms: s.terms,
             cfg,
             names,
-            rate,
+            mix,
             work,
             span: s.span,
             ref_bands,
@@ -355,6 +360,7 @@ impl Evaluator {
 
     fn render_stems(&self, cfg: &Cfg) -> Result<BTreeMap<String, PathBuf>, String> {
         let mut out = BTreeMap::new();
+        let mix = self.mix.as_ref().ok_or("stems: the mix was not sized")?;
         let numbered: Vec<(usize, &String)> = self.names.iter().enumerate().collect();
         for chunk in numbered.chunks(self.jobs.max(1)) {
             let results: Vec<Result<(String, PathBuf), String>> = std::thread::scope(|sc| {
@@ -376,7 +382,7 @@ impl Evaluator {
                                 .collect();
                             let wav = render(
                                 &self.chain,
-                                &stem_config(cfg, name, self.rate),
+                                &stem_config(cfg, name, mix),
                                 &self.work.join(format!("stem-{i}-{safe}.toml")),
                                 &self.work.join(format!("stem-{i}-{safe}.wav")),
                             )?;
@@ -400,28 +406,16 @@ impl Evaluator {
         Ok(out)
     }
 
-    /// The rendered stems, cut to --span like the mix. A part that ends before the span is silent in it.
+    /// The rendered stems, as long as the mix and cut to --span like it.
     fn stems(&self, cfg: &Cfg) -> Result<BTreeMap<String, check::Audio>, String> {
-        let mut stems: BTreeMap<String, check::Audio> = self
-            .render_stems(cfg)?
+        self.render_stems(cfg)?
             .into_iter()
-            .map(|(n, p)| Ok((n, read_wav(&p)?)))
-            .collect::<Result<_, String>>()?;
-        let Some((start, _)) = self.span else {
-            return Ok(stems);
-        };
-        let plays = |a: &check::Audio| ((start * a.sr) as usize) < a.l.len();
-        if !stems.values().any(plays) {
-            return Err(format!("--span: no audible track reaches {start} s"));
-        }
-        for a in stems.values_mut() {
-            (a.l, a.r) = if plays(a) {
-                cut(&a.l, &a.r, a.sr, self.span)?
-            } else {
-                (vec![], vec![])
-            };
-        }
-        Ok(stems)
+            .map(|(n, p)| {
+                let mut a = read_wav(&p)?;
+                (a.l, a.r) = cut(&a.l, &a.r, a.sr, self.span)?;
+                Ok((n, a))
+            })
+            .collect()
     }
 
     fn stem_levels(&self, cfg: &Cfg) -> Result<BTreeMap<String, Vec<f64>>, String> {

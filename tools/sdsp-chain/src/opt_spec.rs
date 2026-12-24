@@ -7,6 +7,8 @@ use std::process::Command;
 
 use toml::{Table, Value};
 
+use crate::render::Extent;
+
 #[derive(Clone, Default)]
 pub struct Terms {
     pub vals: Vec<(&'static str, f64)>,
@@ -488,9 +490,9 @@ fn keys_of(tr: &Table, cfg: &Value) -> Vec<String> {
     refs
 }
 
-/// One track alone, pre-master: the tracks it keys off stay as muted keys. `rate` is the mix's own: an
-/// instrument has none, and alone it would render at the default instead.
-pub fn stem_config(cfg: &Value, name: &str, rate: Option<f64>) -> Value {
+/// One track alone, pre-master: the tracks it keys off stay as muted keys. It renders at the mix's rate and
+/// to the mix's length, so what rings on after its last sample or note is in the stem as it is in the mix.
+pub(crate) fn stem_config(cfg: &Value, name: &str, mix: &Extent) -> Value {
     let by: BTreeMap<String, &Table> = tracks_of(cfg)
         .into_iter()
         .filter_map(|t| Some((t.get("name")?.as_str()?.to_string(), t)))
@@ -512,9 +514,11 @@ pub fn stem_config(cfg: &Value, name: &str, rate: Option<f64>) -> Value {
     {
         out.insert(k.clone(), v.clone());
     }
-    if let Some(sr) = rate {
-        out.insert("sample_rate".into(), Value::Float(sr));
-    }
+    let own = keep.iter().filter_map(|k| mix.tracks.get(k)).max();
+    let rest = mix.frames.saturating_sub(own.copied().unwrap_or(0));
+    out.insert("sample_rate".into(), Value::Float(mix.sr));
+    // Half a frame over: the renderer rounds the tail down.
+    out.insert("tail_s".into(), Value::Float((rest as f64 + 0.5) / mix.sr));
     let mut tracks = vec![];
     for t in tracks_of(cfg) {
         let tn = t.get("name").and_then(|n| n.as_str()).unwrap_or("");
@@ -656,7 +660,14 @@ mod tests {
 
     #[test]
     fn a_stem_keeps_the_track_and_mutes_the_tracks_it_ducks_from() {
-        let s = stem_config(&cfg(), "bass", None);
+        let mix = Extent {
+            sr: 44_100.0,
+            frames: 1000,
+            tracks: [("gtr", 900), ("kick", 300), ("bass", 200)]
+                .map(|(n, f)| (n.to_string(), f))
+                .into(),
+        };
+        let s = stem_config(&cfg(), "bass", &mix);
         let names: Vec<(&str, bool)> = s["track"]
             .as_array()
             .unwrap()
@@ -665,6 +676,12 @@ mod tests {
             .collect();
         assert_eq!(names, vec![("kick", true), ("bass", false)]);
         assert!(s.get("master").is_none() && s.get("out").is_none());
+        let tail = (s["tail_s"].as_float().unwrap() * 44_100.0) as usize;
+        assert_eq!(
+            300 + tail,
+            1000,
+            "the kick is the longest track in the stem"
+        );
     }
 
     #[test]

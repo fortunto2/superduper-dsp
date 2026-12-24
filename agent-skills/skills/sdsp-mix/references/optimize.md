@@ -43,8 +43,8 @@ share of frames where both are > −50 dB and within 6 dB (the rule in
 `level` charges a stem whose broadband level (median over the bus bands that
 carry energy) drops more than 2 dB against the base: a fader or wide shelf
 pays, a narrow bell does not, so a part cannot win by getting quieter. Stems
-render one track at a time, pre-master, with the tracks it keys off kept as
-muted keys. `--span`/`--ref-span` compare chorus with chorus; `--iters 0`
+render one track at a time, pre-master and to the length of the mix, with the
+tracks it keys off kept as muted keys. `--span`/`--ref-span` compare chorus with chorus; `--iters 0`
 measures the base and stops; `--resume` continues from the best point in
 `<out>.jsonl`; `eq#2` is the second eq on a track, `master.limiter.Threshold`
 the master chain. Output: `best.toml` (comments are not kept; diff it against

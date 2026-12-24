@@ -278,6 +278,48 @@ fn stems_are_read_inside_the_span() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// Terms of a one-part-per-file mix over `span`, with `part.wav` as long as its sound, then padded with
+/// silence to the 4 s of the mix: the same mix, so the same terms.
+fn short_and_padded(name: &str, seconds: f64, tracks: &str) -> (f64, f64) {
+    let d = scratch(name);
+    let mut cfg = clashing_pair(&d, tracks);
+    let mut part = tone(302.0, 0.14);
+    let sound = (seconds * SR as f64) as usize;
+    part[sound..].fill(0.0);
+    let mut read = |x: &[f64]| {
+        write_wav(&d.join("part.wav"), x);
+        let span = Some((1.5, Some(4.0)));
+        let vary = ["part.gain_db:-12:0"];
+        let mut ev = setup_span(&mut cfg, &d, &vary, "masking,level", None, span).unwrap();
+        let (same, quieter) = (ev.measure(&[0.0]).unwrap(), ev.measure(&[-12.0]).unwrap());
+        (term(&same, "masking"), term(&quieter, "level"))
+    };
+    let short = read(&part[..sound]);
+    assert_eq!(short, read(&part), "{name}");
+    let _ = std::fs::remove_dir_all(&d);
+    short
+}
+
+const PART: &str = "[[track]]\nname = \"part\"\ninput = \"part.wav\"\ngain_db = 0.0\n";
+const REVERB: &str = "[[track.stage]]\nplugin = \"reverb\"\nparams = { Mix = 0.6 }\n";
+const B: &str = "[[track]]\nname = \"b\"\ninput = \"b.wav\"\n";
+
+#[test]
+fn a_stem_rings_on_past_its_last_sample() {
+    // The part's file ends before the span; its reverb is what plays there.
+    let (_, level) = short_and_padded("ring", 1.0, &format!("{PART}{REVERB}{B}"));
+    assert!((level - 10.0).abs() < 0.05, "the tail drops 12 dB: {level}");
+    // The same with the longest track muted: it still sets the length of the mix.
+    let (_, level) = short_and_padded("ring-mute", 1.0, &format!("{PART}{REVERB}{B}mute = true\n"));
+    assert!((level - 10.0).abs() < 0.05, "{level}");
+}
+
+#[test]
+fn a_part_that_ends_inside_the_span_clashes_only_while_it_plays() {
+    let (masking, _) = short_and_padded("ends-inside", 1.6, &format!("{PART}{B}"));
+    assert!(masking > 0.0 && masking < 0.2, "0.1 s of 2.5 s: {masking}");
+}
+
 #[test]
 fn names_that_differ_only_outside_ascii_are_separate_stems() {
     let d = scratch("names");
@@ -296,7 +338,7 @@ fn names_that_differ_only_outside_ascii_are_separate_stems() {
 }
 
 #[test]
-fn an_instrument_stem_renders_at_the_rate_of_the_mix() {
+fn an_instrument_stem_renders_at_the_rate_and_length_of_the_mix() {
     let d = scratch("rate");
     write_wav_at(&d.join("a.wav"), &tone(300.0, 0.14), 44_100);
     let mut cfg: toml::Value = toml::from_str(
@@ -306,13 +348,14 @@ fn an_instrument_stem_renders_at_the_rate_of_the_mix() {
     .unwrap();
     let mut ev = setup(&mut cfg, &d, &["keys.gain_db:-12:0"], "masking", None);
     ev.measure(&[0.0]).unwrap();
-    let rates: Vec<f64> = std::fs::read_dir(d.join("w"))
+    let sizes: Vec<(f64, usize)> = std::fs::read_dir(d.join("w"))
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "wav"))
-        .map(|p| crate::check::load(&p, None, None).unwrap().sr)
+        .map(|p| crate::check::load(&p, None, None).unwrap())
+        .map(|a| (a.sr, a.l.len()))
         .collect();
-    assert_eq!(rates, [44_100.0, 44_100.0]);
+    assert_eq!(sizes, [(44_100.0, 4 * SR as usize); 2]);
     let _ = std::fs::remove_dir_all(&d);
 }
 

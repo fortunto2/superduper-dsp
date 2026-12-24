@@ -266,8 +266,7 @@ pub(crate) fn render(cfg: &Config, cli_input: Option<PathBuf>, capture: Option<&
     }
     let mut tracks = build_tracks(cfg, cli_input)?;
     let sr = render_rate(cfg, &tracks)?;
-    let tail = (cfg.tail_s.max(0.0) * sr) as usize;
-    let frames = tracks.iter().map(|t| needed_frames(t, sr)).max().unwrap_or(0) + tail;
+    let frames = mix_frames(cfg, &tracks, sr);
     let written_notes = render_instruments(&mut tracks, frames, sr, report)?;
     progress!(
         report,
@@ -276,7 +275,7 @@ pub(crate) fn render(cfg: &Config, cli_input: Option<PathBuf>, capture: Option<&
         tracks.len(),
         cfg.master.len()
     );
-    if tail > 0 {
+    if tail_frames(cfg, sr) > 0 {
         progress!(report, "Tail: {:.2} s of silence appended", cfg.tail_s);
     }
     if let Some(sc) = cfg.sidechain.as_deref() {
@@ -303,6 +302,30 @@ pub(crate) fn render(cfg: &Config, cli_input: Option<PathBuf>, capture: Option<&
         cfg.sidechain.as_deref().filter(|p| !p.is_empty()),
         &mut sc_cache, cfg.bpm, report,
     )
+}
+
+/// How long a mix renders, at which rate, and what each track asks for before the tail.
+pub(crate) struct Extent {
+    pub sr: f64,
+    /// Every track is padded or rendered to this, tail included.
+    pub frames: usize,
+    pub tracks: BTreeMap<String, usize>,
+}
+
+pub(crate) fn extent(cfg: &Config) -> Result<Extent, String> {
+    let tracks = build_tracks(cfg, None)?;
+    let sr = render_rate(cfg, &tracks)?;
+    let frames = mix_frames(cfg, &tracks, sr);
+    let tracks = tracks.iter().map(|t| (t.name.clone(), needed_frames(t, sr))).collect();
+    Ok(Extent { sr, frames, tracks })
+}
+
+fn tail_frames(cfg: &Config, sr: f64) -> usize {
+    (cfg.tail_s.max(0.0) * sr) as usize
+}
+
+fn mix_frames(cfg: &Config, tracks: &[Track], sr: f64) -> usize {
+    tracks.iter().map(|t| needed_frames(t, sr)).max().unwrap_or(0) + tail_frames(cfg, sr)
 }
 
 /// Refuse what parses but that nothing would read.

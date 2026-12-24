@@ -9,7 +9,7 @@
     {
       "name": "superduper-dsp",
       "source": "./agent-skills",
-      "description": "9 skills for making music with an agent on SuperDuper DSP plugins",
+      "description": "Skills for making music with an agent on SuperDuper DSP plugins",
       "version": "0.21.2",
       "author": {
         "name": "Rustam Salavatov",

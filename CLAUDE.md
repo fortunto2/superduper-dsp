@@ -17,7 +17,7 @@ shebangs or other code files in that folder**. The scripts the skills need live 
 The repo root `.claude-plugin/marketplace.json` points at the folder (`source: ./agent-skills`). To release a new plugin version, bump `version`
 in **both** `agent-skills/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`
 (`scripts/build_plugin_bundle.sh` reads the plugin.json one as its default bundle version). Checks: `claude plugin validate ./agent-skills`
-and `python3 -m pytest tools/test_mixcheck.py tools/test_mixopt.py tools/test_mixverify.py tools/test_skill_refs.py`.
+and `python3 -m pytest tools/test_mixcheck.py tools/test_mixopt.py tools/test_mixverify.py tools/test_skill_refs.py tools/test_docs.py`.
 
 ## Current state — 36 plugins (29 effects + 7 instruments)
 

@@ -43,9 +43,9 @@ Open an agent-written sdsp-chain mix or soundtrack-restem folder, hear the arran
 
 ## Screenshots
 
-**Trailer (2 min):** every window live on a real track. [Watch on YouTube](https://youtu.be/BwbDiXw9F9c)
+**Trailer (2 min):** every window live on a real track. [Watch on YouTube](https://youtu.be/jGLsLQpI0Oo)
 
-[![SuperDuper DSP trailer](https://img.youtube.com/vi/BwbDiXw9F9c/maxresdefault.jpg)](https://youtu.be/BwbDiXw9F9c)
+[![SuperDuper DSP trailer](https://img.youtube.com/vi/jGLsLQpI0Oo/maxresdefault.jpg)](https://youtu.be/jGLsLQpI0Oo)
 
 | [![Soothe](docs/screenshots/soothe.png)](effects/superduper-soothe/README.md) | [![Denoise](docs/screenshots/denoise.png)](effects/superduper-denoise/README.md) | [![Compressor](docs/screenshots/compressor.png)](effects/superduper-compressor/README.md) | [![EQ](docs/screenshots/eq.png)](effects/superduper-eq/README.md) |
 |---|---|---|---|

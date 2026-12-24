@@ -610,7 +610,7 @@ impl Layer {
                 residual_out[c] = input[c] + self.scratch_l1x1[c];
             }
         } else {
-            // bottleneck == channels required (config validation).
+            // `from_checked_params` guarantees bottleneck >= channels here.
             for c in 0..self.channels {
                 residual_out[c] = input[c] + self.scratch_act[c];
             }
@@ -871,6 +871,42 @@ impl WaveNet {
         }
     }
 
+    /// `from_params` for a file's config: rejects the shapes `process` cannot run. They pass
+    /// the weight count and would then index out of bounds on the audio thread, where a panic
+    /// takes the host down. Head sizes may shrink from stack to stack (Standard: 8, then 1).
+    fn from_checked_params(in_channels: usize, stacks: &[LayerArrayParams], head_scale: f32) -> Result<Self, NamError> {
+        // Size of the buffer that carries one stack's output into the next (`from_params`).
+        let stack_in = stacks.iter().map(|s| s.channels).max().unwrap_or(1).max(in_channels);
+        let zero = Err(NamError::Unsupported("a layer dimension of zero"));
+        if in_channels == 0 {
+            return zero;
+        }
+        let mut prev_head = None;
+        for s in stacks {
+            let dims = [
+                s.input_size, s.condition_size, s.channels, s.bottleneck,
+                s.head_size, s.head_kernel_size, s.kernel,
+            ];
+            if dims.contains(&0) {
+                return zero;
+            }
+            if s.input_size > stack_in {
+                return Err(NamError::Unsupported("a stack input wider than any stack's channels"));
+            }
+            if s.head1x1_out_channels.is_some_and(|h| h < s.bottleneck) {
+                return Err(NamError::Unsupported("a head1x1 narrower than the bottleneck"));
+            }
+            if !s.layer1x1_active && s.bottleneck < s.channels {
+                return Err(NamError::Unsupported("a bottleneck narrower than the channels without layer1x1"));
+            }
+            if prev_head.is_some_and(|p| s.head_size > p) {
+                return Err(NamError::Unsupported("a stack head wider than the previous stack's"));
+            }
+            prev_head = Some(s.head_size);
+        }
+        Ok(Self::from_params(in_channels, stacks, head_scale))
+    }
+
     /// Parse a `NamFile` into params + load all weights.
     pub fn from_nam_file(file: &NamFile) -> Result<Self, NamError> {
         if file.architecture != "WaveNet" {
@@ -1037,7 +1073,7 @@ impl WaveNet {
             });
         }
 
-        let mut net = WaveNet::from_params(in_channels, &stacks, head_scale);
+        let mut net = WaveNet::from_checked_params(in_channels, &stacks, head_scale)?;
         let mut cursor = WeightCursor::new(&file.weights);
         for stack in net.stacks.iter_mut() {
             stack.load_weights(&mut cursor)?;
@@ -1379,6 +1415,10 @@ impl Lstm {
             .get("out_channels")
             .and_then(|v| v.as_u64())
             .unwrap_or(1) as usize;
+        // `process` reads the first input and the first output unconditionally.
+        if input_size == 0 || hidden_size == 0 || out_channels == 0 {
+            return Err(NamError::Unsupported("a layer dimension of zero"));
+        }
         let mut me = Self::new(in_channels, out_channels, num_layers, input_size, hidden_size);
         let mut cursor = WeightCursor::new(&file.weights);
         for layer in me.layers.iter_mut() {

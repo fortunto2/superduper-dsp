@@ -144,6 +144,87 @@ fn loads_reference_lstm_example_nam() {
     }
 }
 
+/// Build a model with as many (constant) weights as its config asks for, so a bad
+/// shape is judged by the shape check and never by the weight count.
+fn build(architecture: &str, config: serde_json::Value) -> Result<NamModel, NamError> {
+    let mut file = NamFile {
+        version: None,
+        architecture: architecture.into(),
+        config,
+        metadata: None,
+        weights: Vec::new(),
+    };
+    loop {
+        match NamModel::from_nam_file(&file) {
+            Err(NamError::WeightCountMismatch { expected, .. }) => file.weights.resize(expected, 0.01),
+            other => return other,
+        }
+    }
+}
+
+/// Two stacks shaped like a Standard capture, small; `edit` changes one of them.
+fn two_stacks(stack: usize, edit: serde_json::Value) -> serde_json::Value {
+    let layer = |input: usize, channels: usize, head: usize, bias: bool| {
+        serde_json::json!({
+            "input_size": input, "condition_size": 1, "channels": channels, "kernel_size": 3,
+            "dilations": [1, 2], "activation": "Tanh", "gated": false,
+            "head_size": head, "head_bias": bias,
+        })
+    };
+    let mut cfg = serde_json::json!({
+        "head": null, "head_scale": 0.02,
+        "layers": [layer(1, 8, 4, false), layer(8, 4, 1, true)],
+    });
+    for (k, v) in edit.as_object().unwrap() {
+        cfg["layers"][stack][k] = v.clone();
+    }
+    cfg
+}
+
+#[test]
+fn shapes_that_would_panic_in_process_are_load_errors() {
+    use serde_json::json;
+    let head1x1 = |n: usize| json!({"head1x1": {"active": true, "out_channels": n}});
+    let bad = [
+        ("head1x1 narrower than the bottleneck", "WaveNet", two_stacks(1, head1x1(2))),
+        ("no layer1x1, narrow bottleneck", "WaveNet", two_stacks(0, json!({"bottleneck": 4, "layer1x1": {"active": false}}))),
+        ("head grows between stacks", "WaveNet", two_stacks(1, json!({"head_size": 6}))),
+        ("stack input too wide", "WaveNet", two_stacks(1, json!({"input_size": 9}))),
+        ("head size 0", "WaveNet", two_stacks(1, json!({"head_size": 0}))),
+        ("kernel 0", "WaveNet", two_stacks(0, json!({"kernel_size": 0}))),
+        ("no input channel", "WaveNet", json!({"in_channels": 0, "head_scale": 1.0, "layers": []})),
+        ("LSTM without an output", "LSTM", json!({"num_layers": 1, "input_size": 1, "hidden_size": 3, "out_channels": 0})),
+    ];
+    for (what, arch, cfg) in bad {
+        match build(arch, cfg) {
+            Err(NamError::Unsupported(_)) => {}
+            Err(e) => panic!("{what}: wrong error {e}"),
+            Ok(mut net) => panic!("{what}: loaded, plays {}", net.process(0.1)),
+        }
+    }
+}
+
+#[test]
+fn valid_shapes_still_load_and_play() {
+    use serde_json::json;
+    let head1x1 = |n: usize| json!({"head1x1": {"active": true, "out_channels": n}});
+    let good = [
+        ("Standard two-stack, heads 4 then 1", "WaveNet", two_stacks(0, json!({}))),
+        ("head1x1 as wide as the bottleneck", "WaveNet", two_stacks(1, head1x1(4))),
+        ("head1x1 wider than the bottleneck", "WaveNet", two_stacks(1, head1x1(6))),
+        ("no layer1x1", "WaveNet", two_stacks(1, json!({"layer1x1": {"active": false}}))),
+        ("narrow bottleneck with layer1x1", "WaveNet", two_stacks(0, json!({"bottleneck": 4}))),
+        ("LSTM", "LSTM", json!({"num_layers": 2, "input_size": 1, "hidden_size": 3})),
+    ];
+    for (what, arch, cfg) in good {
+        let mut net = build(arch, cfg).unwrap_or_else(|e| panic!("{what}: {e}"));
+        for n in 0..64 {
+            let y = net.process((n as f32 * 0.1).sin() * 0.3);
+            assert!(y.is_finite(), "{what}: {y} at {n}");
+        }
+    }
+}
+
 #[test]
 fn nam_model_dispatch_picks_arch() {
     let json = r#"{"architecture":"FooBar","config":{},"weights":[]}"#;

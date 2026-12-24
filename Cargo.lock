@@ -4976,11 +4976,13 @@ dependencies = [
 name = "sdsp-test-kit"
 version = "0.1.0"
 dependencies = [
+ "atomic_float",
  "clack-common",
  "clack-extensions",
  "clack-host",
  "clack-plugin",
  "clap-sys",
+ "egui",
  "superduper-dsp-sdk",
  "superduper-synth-core",
 ]

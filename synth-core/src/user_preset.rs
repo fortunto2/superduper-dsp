@@ -65,7 +65,7 @@ pub enum PresetError {
         PRESET_FORMAT_VERSION
     )]
     UnsupportedVersion(u32),
-    #[error("\"{0}\" already exists: pick another name")]
+    #[error("\"{0}\" already exists: pick another name, or load it first to update it")]
     AlreadyExists(PresetName),
     #[error("extra payload invalid: {0}")]
     ExtraInvalid(String),
@@ -312,14 +312,21 @@ impl<E: PresetExtra> PresetRepo<E> {
     /// Validate then write to `<base>/presets/<name>.json`. Creates
     /// directories as needed. Returns the final path. A preset already saved
     /// under that name stays: [`PresetError::AlreadyExists`].
-    pub fn save(
+    pub fn save(&self, preset: &UserPreset<E>, expected_param_count: usize) -> Result<PathBuf, PresetError> {
+        self.save_edited(preset, None, expected_param_count)
+    }
+
+    /// [`Self::save`] while the preset `loaded` is being edited: saving under
+    /// its own name updates it, any other taken name is still refused.
+    pub fn save_edited(
         &self,
         preset: &UserPreset<E>,
+        loaded: Option<&PresetName>,
         expected_param_count: usize,
     ) -> Result<PathBuf, PresetError> {
         preset.validate_for(expected_param_count)?;
         let path = self.presets_dir().join(preset.name.filename());
-        if path.exists() {
+        if loaded != Some(&preset.name) && path.exists() {
             return Err(PresetError::AlreadyExists(preset.name.clone()));
         }
         write_file(&path, &serde_json::to_vec_pretty(preset)?)?;
@@ -481,6 +488,22 @@ mod tests {
         // The limit counts letters, not bytes: 64 Cyrillic ones are fine.
         assert!(PresetName::new(&"ж".repeat(PRESET_NAME_MAX)).is_ok());
         assert!(matches!(PresetName::new(&"ж".repeat(PRESET_NAME_MAX + 1)), Err(PresetError::NameTooLong(65))));
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn the_loaded_preset_can_be_updated_under_its_own_name_only() {
+        let base = scratch("edited");
+        let repo: PresetRepo<()> = PresetRepo::with_base_dir(base.clone());
+        let name = |n: &str| PresetName::new(n).unwrap();
+        let preset = |n: &str, v: f32| UserPreset::new(name(n), vec![v], ()).unwrap();
+        repo.save(&preset("Bass", 1.0), 1).unwrap();
+        repo.save(&preset("Pad", 2.0), 1).unwrap();
+        repo.save_edited(&preset("Bass", 3.0), Some(&name("Bass")), 1).unwrap();
+        assert!(matches!(repo.save_edited(&preset("Pad", 4.0), Some(&name("Bass")), 1), Err(PresetError::AlreadyExists(_))));
+        assert!(matches!(repo.save_edited(&preset("Bass", 5.0), None, 1), Err(PresetError::AlreadyExists(_))));
+        assert_eq!(repo.load(&name("Bass"), 1).unwrap().params, [3.0]);
+        assert_eq!(repo.load(&name("Pad"), 1).unwrap().params, [2.0]);
         std::fs::remove_dir_all(&base).ok();
     }
 

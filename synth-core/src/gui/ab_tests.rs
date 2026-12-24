@@ -2,34 +2,12 @@
 
 use super::*;
 
-/// Click the widget whose text is exactly `label` in a headless window, the
-/// way a user does (move, press, release).
+/// Click the widget whose text is exactly `label` in a headless window.
 pub(crate) fn click_label(label: &str, mut draw: impl FnMut(&mut egui::Ui)) {
-    fn find(shape: &egui::Shape, label: &str) -> Option<egui::Pos2> {
-        match shape {
-            egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos + t.galley.rect.center().to_vec2()),
-            egui::Shape::Vec(v) => v.iter().find_map(|s| find(s, label)),
-            _ => None,
-        }
-    }
-    let ctx = egui::Context::default();
-    let mut frame = |events: Vec<egui::Event>| {
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 300.0))),
-            events,
-            ..Default::default()
-        };
-        ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| draw(ui));
-        })
-    };
-    frame(vec![]);
-    let out = frame(vec![]);
-    let pos = out.shapes.iter().find_map(|s| find(&s.shape, label)).unwrap_or_else(|| panic!("no {label:?} on screen"));
-    let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-    frame(vec![egui::Event::PointerMoved(pos)]);
-    frame(vec![button(true)]);
-    frame(vec![button(false)]);
+    sdsp_test_kit::window::Window::new(|ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| draw(ui));
+    })
+    .click(label);
 }
 
 static DEFS: &[ParamDef] = &[

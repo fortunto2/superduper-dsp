@@ -65,7 +65,8 @@ struct GuiState {
     /// Domain-typed names from the typed PresetRepo. Replaces the old
     /// raw `Vec<PathBuf>` so click handlers don't have to re-parse.
     user_presets: Vec<superduper_synth_core::user_preset::PresetName>,
-    selected_user_preset: Option<usize>,
+    /// The loaded one: the only name Save may write over.
+    selected_user_preset: Option<superduper_synth_core::user_preset::PresetName>,
     /// Transient "Saved!" / "Load failed: …" toast under the toolbar.
     last_io_msg: Option<(String, std::time::Instant)>,
     /// Selection / drag of the formant editor.
@@ -417,6 +418,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             let p = presets();
             if let Some(preset) = p.get(i) {
                 apply_preset(&state.shared, preset);
+                state.selected_user_preset = None;
                 state.shared.active_preset.store(i as u32, std::sync::atomic::Ordering::Relaxed);
             }
         }
@@ -427,27 +429,27 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             ui.label(egui::RichText::new("User:").color(core_gui::GREEN_DIM).monospace().small());
             let cur_label = state
                 .selected_user_preset
-                .and_then(|i| state.user_presets.get(i))
+                .as_ref()
                 .map(|n| n.as_str())
                 .unwrap_or("—");
-            let mut click: Option<(usize, superduper_synth_core::user_preset::PresetName)> = None;
+            let mut click: Option<superduper_synth_core::user_preset::PresetName> = None;
             egui::ComboBox::from_id_salt("kubyz_user_preset_combo")
                 .selected_text(cur_label)
                 .width(160.0)
                 .show_ui(ui, |ui| {
-                    for (i, name) in state.user_presets.iter().enumerate() {
+                    for name in &state.user_presets {
                         if ui
                             .selectable_label(
-                                state.selected_user_preset == Some(i),
+                                state.selected_user_preset.as_ref() == Some(name),
                                 name.as_str(),
                             )
                             .clicked()
                         {
-                            click = Some((i, name.clone()));
+                            click = Some(name.clone());
                         }
                     }
                 });
-            if let Some((i, name)) = click {
+            if let Some(name) = click {
                 match crate::user_extra::repo().load(&name, PARAMS.len()) {
                     Ok(preset) => {
                         for (j, v) in preset.params.iter().enumerate() {
@@ -474,9 +476,9 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                             preset.extra.formant_count,
                             &preset.extra.formant_free,
                         );
-                        state.selected_user_preset = Some(i);
                         state.last_io_msg =
                             Some((format!("Loaded '{name}'"), std::time::Instant::now()));
+                        state.selected_user_preset = Some(name);
                     }
                     Err(e) => {
                         state.last_io_msg =
@@ -498,20 +500,19 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 match superduper_synth_core::user_preset::PresetName::new(&state.user_preset_name) {
                     Ok(name) => {
                         let preset = snapshot_kubyz_preset(&state.shared, name.clone());
-                        match crate::user_extra::repo().save(&preset, PARAMS.len()) {
+                        let loaded = state.selected_user_preset.as_ref();
+                        match crate::user_extra::repo().save_edited(&preset, loaded, PARAMS.len()) {
                             Ok(_) => {
                                 state.user_preset_name.clear();
                                 state.user_presets = crate::user_extra::repo().list();
-                                state.selected_user_preset =
-                                    state.user_presets.iter().position(|n| n == &name);
                                 // Mirror as last.json too so a fresh
                                 // instance picks up the same patch.
-                                let _ =
-                                    crate::user_extra::repo().save_last(&preset, PARAMS.len());
+                                let _ = crate::user_extra::repo().save_last(&preset, PARAMS.len());
                                 state.last_io_msg = Some((
                                     format!("Saved '{name}'"),
                                     std::time::Instant::now(),
                                 ));
+                                state.selected_user_preset = Some(name);
                             }
                             Err(e) => {
                                 state.last_io_msg = Some((

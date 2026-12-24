@@ -569,3 +569,13 @@ fn notes_that_meet_on_one_key_all_sound() {
     let overlapped = level(&play(&[(0.0, 1.2), (1.0, 1.8)]), 1.8, 2.6);
     assert!((held - overlapped).abs() < 6.0, "held {held:.1} dB, after an overlap {overlapped:.1} dB");
 }
+
+#[test]
+fn the_registry_knows_every_sidechain_input() {
+    for spec in registry().iter().filter(|s| s.key != "saturator") {
+        let mut plugin = (spec.open)();
+        let mut handle = plugin.plugin_handle();
+        let ports = handle.get_extension::<clack_extensions::audio_ports::PluginAudioPorts>().unwrap();
+        assert_eq!(spec.sidechain, ports.count(&mut handle, true) > 1, "{}", spec.key);
+    }
+}

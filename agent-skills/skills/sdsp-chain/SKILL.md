@@ -195,7 +195,9 @@ handing a phrase over, a filter opening.
 Stages that have no sidechain input just ignore it.
 
 Plugins with a sidechain input: `compressor`, `reverb`, `supermass`, `delay`,
-`formant` (its `Voice` input — this is what Follow mode tracks).
+`formant` (its `Voice` input — this is what Follow mode tracks), `vocal` (read when `Ext Key = 1`),
+`tune` (`Target` = Sidechain follows its pitch), `vocoder` (the carrier), `morph` (the target timbre,
+`Source = 0`; without a key that is an error). Until the key first sounds, a keyed stage stays idle.
 
 ## Plugins
 

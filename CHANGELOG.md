@@ -36,3 +36,5 @@ differently than before.
 - `sdsp-chain verify`: a usage error or an unreadable file exits 3. It exited 1, which means UNDO.
 - `sdsp-chain`: repeated notes on one key that touch or overlap all sound; the end of the first used to
   silence the second. **Changes the sound of existing mixes** with such notes.
+- `sdsp-chain`: `vocal` gets its `sidechain`, so `Ext Key = 1` listens to it. The chain ignored the key and the
+  de-esser followed the voice. **Changes the sound of existing mixes** that set both.

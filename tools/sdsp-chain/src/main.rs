@@ -256,8 +256,11 @@ struct PluginSpec {
     /// Preset N as a value per parameter, in table order.
     preset_values: fn(usize) -> Option<Vec<f32>>,
     render: RenderFn,
-    /// Whether input port 1 exists (so we can warn when a sidechain is wasted).
+    /// Whether the plugin reads input port 1 (so we can warn when a sidechain is wasted).
     sidechain: bool,
+    /// The plugin itself, to hold the row against what it declares.
+    #[cfg(test)]
+    open: fn() -> Plugin,
 }
 
 type Plugin = PluginInstance<TH>;
@@ -676,6 +679,12 @@ macro_rules! effect {
                 render_effect(&entry, concat_cstr!("co.superduperai." $key), $krate::PARAMS, params, auto, io)
             },
             sidechain: $sidechain,
+            #[cfg(test)]
+            open: || {
+                let entry = PluginEntry::load_from_clack::<SinglePluginEntry<$krate::$ty>>(concat_cstr!("/sdsp-chain/" $key))
+                    .expect("plugin entry");
+                instantiate(&entry, concat_cstr!("co.superduperai." $key)).unwrap().0
+            },
         }
     };
 }
@@ -685,10 +694,11 @@ fn registry() -> &'static [PluginSpec] {
         effect!("eq",         superduper_eq,          SuperDuperEq,         false),
         effect!("lineq",      superduper_lineq,       SuperDuperLinEq,      false),
         effect!("compressor", superduper_compressor,  SuperDuperCompressor, true),
+        // Saturator declares a second input that its DSP never reads.
         effect!("saturator",  superduper_saturator,   SuperDuperSaturator,  false),
         effect!("limiter",    superduper_limiter,     SuperDuperLimiter,    false),
         effect!("midside",    superduper_midside,     SuperDuperMidSide,    false),
-        effect!("vocal",      superduper_vocal,       SuperDuperVocal,      false),
+        effect!("vocal",      superduper_vocal,       SuperDuperVocal,      true),
         effect!("filter",     superduper_filter,      SuperDuperFilter,     false),
         effect!("reverb",     superduper_reverb,      SuperDuperReverb,     true),
         effect!("supermass",  superduper_supermass,   SuperDuperSupermass,  true),
@@ -873,29 +883,7 @@ fn param_name(d: &ParamDef) -> &str {
 /// a silent no-op — a typo'd knob that quietly does nothing is worse than a
 /// failed render.
 fn resolve_param(spec: &PluginSpec, key: &str) -> Result<u32, String> {
-    if let Some(d) = spec
-        .params
-        .iter()
-        .find(|d| param_name(d).eq_ignore_ascii_case(key))
-    {
-        return Ok(d.id);
-    }
-    if let Ok(id) = key.parse::<u32>() {
-        if spec.params.iter().any(|d| d.id == id) {
-            return Ok(id);
-        }
-        return Err(format!(
-            "'{}' has no param id {id} (it has {})",
-            spec.key,
-            spec.params.len()
-        ));
-    }
-    let names: Vec<&str> = spec.params.iter().map(param_name).collect();
-    Err(format!(
-        "'{}' has no param named '{key}'. Params: {}",
-        spec.key,
-        names.join(", ")
-    ))
+    resolve_param_in(spec.key, spec.params, key)
 }
 
 /// `v` held to the parameter's declared range, with a warning when that changes

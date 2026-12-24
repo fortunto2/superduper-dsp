@@ -248,6 +248,8 @@ struct PluginSpec {
     params: &'static [ParamDef],
     /// Factory preset names, in index order — what a `Preset` param addresses.
     presets: fn() -> Vec<&'static str>,
+    /// Preset N as a value per parameter, in table order.
+    preset_values: fn(usize) -> Option<Vec<f32>>,
     render: RenderFn,
     /// Whether input port 1 exists (so we can warn when a sidechain is wasted).
     sidechain: bool,
@@ -577,10 +579,14 @@ impl_instrument!(inst_wind,    superduper_wind::SuperDuperWind,       "co.superd
 /// A registry row: the effect's crate and type, and whether it reads input port 1.
 macro_rules! effect {
     ($key:literal, $krate:ident, $ty:ident, $sidechain:literal) => {
+        effect!($key, $krate, $ty, $sidechain, |p| p.values.to_vec())
+    };
+    ($key:literal, $krate:ident, $ty:ident, $sidechain:literal, $values:expr) => {
         PluginSpec {
             key: $key,
             params: $krate::PARAMS,
             presets: || $krate::presets::PRESETS.iter().map(|p| p.name).collect(),
+            preset_values: |i| $krate::presets::PRESETS.get(i).map($values),
             render: |params, auto, io| {
                 let entry = PluginEntry::load_from_clack::<SinglePluginEntry<$krate::$ty>>(concat_cstr!("/sdsp-chain/" $key))
                     .expect("plugin entry");
@@ -604,7 +610,7 @@ fn registry() -> &'static [PluginSpec] {
         effect!("reverb",     superduper_reverb,      SuperDuperReverb,     true),
         effect!("supermass",  superduper_supermass,   SuperDuperSupermass,  true),
         effect!("delay",      superduper_delay,       SuperDuperDelay,      true),
-        effect!("chorus",     superduper_chorus,      SuperDuperChorus,     false),
+        effect!("chorus",     superduper_chorus,      SuperDuperChorus,     false, |p| p.default_values().to_vec()),
         effect!("formant",    superduper_formant,     SuperDuperFormant,    true),
         effect!("granular",   superduper_granular,    SuperDuperGranular,   false),
         effect!("stretch",    superduper_stretch,     SuperDuperStretch,    false),
@@ -892,6 +898,7 @@ fn parse_notes(raw: &[toml::Value], label: &str) -> Result<Vec<(f64, f64, u16, f
 // ===========================================================================
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Config {
     /// Output path; the CLI argument wins if both are given.
     #[serde(default)]
@@ -920,6 +927,7 @@ struct Config {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TrackCfg {
     /// Duck this track off another one — `duck_from = "kick"`.
     ///
@@ -977,8 +985,12 @@ struct TrackCfg {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct StageCfg {
     plugin: String,
+    /// Factory preset INDEX (see `--presets <plugin>`); `params` win over it.
+    #[serde(default)]
+    preset: Option<f64>,
     #[serde(default)]
     params: toml::Table,
     /// `automate = { Mix = [[0.0, 0.0], [4.0, 1.0]] }`
@@ -1029,9 +1041,30 @@ fn automation(label: &str, table: &toml::Table,
     Ok(auto)
 }
 
+/// A stage's factory preset as plain parameter values.
+fn preset_params(spec: &PluginSpec, index: f64) -> Result<ParamSet, String> {
+    let values = (index >= 0.0 && index.fract() == 0.0).then(|| (spec.preset_values)(index as usize)).flatten()
+        .ok_or_else(|| format!("{0}.preset = {index}: no such preset, see `--presets {0}`", spec.key))?;
+    Ok(spec.params.iter().zip(values).filter(|(d, _)| param_name(d) != "Preset")
+        .map(|(d, v)| (d.id, v as f64)).collect())
+}
+
 fn resolve_stage(cfg: &StageCfg) -> Result<ResolvedStage, String> {
     let spec = spec_for(&cfg.plugin)?;
-    let mut params = ParamSet::new();
+    // In order, the last word wins: the preset, then the stage's own params.
+    let mut params = cfg.preset.map_or(Ok(ParamSet::new()), |index| preset_params(spec, index))?;
+    // the chain renders stereo: Space defaults to its Stereo layout here, not 7.1
+    if spec.key == "space" {
+        params.push((0, 0.0));
+    }
+    let label = spec.params.iter().find(|d| param_name(d) == "Preset").map(|d| d.id);
+    let named = cfg.params.keys().chain(cfg.automate.keys());
+    if named.map(|k| resolve_param(spec, k)).any(|id| id.ok().is_some_and(|id| Some(id) == label)) {
+        return Err(format!(
+            "{}: the `Preset` parameter only names a preset and changes no sound; write `preset = <index>` \
+             on the stage itself (see `--presets {}`)", spec.key, spec.key
+        ));
+    }
     for (key, val) in cfg.params.iter() {
         let v = val
             .as_float()
@@ -1041,10 +1074,6 @@ fn resolve_stage(cfg: &StageCfg) -> Result<ResolvedStage, String> {
         let id = resolve_param(spec, key)?;
         check_range(spec.key, spec.params, id, v);
         params.push((id, v));
-    }
-    // the chain renders stereo: Space defaults to its Stereo layout here, not 7.1
-    if spec.key == "space" && !params.iter().any(|(id, _)| *id == 0) {
-        params.insert(0, (0, 0.0));
     }
     let auto = automation(&cfg.plugin, &cfg.automate, spec.params, |k| resolve_param(spec, k))?;
     // Every move of its curve is a new FIR, swapped in with a step in the sound.
@@ -1161,8 +1190,13 @@ fn real_main() -> Result<(), String> {
                 println!("{key} has no factory presets");
                 return Ok(());
             }
-            println!("{key} — {} presets. Set the `Preset` param to the INDEX (a real", names.len());
-            println!("value, not 0..1) — over MCP that is track_fx_set_param(track, fx, <Preset id>, index).");
+            println!("{key} — {} presets", names.len());
+            println!("{}", match key.as_str() {
+                "piano" => "These are SFZ packs: params = { Instrument = <index> } on the [[track]].",
+                _ => "In a chain: preset = <index> on the stage (effect) or on the [[track]] (instrument).\n\
+                      In a DAW: plugin_set(<track>, <plugin>, \"preset\", {\"name\": \"<name>\"}) over sdsp-bus.\n\
+                      The `Preset` parameter is a label: setting it recalls nothing.",
+            });
             for (i, n) in names.iter().enumerate() {
                 println!("  {i:<3} {n}");
             }

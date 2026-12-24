@@ -200,7 +200,7 @@ pub fn session(path: &Path) -> Result<Session, SessionError> {
 }
 
 /// An instrument track, rendered once the mix length and rate are known.
-struct InstrJob {
+pub(crate) struct InstrJob {
     key: String,
     render: InstRenderFn,
     params: ParamSet,
@@ -228,6 +228,10 @@ struct Track {
 pub(crate) fn render(cfg: &Config, cli_input: Option<PathBuf>, capture: Option<&mut Vec<Stem>>) -> Result<Audio, String> {
     // Library renders never write protocol-breaking progress to stdout.
     let report = capture.is_none();
+    check_shape(cfg)?;
+    if cli_input.is_some() && !cfg.track.is_empty() && cfg.track.iter().all(|t| t.input.is_some() || t.instrument.is_some()) {
+        eprintln!("  note: no track reads the input file from the command line");
+    }
     let mut tracks = build_tracks(cfg, cli_input)?;
     let sr = render_rate(cfg, &tracks)?;
     let tail = (cfg.tail_s.max(0.0) * sr) as usize;
@@ -267,6 +271,26 @@ pub(crate) fn render(cfg: &Config, cli_input: Option<PathBuf>, capture: Option<&
         cfg.sidechain.as_deref().filter(|p| !p.is_empty()),
         &mut sc_cache, report,
     )
+}
+
+/// Refuse what parses but that nothing would read.
+pub(crate) fn check_shape(cfg: &Config) -> Result<(), String> {
+    if !cfg.stage.is_empty() && !cfg.track.is_empty() {
+        return Err("[[stage]] is the chain of a config without tracks, and this one has [[track]]: \
+                    move those stages to [[track.stage]] or [[master]]".into());
+    }
+    for (i, t) in cfg.track.iter().enumerate().filter(|(_, t)| t.instrument.is_none()) {
+        let instrument_only = [
+            ("notes", !t.notes.is_empty()), ("preset", t.preset.is_some()), ("params", !t.params.is_empty()),
+            ("automate", !t.automate.is_empty()), ("duration_s", t.duration_s.is_some()),
+        ];
+        if let Some((key, _)) = instrument_only.iter().find(|(_, set)| *set) {
+            let name = t.name.clone().unwrap_or_else(|| format!("track {}", i + 1));
+            return Err(format!("track '{name}': `{key}` is for `instrument` tracks and this one plays a WAV; \
+                                an effect's settings go in its [[track.stage]]"));
+        }
+    }
+    Ok(())
 }
 
 /// The track list: one `input` track for the single-chain form, else one per
@@ -340,7 +364,7 @@ fn build_track(i: usize, t: &TrackCfg, cli_input: Option<&PathBuf>) -> Result<Tr
     })
 }
 
-fn instrument_job(t: &TrackCfg, tname: &str, ikey: &String) -> Result<InstrJob, String> {
+pub(crate) fn instrument_job(t: &TrackCfg, tname: &str, ikey: &String) -> Result<InstrJob, String> {
     let ispec = instruments()
         .into_iter()
         .find(|s| s.key == ikey.as_str())
@@ -415,6 +439,7 @@ fn duck_stage(t: &TrackCfg, key: &str) -> Result<ResolvedStage, String> {
     params.insert("Mix".into(), 1.0);
     let cfg_stage = StageCfg {
         plugin: "compressor".into(),
+        preset: None,
         params: params
             .into_iter()
             .map(|(k, v)| (k, toml::Value::Float(v)))

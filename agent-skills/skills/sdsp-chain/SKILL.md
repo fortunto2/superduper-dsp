@@ -115,6 +115,12 @@ Names are case-insensitive; numeric ids still work. Values are in each param's o
 units — Hz, dB, ms, semitones, `gr/s` — the same numbers the plugin GUI shows, **not**
 normalised 0..1. An unknown name or an out-of-range value is reported (unknown = hard
 error, out-of-range = warning + clamp), so a typo can't silently do nothing.
+The same goes for the TOML itself: an unknown key, or a key where nothing reads it (`notes` or `params`
+on a WAV track, `[[stage]]` next to `[[track]]`), stops the render and is named.
+
+**Presets.** `preset = <index>` on a stage or on an instrument `[[track]]` recalls a factory preset
+(`--presets <plugin>` lists them); `params` win over it. The `Preset` *parameter* is only a label, so
+a stage that sets it is refused.
 
 ## Single chain (simple case)
 
@@ -159,7 +165,9 @@ plugin = "limiter"
 params = { Input = 8.0, Ceiling = -1.0 }
 ```
 
-Track keys: `name`, `input`, `sidechain`, `gain_db`, `gain_automate`, `mute`, `[[track.stage]]`.
+Track keys: `name`, `input`, `sidechain`, `gain_db`, `gain_automate`, `pan`, `mute`, `duck_from`, `duck_db`,
+`duck_release_ms`, `[[track.stage]]`; an instrument track has `instrument`, `preset`, `notes`, `params`, `automate`
+and `duration_s` instead of `input`.
 
 ## Automation — parameters over time
 
@@ -233,10 +241,9 @@ limiter: a good template for any arrangement-shaped render.
 ## Adding a plugin
 
 1. `tools/sdsp-chain/Cargo.toml` — add the crate as a dependency.
-2. `impl_stage!(stage_<key>, superduper_<key>::SuperDuper<Name>, "co.superduperai.<key>", "/sdsp-chain/<key>");`
-3. Add a `PluginSpec` row in `registry()` — key, `PARAMS` table, render fn, and whether
-   it has a sidechain input. `--list`, `--params` and dispatch all read that one table.
-4. The plugin's `PARAMS` must be `pub`.
+2. A row in `registry()`: `effect!("<key>", superduper_<key>, SuperDuper<Name>, <has a sidechain input>)`.
+   `--list`, `--params`, `--presets` and dispatch all read that one table.
+3. The plugin's `PARAMS` and `presets` must be `pub`.
 
 ## Lessons
 

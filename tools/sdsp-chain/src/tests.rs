@@ -286,3 +286,103 @@ fn wave_without_automation_matches_direct_factory_recall() {
         assert_eq!(x.to_bits(), y.to_bits());
     }
 }
+
+/// A stage whose settings are its preset's values written out by hand.
+#[test]
+fn a_stage_preset_is_the_values_it_names() {
+    let input = tone(150.0, 0.4, 0.5);
+    let render = |stage: &str| through(stage, &input, None).unwrap();
+    for (plugin, n) in [("formant", 3), ("chorus", 2)] {
+        let spec = spec(plugin);
+        let values: Vec<String> = spec.params.iter().zip((spec.preset_values)(n).unwrap())
+            .filter(|(d, _)| param_name(d) != "Preset")
+            .map(|(d, v)| format!("{:?} = {:?}", param_name(d), v as f64)).collect();
+        let named = render(&format!("plugin='{plugin}'\npreset={n}"));
+        let written = render(&format!("plugin='{plugin}'\nparams={{ {} }}", values.join(", ")));
+        assert!(named.l == written.l, "{plugin} preset {n} differs from its own values");
+        assert!(named.l != render(&format!("plugin='{plugin}'")).l, "{plugin} preset {n} changed nothing");
+    }
+    // The stage's own params win over the preset.
+    let dry = render("plugin='formant'\npreset=3\nparams={Mix=0.0, Output=0.0}");
+    assert!((level(&dry, 0.1, 0.4) - level(&input, 0.1, 0.4)).abs() < 0.1);
+}
+
+/// A key nobody reads is an error that names it, not a render that ignores it.
+#[test]
+fn a_config_that_would_be_half_read_is_refused() {
+    for (toml, named) in [
+        ("gain = 1.0", "gain"),
+        ("[[track]]\ninput='a.wav'\ngain=-3.0", "gain"),
+        ("[[stage]]\nplugin='eq'\nparam={HP=90.0}", "param"),
+        ("[[master]]\nplugin='eq'\n[master.param]\nHP=90.0", "param"),
+        ("[[stage]]\nplugin='eq'\n[[track]]\ninput='a.wav'", "[[stage]]"),
+        ("[[track]]\ninput='a.wav'\npreset=1", "preset"),
+        ("[[track]]\ninput='a.wav'\nparams={Mix=1.0}", "params"),
+        ("[[track]]\ninput='a.wav'\nautomate={Mix=[[0,1]]}", "automate"),
+        ("[[track]]\ninput='a.wav'\nnotes=[[0,1,60]]", "notes"),
+        ("[[track]]\ninput='a.wav'\nduration_s=4", "duration_s"),
+    ] {
+        let refused = toml::from_str::<Config>(toml).map_err(|e| e.message().to_string())
+            .and_then(|cfg| render::check_shape(&cfg)).expect_err(toml);
+        assert!(refused.contains(&format!("`{named}`")) || refused.contains(named), "{toml:?}: {refused}");
+    }
+    for (stage, named) in [
+        ("plugin='formant'\nparams={Preset=3}", "preset = <index>"),
+        ("plugin='granular'\nautomate={Preset=[[0,1]]}", "preset = <index>"),
+        ("plugin='eq'\npreset=999", "eq.preset"),
+        ("plugin='eq'\npreset=0.5", "eq.preset"),
+    ] {
+        let refused = resolve_stage(&toml::from_str(stage).unwrap()).err().expect(stage);
+        assert!(refused.contains(named), "{stage:?}: {refused}");
+    }
+}
+
+/// Every chain config this repository ships or teaches: (where, TOML). A block
+/// that starts at a stage is taught as part of a track, so it gets one.
+fn shipped_configs() -> Vec<(String, String)> {
+    fn walk(dir: &Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let p = entry.unwrap().path();
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            // sdsp-mash has its own format; `*-source.md` is a tool's Python.
+            if p.is_dir() && name != "sdsp-mash" { walk(&p, found) }
+            else if !name.ends_with("-source.md") && (name.ends_with(".md") || name.ends_with(".toml")) { found.push(p) }
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = vec![root.join("README.md"), root.join("MASTERING.md")];
+    for dir in ["agent-skills", "docs", "examples", "tools/sdsp-chain"] {
+        walk(&root.join(dir), &mut files);
+    }
+    let heads = ["[[track]]", "[[stage]]", "[[master]]", "[[track.stage]]", "track = [{"];
+    let mut configs = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let blocks: Vec<&str> = if file.extension().unwrap() == "toml" { vec![&text] }
+            else { text.split("```toml\n").skip(1).filter_map(|b| b.split("```").next()).collect() };
+        for block in blocks.into_iter().filter(|b| b.lines().any(|l| heads.iter().any(|h| l.trim_start().starts_with(h)))) {
+            let part = !block.contains("[[track]]") && block.contains("[[track.stage]]");
+            let head = if part { "[[track]]\ninput = 'a.wav'\n" } else { "" };
+            configs.push((file.display().to_string(), format!("{head}{block}")));
+        }
+    }
+    configs
+}
+
+#[test]
+fn every_shipped_config_is_one_this_binary_reads() {
+    let configs = shipped_configs();
+    assert!(configs.len() >= 15, "only {} configs found: the scan is broken", configs.len());
+    for (place, toml) in configs {
+        let cfg: Config = toml::from_str(&toml).unwrap_or_else(|e| panic!("{place}: {e}\n{toml}"));
+        render::check_shape(&cfg).unwrap_or_else(|e| panic!("{place}: {e}"));
+        for stage in cfg.track.iter().flat_map(|t| &t.stage).chain(&cfg.stage).chain(&cfg.master) {
+            resolve_stage(stage).unwrap_or_else(|e| panic!("{place}: {e}"));
+        }
+        for t in &cfg.track {
+            if let Some(key) = &t.instrument {
+                render::instrument_job(t, &place, key).unwrap_or_else(|e| panic!("{place}: {e}"));
+            }
+        }
+    }
+}

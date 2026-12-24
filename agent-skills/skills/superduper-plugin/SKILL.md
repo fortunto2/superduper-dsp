@@ -192,14 +192,14 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
     }
 }
 
-// process() — pull from ParamValueEvent into atomics, run DSP, then
-// emit dirty-param events + gesture events back to the host so REAPER
-// records knob moves into automation lanes.
+// process() — pull from ParamValueEvent into atomics, tell the host what the
+// user moved (gesture Begin, Value, End) so REAPER records it into automation
+// lanes, run DSP. Effects get both from `effect::begin_events`.
 fn process(/* … */) {
     apply_param_events(&shared.params, events.input);
+    emit_param_edits(PARAMS, &shared.params, &shared.dirty_params,
+                     &shared.gesture_begin, &shared.gesture_end, events.output);
     // … run DSP, push to scope ring buffer …
-    emit_dirty_param_events(&shared.params, &shared.dirty_params, events.output);
-    emit_gesture_events(&shared.gesture_begin, &shared.gesture_end, events.output);
 }
 
 // Descriptor — display name and version get the [bNNNNN] suffix.
@@ -222,8 +222,8 @@ clack_export_entry!(SinglePluginEntry<...>);
 - `ParamDef` — declare once, plug into the CLAP param-info trait.
 - `apply_param_events` — copies `ParamValueEvent` into atomics.
   **`pv.param_id()` returns `Option<ClapId>`** — destructure or you silently drop events.
-- `emit_dirty_param_events` — flush GUI knob moves back to host.
-- `emit_gesture_events` — flush `drag_started` / `drag_stopped` → host touch automation.
+- `emit_param_edits` — GUI edits back to the host, per parameter gesture Begin → Value → End.
+  The GUI raises the flags in that order too (`ui_kit::Ctl` does); a value outside its range is not sent.
 - `save_simple_state` / `load_simple_state` — JSON-versioned state for CLAP `state` ext.
 - `split_io` / `output_slice` — normalise InputOutput / InPlace / OutputOnly buffers. **Synth plugins must use `output_slice`** — `split_io` returns `None` for OutputOnly and produces silence.
 

@@ -34,6 +34,7 @@ pub mod host;
 pub mod params;
 pub mod probes;
 pub mod signals;
+pub mod window;
 
 pub use host::{render_effect, render_instrument, render_session, OutNote, PluginUnderTest, TransportSpec};
 

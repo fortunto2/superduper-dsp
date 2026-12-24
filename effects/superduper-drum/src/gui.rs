@@ -322,9 +322,9 @@ fn draw_editor(ui: &mut egui::Ui, state: &mut GuiState) {
         let src = pad_src(&s, v);
         for (val, name) in SRC_NAMES.iter().enumerate() {
             if ui.selectable_label(src == val as u8, *name).clicked() && src != val as u8 {
+                s.gesture_begin[P_SRC0 + v].store(true, Ordering::Release);
                 pads::set_source(&s, v, val as u8);
-                s.gesture_begin[P_SRC0 + v].store(true, Ordering::Relaxed);
-                s.gesture_end[P_SRC0 + v].store(true, Ordering::Relaxed);
+                s.gesture_end[P_SRC0 + v].store(true, Ordering::Release);
             }
         }
         ui.separator();

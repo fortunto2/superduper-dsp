@@ -45,10 +45,7 @@ const MAX_HZ: f32 = 20_000.0;
 /// A GUI choice (combo click): store, mark dirty and wrap it in a gesture,
 /// so the host's parameter list, automation and "modified" flag see it.
 pub(crate) fn set_from_gui(shared: &crate::SharedParamsInner, idx: usize, v: f32) {
-    shared.params[idx].store(v, Ordering::Relaxed);
-    shared.dirty_params[idx].store(true, Ordering::Release);
-    shared.gesture_begin[idx].store(true, Ordering::Release);
-    shared.gesture_end[idx].store(true, Ordering::Release);
+    Ctl::new(&shared.params, crate::PARAMS, &shared.dirty_params, &shared.gesture_begin, &shared.gesture_end).set(idx, v);
 }
 
 /// The host's sample rate as `activate` stored it in the scope; the axis

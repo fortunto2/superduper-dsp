@@ -479,14 +479,10 @@ fn draw_vowel_pad(ui: &mut egui::Ui, state: &GuiState, outer: egui::Rect, mode: 
     // Gestures are separate from values (lesson 21g): without Begin/End a host in
     // touch or latch mode sees a pad sweep as disconnected automation points and
     // never closes the latch — on this plugin's most-dragged control.
-    if response.drag_started() {
+    // Begin before the values, End after them; a click is a whole gesture.
+    if response.drag_started() || response.clicked() {
         for idx in [P_F1, P_F2, P_F3] {
-            shared.gesture_begin[idx].store(true, Ordering::Relaxed);
-        }
-    }
-    if response.drag_stopped() {
-        for idx in [P_F1, P_F2, P_F3] {
-            shared.gesture_end[idx].store(true, Ordering::Relaxed);
+            shared.gesture_begin[idx].store(true, Ordering::Release);
         }
     }
     if let Some(p) = response.interact_pointer_pos() {
@@ -503,6 +499,11 @@ fn draw_vowel_pad(ui: &mut egui::Ui, state: &GuiState, outer: egui::Rect, mode: 
                 w_sum += w;
             }
             write_param(shared, P_F3, acc / w_sum.max(1e-6));
+        }
+    }
+    if response.drag_stopped() || response.clicked() {
+        for idx in [P_F1, P_F2, P_F3] {
+            shared.gesture_end[idx].store(true, Ordering::Release);
         }
     }
 

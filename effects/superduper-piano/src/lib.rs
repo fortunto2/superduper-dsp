@@ -454,8 +454,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let _denormals = superduper_dsp_sdk::denormals::Guard::new();
         let shared = self.shared;
         superduper_dsp_sdk::clap_helpers::apply_param_events(&shared.params, events.input);
-        superduper_dsp_sdk::clap_helpers::emit_dirty_param_events(&shared.params, &shared.dirty_params, events.output);
-        superduper_dsp_sdk::clap_helpers::emit_gesture_events(&shared.gesture_begin, &shared.gesture_end, events.output);
+        superduper_dsp_sdk::clap_helpers::emit_param_edits(
+            PARAMS, &shared.params, &shared.dirty_params, &shared.gesture_begin, &shared.gesture_end, events.output);
 
         self.swap_in_pending();
         let p = |i: usize| shared.params[i].load(Ordering::Relaxed);

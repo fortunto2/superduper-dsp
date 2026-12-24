@@ -165,7 +165,7 @@ pub fn learn_param_row(
         let slider_resp = ui.add(slider);
         if slider_resp.changed() {
             atom.store(value, Ordering::Relaxed);
-            dirty.store(true, Ordering::Relaxed);
+            dirty.store(true, Ordering::Release);
         }
         label_resp.union(slider_resp)
     });
@@ -235,16 +235,16 @@ pub fn learn_param_row_g(
         let slider_resp = ui.add(slider);
         if slider_resp.drag_started() {
             if let Some(b) = gesture.begin.get(param_idx) {
-                b.store(true, Ordering::Relaxed);
+                b.store(true, Ordering::Release);
             }
         }
         if slider_resp.changed() {
             atom.store(value, Ordering::Relaxed);
-            dirty.store(true, Ordering::Relaxed);
+            dirty.store(true, Ordering::Release);
         }
         if slider_resp.drag_stopped() {
             if let Some(e) = gesture.end.get(param_idx) {
-                e.store(true, Ordering::Relaxed);
+                e.store(true, Ordering::Release);
             }
         }
         label_resp.union(slider_resp)
@@ -795,33 +795,48 @@ pub struct UserPreset {
 
 pub const USER_PRESET_VERSION: u32 = 1;
 
+/// "Save as": a new file named after `name` (`user_preset::sanitise_name`).
+/// A preset that is already there is never replaced: the error is
+/// `ErrorKind::AlreadyExists`. [`replace_user_preset`] is the deliberate one.
 pub fn save_user_preset(
     plugin_slug: &str,
     name: &str,
     params: &[AtomicF32],
     extra: serde_json::Value,
 ) -> std::io::Result<std::path::PathBuf> {
-    let dir = user_preset_dir(plugin_slug);
-    std::fs::create_dir_all(&dir)?;
-    // Sanitise the filename — keep ASCII alphanum + `-` + `_` + spaces.
-    let safe: String = name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '_' }
-        })
-        .collect();
-    let trimmed = safe.trim();
-    let final_name = if trimmed.is_empty() { "preset" } else { trimmed };
-    let path = dir.join(format!("{final_name}.json"));
+    let safe = crate::user_preset::sanitise_name(name);
+    let stem = if safe.is_empty() { "preset" } else { safe.as_str() };
+    let path = user_preset_dir(plugin_slug).join(format!("{stem}.json"));
+    if path.exists() {
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("\"{stem}\" already exists")));
+    }
+    write_user_preset(path, stem, params, extra)
+}
+
+/// "Save" on a loaded user preset: overwrite the file it came from. `stem` is
+/// its name as [`list_user_presets`] found it, used as it is.
+pub fn replace_user_preset(
+    plugin_slug: &str,
+    stem: &str,
+    params: &[AtomicF32],
+    extra: serde_json::Value,
+) -> std::io::Result<std::path::PathBuf> {
+    write_user_preset(user_preset_dir(plugin_slug).join(format!("{stem}.json")), stem, params, extra)
+}
+
+fn write_user_preset(
+    path: std::path::PathBuf,
+    name: &str,
+    params: &[AtomicF32],
+    extra: serde_json::Value,
+) -> std::io::Result<std::path::PathBuf> {
     let preset = UserPreset {
         version: USER_PRESET_VERSION,
-        name: final_name.to_string(),
-        params: params.iter().map(|a| a.load(Ordering::Relaxed)).collect(),
+        name: name.to_string(),
+        params: live_values(params),
         extra,
     };
-    let file = std::fs::File::create(&path)?;
-    serde_json::to_writer_pretty(file, &preset)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    crate::user_preset::write_file(&path, &serde_json::to_vec_pretty(&preset)?)?;
     Ok(path)
 }
 
@@ -853,19 +868,13 @@ pub fn load_user_preset(
             "preset version mismatch",
         ));
     }
-    for (i, v) in preset.params.iter().enumerate() {
-        if let Some(atom) = params.get(i) {
-            atom.store(*v, Ordering::Relaxed);
-            if let Some(d) = dirty.get(i) {
-                d.store(true, Ordering::Relaxed);
-            }
-        }
-    }
+    recall_params(params, &preset.params, dirty);
     Ok(preset)
 }
 
 /// A/B snapshot pair — each slot is a frozen copy of every param.
 /// `current` points at which slot the user is editing right now.
+/// A slot is empty until something was saved into it.
 #[derive(Default)]
 pub struct AbSnapshot {
     pub a: std::sync::Mutex<Vec<f32>>,
@@ -876,63 +885,50 @@ pub struct AbSnapshot {
 impl AbSnapshot {
     pub fn new(n: usize) -> Self {
         Self {
-            a: std::sync::Mutex::new(vec![0.0; n]),
-            b: std::sync::Mutex::new(vec![0.0; n]),
+            a: std::sync::Mutex::new(Vec::with_capacity(n)),
+            b: std::sync::Mutex::new(Vec::with_capacity(n)),
             current_is_b: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
 
 /// Snapshot the live params into the currently-inactive slot (A or B,
-/// whichever the user isn't editing), then flip `current_is_b`. Drives
-/// the standard "copy A → B" pattern in DAW plugin UIs.
-pub fn ab_copy_to_other(
-    snap: &AbSnapshot,
-    params: &[AtomicF32],
-    dirty: &[AtomicBool],
-) {
+/// whichever the user isn't editing). The user stays on the slot they are
+/// on: `ab_swap` is the switch.
+pub fn ab_copy_to_other(snap: &AbSnapshot, params: &[AtomicF32], _dirty: &[AtomicBool]) {
     let was_b = snap.current_is_b.load(Ordering::Relaxed);
     let target = if was_b { &snap.a } else { &snap.b };
-    let mut t = target.lock().unwrap();
-    if t.len() != params.len() {
-        t.resize(params.len(), 0.0);
-    }
-    for (i, atom) in params.iter().enumerate() {
-        t[i] = atom.load(Ordering::Relaxed);
-    }
-    // Don't actually swap which slot we're on — A→B means copy, user
-    // stays on A. Use `ab_swap` for the actual swap.
-    let _ = dirty;
+    *target.lock().unwrap() = live_values(params);
 }
 
 /// Swap A↔B: snapshot live into current, then load the other slot back
 /// into the live params. Raises dirty on every param so REAPER records
-/// the switch into automation.
+/// the switch into automation. The first switch to a slot nobody filled
+/// keeps the live values: B starts as a copy of A, and the host hears nothing.
 pub fn ab_swap(snap: &AbSnapshot, params: &[AtomicF32], dirty: &[AtomicBool]) {
     let was_b = snap.current_is_b.load(Ordering::Relaxed);
     let current = if was_b { &snap.b } else { &snap.a };
     let other = if was_b { &snap.a } else { &snap.b };
-    // Save live into current slot.
-    {
-        let mut c = current.lock().unwrap();
-        if c.len() != params.len() {
-            c.resize(params.len(), 0.0);
-        }
-        for (i, atom) in params.iter().enumerate() {
-            c[i] = atom.load(Ordering::Relaxed);
-        }
-    }
-    // Load other slot into live + mark every param dirty.
-    let o = other.lock().unwrap();
-    for (i, atom) in params.iter().enumerate() {
-        if let Some(v) = o.get(i).copied() {
-            atom.store(v, Ordering::Relaxed);
-            if let Some(d) = dirty.get(i) {
-                d.store(true, Ordering::Relaxed);
-            }
-        }
-    }
+    *current.lock().unwrap() = live_values(params);
+    // Load other slot into live + mark every param dirty (empty: a no-op).
+    recall_params(params, &other.lock().unwrap(), dirty);
     snap.current_is_b.store(!was_b, Ordering::Relaxed);
+}
+
+fn live_values(params: &[AtomicF32]) -> Vec<f32> {
+    params.iter().map(|a| a.load(Ordering::Relaxed)).collect()
+}
+
+/// Write a stored set of values (a preset, an A/B slot) into the live params
+/// and mark each one dirty, so the host records the recall and its envelopes
+/// do not pull the old values back. Params past the end of `values` keep theirs.
+pub fn recall_params(params: &[AtomicF32], values: &[f32], dirty: &[AtomicBool]) {
+    for (i, (atom, v)) in params.iter().zip(values).enumerate() {
+        atom.store(*v, Ordering::Relaxed);
+        if let Some(d) = dirty.get(i) {
+            d.store(true, Ordering::Release);
+        }
+    }
 }
 
 /// Restore every param to its declared default. Marks every param dirty
@@ -943,7 +939,7 @@ pub fn init_params(params: &[AtomicF32], defs: &[ParamDef], dirty: &[AtomicBool]
             atom.store(def.default as f32, Ordering::Relaxed);
         }
         if let Some(d) = dirty.get(i) {
-            d.store(true, Ordering::Relaxed);
+            d.store(true, Ordering::Release);
         }
     }
 }
@@ -991,7 +987,7 @@ pub fn dirty_param_row(
     param_row(ui, atom, def);
     let after = atom.load(Ordering::Relaxed);
     if (after - before).abs() > 1e-9 {
-        dirty.store(true, Ordering::Relaxed);
+        dirty.store(true, Ordering::Release);
     }
 }
 
@@ -1007,6 +1003,16 @@ pub fn dirty_param_row(
 pub struct GestureBridge<'a> {
     pub begin: &'a [AtomicBool],
     pub end: &'a [AtomicBool],
+}
+
+impl GestureBridge<'_> {
+    /// A discrete edit whose value is already stored: Begin, dirty, End, in
+    /// the order `emit_param_edits` relies on.
+    fn pulse(&self, dirty: &AtomicBool, i: usize) {
+        if let Some(b) = self.begin.get(i) { b.store(true, Ordering::Release); }
+        dirty.store(true, Ordering::Release);
+        if let Some(e) = self.end.get(i) { e.store(true, Ordering::Release); }
+    }
 }
 
 /// Same as `dirty_param_row` but also fires CLAP gesture begin/end events
@@ -1043,16 +1049,16 @@ pub fn dirty_param_row_g(
         let resp = ui.add(slider);
         if resp.drag_started() {
             if let Some(b) = gesture.begin.get(param_idx) {
-                b.store(true, Ordering::Relaxed);
+                b.store(true, Ordering::Release);
             }
         }
         if resp.changed() {
             atom.store(value, Ordering::Relaxed);
-            dirty.store(true, Ordering::Relaxed);
+            dirty.store(true, Ordering::Release);
         }
         if resp.drag_stopped() {
             if let Some(e) = gesture.end.get(param_idx) {
-                e.store(true, Ordering::Relaxed);
+                e.store(true, Ordering::Release);
             }
         }
     });
@@ -1091,7 +1097,7 @@ pub fn dirty_toggle_row(
     toggle_row(ui, atom, def);
     let after = atom.load(Ordering::Relaxed);
     if (after - before).abs() > 1e-9 {
-        dirty.store(true, Ordering::Relaxed);
+        dirty.store(true, Ordering::Release);
     }
 }
 
@@ -1107,15 +1113,9 @@ pub fn dirty_toggle_row_g(
     let resp = toggle_row(ui, atom, def);
     let after = atom.load(Ordering::Relaxed);
     if (after - before).abs() > 1e-9 {
-        dirty.store(true, Ordering::Relaxed);
         // Toggle is a discrete step — pulse begin+end on the same frame
         // so touch-automation latches close instantly.
-        if let Some(b) = gesture.begin.get(param_idx) {
-            b.store(true, Ordering::Relaxed);
-        }
-        if let Some(e) = gesture.end.get(param_idx) {
-            e.store(true, Ordering::Relaxed);
-        }
+        gesture.pulse(dirty, param_idx);
     }
     let _ = resp;
 }
@@ -1154,7 +1154,7 @@ pub fn dirty_choice_row(
     dirty: &AtomicBool,
 ) {
     if choice_row(ui, atom, def, options) {
-        dirty.store(true, Ordering::Relaxed);
+        dirty.store(true, Ordering::Release);
     }
 }
 
@@ -1168,13 +1168,7 @@ pub fn dirty_choice_row_g(
     param_idx: usize,
 ) {
     if choice_row(ui, atom, def, options) {
-        dirty.store(true, Ordering::Relaxed);
-        if let Some(b) = gesture.begin.get(param_idx) {
-            b.store(true, Ordering::Relaxed);
-        }
-        if let Some(e) = gesture.end.get(param_idx) {
-            e.store(true, Ordering::Relaxed);
-        }
+        gesture.pulse(dirty, param_idx);
     }
 }
 
@@ -1588,6 +1582,9 @@ fn top_bar_inner(
     ui.add_space(4.0);
     new_selection
 }
+
+#[cfg(test)]
+pub(crate) mod ab_tests;
 
 #[cfg(test)]
 mod key_tests {

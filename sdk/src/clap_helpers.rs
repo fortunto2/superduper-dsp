@@ -10,6 +10,7 @@ use clack_plugin::events::event_types::{
     ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent,
 };
 use clack_plugin::events::io::OutputEvents;
+use clack_plugin::events::UnknownEvent;
 use clack_plugin::prelude::{ChannelPair, InputEvents};
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, Ordering as SyncOrdering};
@@ -302,40 +303,53 @@ pub fn load_simple_state_keyed(
     Ok((state.bypass, state.active_preset, state.key_track))
 }
 
-/// Push a `ParamValueEvent` into the host's output queue for every dirty
-/// parameter, then clear the bit. Lets GUI-driven changes show up in the
-/// host's automation lane — without this, knob moves made in the plugin
-/// window are invisible to the DAW.
+/// What the user did in the plugin window since the last block, to the host:
+/// per parameter gesture Begin, then Value, then End. Without the values a knob
+/// move is invisible to the DAW; without the gesture around them a host in
+/// touch / latch mode drops them (and never closes the latch without the End).
 ///
-/// Pattern: call once near the top of every `process()` *after* reading
-/// the input events but before doing DSP work. Cheap — one swap per
-/// param, no allocation.
-pub fn emit_dirty_param_events(
+/// Call once near the top of every `process()`. One swap per flag, no
+/// allocation. It clears `dirty`: read those flags before, not after.
+///
+/// The GUI raises the flags in the order Begin, value + dirty, End, each with
+/// `Release` (`synth_core::ui_kit::Ctl` does). They are read here in the
+/// opposite order, so an End seen has its Value and Begin seen too, and a Value
+/// its Begin, wherever between two of the stores the block runs.
+///
+/// A value outside its declared range stays inside the plugin: a host clamps
+/// it or refuses it, and a clamped one played back is another setting.
+pub fn emit_param_edits(
+    defs: &[ParamDef],
     params: &[AtomicF32],
     dirty: &[AtomicBool],
+    begin: &[AtomicBool],
+    end: &[AtomicBool],
     output: &mut OutputEvents,
 ) {
-    debug_assert_eq!(params.len(), dirty.len());
-    for (i, flag) in dirty.iter().enumerate() {
-        if flag.swap(false, SyncOrdering::AcqRel) {
-            let value = params[i].load(SyncOrdering::Relaxed) as f64;
-            let ev = ParamValueEvent::new(
-                0,
-                ClapId::new(i as u32),
-                Pckn::new(0u16, 0u16, 0u16, 0u32),
-                value,
-                Cookie::empty(),
-            );
-            // Put the flag back if the host's queue is full, so the next block
-            // retries. Dropping it lost the value for good: a preset recall
-            // marks every param dirty at once (lesson 21d — 38 of them in
-            // Wave), which is exactly when the queue overflows, and the host
-            // then records a half-written preset switch that reverts on
-            // playback. That is the failure 21d exists to prevent.
-            if output.try_push(&ev).is_err() {
-                flag.store(true, SyncOrdering::Release);
-            }
+    debug_assert!([defs.len(), dirty.len(), begin.len(), end.len()].iter().all(|n| *n == params.len()));
+    // A full host queue takes nothing more this block: what is left goes back
+    // to its flag and the next block retries. A preset recall marks every
+    // parameter at once (38 in Wave), which is when that happens, and a lost
+    // End would leave the host's latch armed for good.
+    let mut full = false;
+    let mut send = |raised: bool, flag: &AtomicBool, event: &UnknownEvent| {
+        if raised && (full || output.try_push(event).is_err()) {
+            full = true;
+            flag.store(true, SyncOrdering::Release);
         }
+    };
+    let flags = dirty.iter().zip(begin).zip(end);
+    for (i, ((def, value), ((dirty, begin), end))) in defs.iter().zip(params).zip(flags).enumerate() {
+        let id = ClapId::new(i as u32);
+        let ended = end.swap(false, SyncOrdering::AcqRel);
+        let moved = dirty.swap(false, SyncOrdering::AcqRel);
+        let v = value.load(SyncOrdering::Relaxed);
+        let began = begin.swap(false, SyncOrdering::AcqRel);
+        let legal = (def.min as f32..=def.max as f32).contains(&v);
+        let every_note = Pckn::new(0u16, 0u16, 0u16, 0u32);
+        send(began, begin, ParamGestureBeginEvent::new(0, id).as_ref());
+        send(moved && legal, dirty, ParamValueEvent::new(0, id, every_note, v as f64, Cookie::empty()).as_ref());
+        send(ended, end, ParamGestureEndEvent::new(0, id).as_ref());
     }
 }
 
@@ -475,43 +489,6 @@ pub fn split_io<'b>(c: ChannelPair<'b, f32>) -> Option<(&'b [f32], &'b mut [f32]
 // dirty flags were consumed) is gone: every effect runs
 // `synth_core::effect::begin_events` + `run_ports`, and LinEQ, its one user,
 // detects a moved parameter from its value snapshot (2026-10-21).
-/// Emit `ParamGestureBeginEvent` / `ParamGestureEndEvent` for every flag
-/// the GUI set since the previous block. Pair with `emit_dirty_param_events`
-/// — call this immediately after it, so the ordering inside the host's
-/// event stream is `Begin → Value → End` even within a single process
-/// block (each event is timestamped sample 0 and CLAP preserves insertion
-/// order for equal time stamps).
-///
-/// Why this matters: hosts in *touch* or *latch* automation modes only
-/// record while a gesture is open. Without the begin/end markers a knob
-/// drag looks like a sequence of disconnected automation points the host
-/// can't distinguish from external sample-and-hold modulation.
-pub fn emit_gesture_events(
-    begin: &[AtomicBool],
-    end: &[AtomicBool],
-    output: &mut OutputEvents,
-) {
-    debug_assert_eq!(begin.len(), end.len());
-    for (i, flag) in begin.iter().enumerate() {
-        if flag.swap(false, SyncOrdering::AcqRel) {
-            let ev = ParamGestureBeginEvent::new(0, ClapId::new(i as u32));
-            if output.try_push(&ev).is_err() {
-                flag.store(true, SyncOrdering::Release);
-            }
-        }
-    }
-    for (i, flag) in end.iter().enumerate() {
-        if flag.swap(false, SyncOrdering::AcqRel) {
-            let ev = ParamGestureEndEvent::new(0, ClapId::new(i as u32));
-            // A dropped End is worse than a dropped value: the host's touch /
-            // latch automation stays armed and keeps writing the parameter
-            // after the user let go of the knob.
-            if output.try_push(&ev).is_err() {
-                flag.store(true, SyncOrdering::Release);
-            }
-        }
-    }
-}
 
 /// Variant of `split_io` for **generators / synthesizers** — anything that
 /// has no audio input port and just wants the host's output buffer. The

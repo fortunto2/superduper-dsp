@@ -295,7 +295,8 @@ struct GuiState {
     /// User-preset filesystem state (named saves under
     /// `~/.superduper-dsp/wave/presets/`).
     user_presets: Vec<superduper_synth_core::user_preset::PresetName>,
-    selected_user_preset: Option<usize>,
+    /// The loaded one: the only name Save may write over.
+    selected_user_preset: Option<superduper_synth_core::user_preset::PresetName>,
     /// Sticky settings for the Neural Transform popup (drive + mix).
     neural: NeuralPopupState,
     /// Working "Save as…" name buffer for the toolbar text input.
@@ -458,12 +459,11 @@ fn apply_neural_transform(
 /// 32-bit float at 88200 Hz (Serum's convention). I/O errors are
 /// stashed as a toast — the canonical curve still lives in the JSON.
 fn write_sibling_wav(
+    repo: &crate::user_extra::WaveRepo,
     name: &superduper_synth_core::user_preset::PresetName,
     frames: &[Vec<f32>],
 ) -> Result<std::path::PathBuf, String> {
-    let dir = crate::user_extra::repo()
-        .base_dir()
-        .join("presets");
+    let dir = repo.base_dir().join("presets");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{}.wav", name.as_str()));
     if frames.len() <= 1 {
@@ -813,7 +813,7 @@ fn draw_mod_slot(
             });
         if src_v != prev_src {
             state.shared.params[src_idx].store(src_v as f32, Ordering::Relaxed);
-            state.shared.dirty_params[src_idx].store(true, Ordering::Relaxed);
+            state.shared.dirty_params[src_idx].store(true, Ordering::Release);
         }
         // ---- Destination dropdown ----
         let mut dst_v = state.shared.params[dst_idx].load(Ordering::Relaxed) as u32;
@@ -827,7 +827,7 @@ fn draw_mod_slot(
             });
         if dst_v != prev_dst {
             state.shared.params[dst_idx].store(dst_v as f32, Ordering::Relaxed);
-            state.shared.dirty_params[dst_idx].store(true, Ordering::Relaxed);
+            state.shared.dirty_params[dst_idx].store(true, Ordering::Release);
         }
         // ---- Amount slider ----
         let mut amt = state.shared.params[amt_idx].load(Ordering::Relaxed);
@@ -838,14 +838,14 @@ fn draw_mod_slot(
                 .clamping(egui::SliderClamping::Always),
         );
         if resp.drag_started() {
-            state.shared.gesture_begin[amt_idx].store(true, Ordering::Relaxed);
+            state.shared.gesture_begin[amt_idx].store(true, Ordering::Release);
         }
         if (amt - prev_amt).abs() > 1e-9 {
             state.shared.params[amt_idx].store(amt, Ordering::Relaxed);
-            state.shared.dirty_params[amt_idx].store(true, Ordering::Relaxed);
+            state.shared.dirty_params[amt_idx].store(true, Ordering::Release);
         }
         if resp.drag_stopped() {
-            state.shared.gesture_end[amt_idx].store(true, Ordering::Relaxed);
+            state.shared.gesture_end[amt_idx].store(true, Ordering::Release);
         }
     });
 }
@@ -1071,6 +1071,33 @@ fn draw_wave_canvas(
         state.user_edited = true;
     }
     changed
+}
+
+/// The Save button: write the live patch under the name in the field, into
+/// `repo` (the user's folder outside the tests). The result is the toast.
+fn save_user_preset(state: &mut GuiState, repo: &crate::user_extra::WaveRepo) {
+    let msg = match superduper_synth_core::user_preset::PresetName::new(&state.save_name_buf) {
+        Err(e) => format!("Bad name: {e}"),
+        Ok(name) => {
+            let preset = snapshot_preset(state, name.clone());
+            match repo.save_edited(&preset, state.selected_user_preset.as_ref(), PARAMS.len()) {
+                Err(e) => format!("Save failed: {e}"),
+                Ok(_) => {
+                    state.save_name_buf.clear();
+                    state.user_presets = repo.list();
+                    // Also a sibling .wav so Serum / Vital / Audacity can read
+                    // the curve. A failure is non-fatal: the JSON is canonical.
+                    let msg = match write_sibling_wav(repo, &name, &preset.extra.frames) {
+                        Ok(_) => format!("Saved '{name}' (+wav)"),
+                        Err(e) => format!("Saved '{name}', wav failed: {e}"),
+                    };
+                    state.selected_user_preset = Some(name);
+                    msg
+                }
+            }
+        }
+    };
+    state.last_io_msg = Some((msg, std::time::Instant::now()));
 }
 
 /// The plugin window without a host, for ui-gallery.
@@ -1300,6 +1327,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             state.preview_for_preset = None;
             state.user_edited = false;
             state.selected_node = None;
+            state.selected_user_preset = None;
             state.shared.active_preset.store(i as u32, Ordering::Relaxed);
         }
 
@@ -1309,36 +1337,36 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             // Dropdown of saved files.
             let cur_label = state
                 .selected_user_preset
-                .and_then(|i| state.user_presets.get(i))
+                .as_ref()
                 .map(|n| n.as_str())
                 .unwrap_or("—");
-            // Capture the click target as (idx, name) without holding a
+            // Capture the click target without holding a
             // borrow on state.user_presets — we need &mut state inside
             // the click handler.
-            let mut click: Option<(usize, superduper_synth_core::user_preset::PresetName)> = None;
+            let mut click: Option<superduper_synth_core::user_preset::PresetName> = None;
             egui::ComboBox::from_id_salt("wave_user_preset_combo")
                 .selected_text(cur_label)
                 .width(160.0)
                 .show_ui(ui, |ui| {
-                    for (i, name) in state.user_presets.iter().enumerate() {
+                    for name in &state.user_presets {
                         if ui
                             .selectable_label(
-                                state.selected_user_preset == Some(i),
+                                state.selected_user_preset.as_ref() == Some(name),
                                 name.as_str(),
                             )
                             .clicked()
                         {
-                            click = Some((i, name.clone()));
+                            click = Some(name.clone());
                         }
                     }
                 });
-            if let Some((i, name)) = click {
+            if let Some(name) = click {
                 match crate::user_extra::repo().load(&name, PARAMS.len()) {
                     Ok(preset) => {
-                        state.selected_user_preset = Some(i);
                         apply_user_preset(state, &preset);
                         state.last_io_msg =
                             Some((format!("Loaded '{name}'"), std::time::Instant::now()));
+                        state.selected_user_preset = Some(name);
                     }
                     Err(e) => {
                         state.last_io_msg =
@@ -1358,43 +1386,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                     .hint_text("name"),
             );
             if ui.button("Save").clicked() {
-                match superduper_synth_core::user_preset::PresetName::new(&state.save_name_buf) {
-                    Ok(name) => {
-                        let preset = snapshot_preset(state, name.clone());
-                        match crate::user_extra::repo().save(&preset, PARAMS.len()) {
-                            Ok(_path) => {
-                                // Also write a sibling .wav so Serum / Vital
-                                // / Audacity / any wavetable tool can read
-                                // the curve. Failure here is non-fatal —
-                                // JSON is the canonical source.
-                                // `snapshot_preset` always populates `frames`,
-                                // so pass it directly without an extra clone.
-                                let wav_msg = match write_sibling_wav(&name, &preset.extra.frames) {
-                                    Ok(_) => format!("Saved '{name}' (+wav)"),
-                                    Err(e) => format!("Saved '{name}', wav failed: {e}"),
-                                };
-                                state.save_name_buf.clear();
-                                state.user_presets = crate::user_extra::repo().list();
-                                state.selected_user_preset =
-                                    state.user_presets.iter().position(|n| n == &name);
-                                state.last_io_msg =
-                                    Some((wav_msg, std::time::Instant::now()));
-                            }
-                            Err(e) => {
-                                state.last_io_msg = Some((
-                                    format!("Save failed: {e}"),
-                                    std::time::Instant::now(),
-                                ));
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        state.last_io_msg = Some((
-                            format!("Bad name: {e}"),
-                            std::time::Instant::now(),
-                        ));
-                    }
-                }
+                save_user_preset(state, crate::user_extra::repo());
             }
             // N-frame picker — controls how many single-cycle frames
             // get extracted from the next WAV import. 1 = single
@@ -1848,3 +1840,6 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         });
     });
 }
+
+#[cfg(test)]
+mod save_tests;

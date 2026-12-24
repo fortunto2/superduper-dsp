@@ -289,8 +289,11 @@ impl PresetBar {
         }
     }
 
-    fn save_user(&mut self, name: &str, io: &PresetIo<'_>) {
-        match crate::gui::save_user_preset(&self.slug, name, io.params, serde_json::Value::Null) {
+    /// Write a user preset; `replace` is Save on the loaded one, otherwise a
+    /// new file. False when nothing was written (the status line says why).
+    fn save_user(&mut self, name: &str, io: &PresetIo<'_>, replace: bool) -> bool {
+        let write = if replace { crate::gui::replace_user_preset } else { crate::gui::save_user_preset };
+        match write(&self.slug, name, io.params, serde_json::Value::Null) {
             Ok(path) => {
                 let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(name).to_string();
                 self.rescan();
@@ -298,8 +301,16 @@ impl PresetBar {
                 self.baseline = Self::snapshot(io);
                 self.capture_in = 0;
                 self.status = Some(format!("saved {stem}"));
+                true
             }
-            Err(e) => self.status = Some(format!("save failed: {e}")),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                self.status = Some(format!("{e}: pick another name, or load it and press Save"));
+                false
+            }
+            Err(e) => {
+                self.status = Some(format!("save failed: {e}"));
+                false
+            }
         }
     }
 
@@ -351,8 +362,8 @@ impl PresetBar {
                 let (enter, esc) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
                 let name = buf.trim().to_string();
                 if (enter || ui.button("Save").clicked()) && !name.is_empty() {
-                    self.save_as = None;
-                    self.save_user(&name, &io);
+                    // Nothing written: the field stays open with the name in it.
+                    self.save_as = if self.save_user(&name, &io, false) { None } else { Some(name) };
                 } else if esc || ui.button("Cancel").clicked() {
                     self.save_as = None;
                 }
@@ -375,7 +386,9 @@ impl PresetBar {
                     .clicked()
                 {
                     match self.selected.clone() {
-                        Some(Selected::User(n)) => self.save_user(&n, &io),
+                        Some(Selected::User(n)) => {
+                            self.save_user(&n, &io, true);
+                        }
                         other => self.save_as = Some(other.map(|s| format!("{} copy", self.name_of(&s))).unwrap_or_default()),
                     }
                 }
@@ -845,6 +858,53 @@ mod tests {
             }
         }
         assert!(hits.contains(&1), "clicking next from Init picks Big (index 1); got {hits:?}");
+    }
+
+    /// The first click on B in every plugin window used to load zeros.
+    #[test]
+    fn the_first_click_on_b_keeps_the_sound() {
+        let params: Vec<AtomicF32> = [0.8, 4.0, 1.0].map(AtomicF32::new).into();
+        let dirty: Vec<AtomicBool> = DEFS.iter().map(|_| AtomicBool::new(false)).collect();
+        let ab = AbSnapshot::new(DEFS.len());
+        let bypass = AtomicBool::new(false);
+        let io = PresetIo { params: &params, defs: DEFS, dirty: &dirty, ab: &ab, bypass: &bypass, ignore: &[] };
+        let mut bar = PresetBar::new("sdsp-test-no-such-plugin", vec!["Init"], Some(0));
+        crate::gui::ab_tests::click_label("B", |ui| { bar.show(ui, io); });
+        assert!(ab.current_is_b.load(Ordering::Relaxed), "the click landed");
+        assert_eq!(PresetBar::snapshot(&io), [0.8, 4.0, 1.0]);
+        assert!(dirty.iter().all(|d| !d.load(Ordering::Relaxed)), "no zeros into the automation lanes");
+    }
+
+    #[test]
+    fn save_as_never_replaces_a_preset_and_save_does() {
+        // An absolute slug keeps the files out of the user's home.
+        let base = std::env::temp_dir().join(format!("sdsp-bar-{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        let params: Vec<AtomicF32> = [0.1, 1.0, 0.0].map(AtomicF32::new).into();
+        let dirty: Vec<AtomicBool> = DEFS.iter().map(|_| AtomicBool::new(false)).collect();
+        let ab = AbSnapshot::new(DEFS.len());
+        let bypass = AtomicBool::new(false);
+        let io = PresetIo { params: &params, defs: DEFS, dirty: &dirty, ab: &ab, bypass: &bypass, ignore: &[] };
+        let mut bar = PresetBar::new(base.to_str().unwrap(), vec!["Init"], Some(0));
+        let mix_in = |bar: &PresetBar, name: &str| read_user_preset(&bar.dir().join(format!("{name}.json")), 3).unwrap().params[0];
+        assert!(bar.save_user("бас", &io, false));
+        params[0].store(0.2, Ordering::Relaxed);
+        assert!(bar.save_user("пэд", &io, false));
+        assert_eq!(bar.user, ["бас", "пэд"]);
+
+        params[0].store(0.3, Ordering::Relaxed);
+        bar.save_as = Some("бас".into());
+        crate::gui::ab_tests::click_label("Save", |ui| { bar.show(ui, io); });
+        assert_eq!(mix_in(&bar, "бас"), 0.1, "Save as kept the old preset");
+        assert_eq!(bar.save_as.as_deref(), Some("бас"), "and the field stays open");
+        assert!(bar.status.as_ref().is_some_and(|s| s.contains("already exists")), "{:?}", bar.status);
+
+        bar.save_as = None;
+        bar.selected = Some(Selected::User("бас".into()));
+        crate::gui::ab_tests::click_label("Save", |ui| { bar.show(ui, io); });
+        assert_eq!(mix_in(&bar, "бас"), 0.3, "Save on the loaded preset updates it");
+        assert_eq!(mix_in(&bar, "пэд"), 0.2);
+        std::fs::remove_dir_all(&base).ok();
     }
 
     #[test]

@@ -7,7 +7,8 @@
 //!
 //! ## Domain model
 //!
-//! - [`PresetName`] — value object, sanitised non-empty `[A-Za-z0-9 _-]{1..=64}`.
+//! - [`PresetName`] — value object, sanitised non-empty: letters and digits of
+//!   any script, space, `_`, `-`, 1..=64 of them.
 //! - [`UserPreset<E>`] — entity, schema-versioned. Generic over a
 //!   plugin-specific `extra: E: PresetExtra` payload so e.g. Wave can
 //!   carry its drawn `frame_a` curve and Kubyz can carry harmonics +
@@ -64,6 +65,8 @@ pub enum PresetError {
         PRESET_FORMAT_VERSION
     )]
     UnsupportedVersion(u32),
+    #[error("\"{0}\" already exists: pick another name, or load it first to update it")]
+    AlreadyExists(PresetName),
     #[error("extra payload invalid: {0}")]
     ExtraInvalid(String),
     #[error("filesystem: {0}")]
@@ -76,32 +79,50 @@ pub enum PresetError {
 // PresetName — value object
 // ---------------------------------------------------------------------------
 
-/// Sanitised preset name. ASCII alphanumeric + space / dash / underscore;
-/// other characters are folded to `_`. Constructed via [`Self::new`] only
+/// The file-name rule of every user preset: letters and digits of any script,
+/// space, dash and underscore stay, the rest folds to `_`. Until 2026-12-24
+/// only ASCII stayed, so every three-letter Cyrillic name was the file
+/// `___.json`; those files still list and load, `_` maps to itself.
+pub(crate) fn sanitise_name(raw: &str) -> String {
+    let folded: String = raw
+        .chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '_' })
+        .collect();
+    folded.trim().to_string()
+}
+
+/// Write a whole file or leave the old one as it was: a temporary file in the
+/// same folder (created if missing), then a rename. The temporary name does
+/// not end in `.json`, so a leftover one never shows up as a preset.
+pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    // Two instances may save at once: each writes its own temporary file.
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_file_name(format!(".{}-{n}.tmp", std::process::id()));
+    std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+/// Sanitised preset name (`sanitise_name`). Constructed via [`Self::new`] only
 /// — the inner `String` is private so consumers can't bypass validation.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct PresetName(String);
 
 impl PresetName {
     pub fn new(raw: &str) -> Result<Self, PresetError> {
-        let sanitised: String = raw
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_') {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let trimmed = sanitised.trim().to_string();
-        if trimmed.is_empty() {
+        let name = sanitise_name(raw);
+        if name.is_empty() {
             return Err(PresetError::EmptyName);
         }
-        if trimmed.len() > PRESET_NAME_MAX {
-            return Err(PresetError::NameTooLong(trimmed.len()));
+        let chars = name.chars().count();
+        if chars > PRESET_NAME_MAX {
+            return Err(PresetError::NameTooLong(chars));
         }
-        Ok(Self(trimmed))
+        Ok(Self(name))
     }
 
     pub fn as_str(&self) -> &str {
@@ -289,18 +310,26 @@ impl<E: PresetExtra> PresetRepo<E> {
     }
 
     /// Validate then write to `<base>/presets/<name>.json`. Creates
-    /// directories as needed. Returns the final path.
-    pub fn save(
+    /// directories as needed. Returns the final path. A preset already saved
+    /// under that name stays: [`PresetError::AlreadyExists`].
+    pub fn save(&self, preset: &UserPreset<E>, expected_param_count: usize) -> Result<PathBuf, PresetError> {
+        self.save_edited(preset, None, expected_param_count)
+    }
+
+    /// [`Self::save`] while the preset `loaded` is being edited: saving under
+    /// its own name updates it, any other taken name is still refused.
+    pub fn save_edited(
         &self,
         preset: &UserPreset<E>,
+        loaded: Option<&PresetName>,
         expected_param_count: usize,
     ) -> Result<PathBuf, PresetError> {
         preset.validate_for(expected_param_count)?;
-        let dir = self.presets_dir();
-        std::fs::create_dir_all(&dir)?;
-        let path = dir.join(preset.name.filename());
-        let file = std::fs::File::create(&path)?;
-        serde_json::to_writer_pretty(file, preset)?;
+        let path = self.presets_dir().join(preset.name.filename());
+        if loaded != Some(&preset.name) && path.exists() {
+            return Err(PresetError::AlreadyExists(preset.name.clone()));
+        }
+        write_file(&path, &serde_json::to_vec_pretty(preset)?)?;
         Ok(path)
     }
 
@@ -313,9 +342,7 @@ impl<E: PresetExtra> PresetRepo<E> {
         expected_param_count: usize,
     ) -> Result<(), PresetError> {
         preset.validate_for(expected_param_count)?;
-        std::fs::create_dir_all(&self.base_dir)?;
-        let file = std::fs::File::create(self.last_path())?;
-        serde_json::to_writer(file, preset)?;
+        write_file(&self.last_path(), &serde_json::to_vec(preset)?)?;
         Ok(())
     }
 
@@ -439,6 +466,73 @@ mod tests {
         };
         let err = preset.validate_for(3).unwrap_err();
         assert!(matches!(err, PresetError::UnsupportedVersion(999)));
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("sdsp-preset-{tag}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        dir
+    }
+
+    #[test]
+    fn cyrillic_names_stay_apart_and_a_taken_name_is_refused() {
+        let base = scratch("names");
+        let repo: PresetRepo<()> = PresetRepo::with_base_dir(base.clone());
+        let save = |name: &str, v: f32| repo.save(&UserPreset::new(PresetName::new(name).unwrap(), vec![v], ()).unwrap(), 1);
+        save("бас", 1.0).unwrap();
+        save("пэд", 2.0).unwrap();
+        assert!(matches!(save("бас", 3.0), Err(PresetError::AlreadyExists(_))));
+        let names = repo.list();
+        assert_eq!(names.iter().map(PresetName::as_str).collect::<Vec<_>>(), ["бас", "пэд"]);
+        assert_eq!(repo.load(&names[0], 1).unwrap().params, [1.0], "the first one is untouched");
+        // The limit counts letters, not bytes: 64 Cyrillic ones are fine.
+        assert!(PresetName::new(&"ж".repeat(PRESET_NAME_MAX)).is_ok());
+        assert!(matches!(PresetName::new(&"ж".repeat(PRESET_NAME_MAX + 1)), Err(PresetError::NameTooLong(65))));
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn the_loaded_preset_can_be_updated_under_its_own_name_only() {
+        let base = scratch("edited");
+        let repo: PresetRepo<()> = PresetRepo::with_base_dir(base.clone());
+        let name = |n: &str| PresetName::new(n).unwrap();
+        let preset = |n: &str, v: f32| UserPreset::new(name(n), vec![v], ()).unwrap();
+        repo.save(&preset("Bass", 1.0), 1).unwrap();
+        repo.save(&preset("Pad", 2.0), 1).unwrap();
+        repo.save_edited(&preset("Bass", 3.0), Some(&name("Bass")), 1).unwrap();
+        assert!(matches!(repo.save_edited(&preset("Pad", 4.0), Some(&name("Bass")), 1), Err(PresetError::AlreadyExists(_))));
+        assert!(matches!(repo.save_edited(&preset("Bass", 5.0), None, 1), Err(PresetError::AlreadyExists(_))));
+        assert_eq!(repo.load(&name("Bass"), 1).unwrap().params, [3.0]);
+        assert_eq!(repo.load(&name("Pad"), 1).unwrap().params, [2.0]);
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn a_preset_saved_under_an_old_folded_name_still_lists_and_loads() {
+        let base = scratch("old");
+        std::fs::create_dir_all(base.join("presets")).unwrap();
+        std::fs::write(base.join("presets/___.json"), r#"{"version":1,"name":"___","params":[0.25],"extra":null}"#).unwrap();
+        let repo: PresetRepo<()> = PresetRepo::with_base_dir(base.clone());
+        let names = repo.list();
+        assert_eq!(names.len(), 1);
+        assert_eq!(repo.load(&names[0], 1).unwrap().params, [0.25]);
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_old_file_and_no_leftovers() {
+        let base = scratch("atomic");
+        let target = base.join("last.json");
+        write_file(&target, b"old").unwrap();
+        write_file(&target, b"new").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        // A rename onto a folder fails: the temporary file must not stay.
+        std::fs::create_dir_all(base.join("taken")).unwrap();
+        assert!(write_file(&base.join("taken"), b"x").is_err());
+        let mut left: Vec<_> = std::fs::read_dir(&base).unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["last.json", "taken"]);
+        std::fs::remove_dir_all(&base).ok();
     }
 
     #[test]

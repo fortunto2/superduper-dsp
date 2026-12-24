@@ -100,11 +100,24 @@ pub static PRESETS: &[Preset] = &[
     ]),
 ];
 
+/// Recall a preset: every value into the shared atomics, and to the host.
 pub fn apply(shared: &crate::SharedParamsInner, preset: &Preset) {
-    use std::sync::atomic::Ordering;
-    for (i, v) in preset.values.iter().enumerate() {
-        if let Some(atom) = shared.params.get(i) {
-            atom.store(*v, Ordering::Relaxed);
-        }
+    superduper_synth_core::gui::recall_params(&shared.params, &preset.values, &shared.dirty_params);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn factory_presets_fit_the_table_and_reach_the_host() {
+        let table: Vec<_> = super::PRESETS.iter().map(|p| (p.name, &p.values[..])).collect();
+        // Stored as 100 on a 0..=3 selector, which switches the filter off.
+        // The value is how sessions sound today (the owner's call), and the
+        // host never hears it: clamped to 3 it would be the 300 Hz filter.
+        let known = &[("Voice Duck", "SC HPF")];
+        sdsp_test_kit::params::check_presets("superduper-compressor", crate::PARAMS, &table, known, |i| {
+            let s = crate::PluginShared::new().shared_handle();
+            super::apply(&s, &super::PRESETS[i]);
+            sdsp_test_kit::params::heard_by_host(crate::PARAMS, &s.params, &s.dirty_params)
+        });
     }
 }

@@ -757,12 +757,12 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // otherwise spin up ~10⁻³⁸ floats that murder CPU on long releases.
         let _denormals = superduper_dsp_sdk::denormals::Guard::new();
 
-        superduper_dsp_sdk::clap_helpers::emit_dirty_param_events(
+        // What the user moved in the window, to the host: per parameter
+        // gesture Begin, Value, End.
+        superduper_dsp_sdk::clap_helpers::emit_param_edits(
+            PARAMS,
             &self.shared.params,
             &self.shared.dirty_params,
-            events.output,
-        );
-        superduper_dsp_sdk::clap_helpers::emit_gesture_events(
             &self.shared.gesture_begin,
             &self.shared.gesture_end,
             events.output,

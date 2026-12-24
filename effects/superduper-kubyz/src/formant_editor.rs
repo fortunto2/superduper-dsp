@@ -283,7 +283,7 @@ fn handle_input(
     let gesture = |slot: usize, flags: &[std::sync::atomic::AtomicBool]| {
         // Only F1–F3 are host params; a centre drag on them is a gesture.
         if slot < PARAM_BANDS {
-            flags[P_F1 + slot].store(true, Ordering::Relaxed);
+            flags[P_F1 + slot].store(true, Ordering::Release);
         }
     };
     if response.drag_started() {

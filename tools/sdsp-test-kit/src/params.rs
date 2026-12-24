@@ -18,7 +18,12 @@
 //! breaks every saved project that automates the plugin; until now the only
 //! guard against that was memory.
 
-use superduper_dsp_sdk::clap_helpers::ParamDef;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use atomic_float::AtomicF32;
+use clack_plugin::events::event_types::ParamValueEvent;
+use clack_plugin::events::io::EventBuffer;
+use superduper_dsp_sdk::clap_helpers::{emit_param_edits, ParamDef};
 
 /// Panics with a specific message if the table is internally inconsistent.
 pub fn check_table(plugin: &str, params: &[ParamDef], stepped: &[u32]) {
@@ -92,6 +97,57 @@ pub fn check_table(plugin: &str, params: &[ParamDef], stepped: &[u32]) {
         "{plugin}'s parameter table is inconsistent:\n{}",
         problems.join("\n")
     );
+}
+
+/// What the next block tells the host about each parameter: the live value and
+/// the one sent, if any. For the `recall` of [`check_presets`].
+pub fn heard_by_host(defs: &[ParamDef], params: &[AtomicF32], dirty: &[AtomicBool]) -> Vec<(f32, Option<f64>)> {
+    let idle: Vec<AtomicBool> = params.iter().map(|_| AtomicBool::new(false)).collect();
+    let mut out = EventBuffer::new();
+    emit_param_edits(defs, params, dirty, &idle, &idle, &mut out.as_output());
+    let mut heard: Vec<_> = params.iter().map(|p| (p.load(Ordering::Relaxed), None)).collect();
+    for v in out.iter().filter_map(|e| e.as_event::<ParamValueEvent>()) {
+        if let Some(id) = v.param_id() { heard[id.get() as usize].1 = Some(v.value()); }
+    }
+    heard
+}
+
+/// Factory presets against the parameter table and the host.
+///
+/// Every stored value is inside its parameter's range, and `recall(i)` —
+/// preset `i` applied to a fresh instance, then [`heard_by_host`] — carries the
+/// values and tells the host each one. Otherwise the host records nothing and
+/// its envelopes pull the old values back. `known` names the
+/// `(preset, parameter)` pairs that are out of range today: those stay inside
+/// the plugin, and one that fits again must leave the list.
+pub fn check_presets(
+    plugin: &str,
+    params: &[ParamDef],
+    presets: &[(&str, &[f32])],
+    known: &[(&str, &str)],
+    mut recall: impl FnMut(usize) -> Vec<(f32, Option<f64>)>,
+) {
+    let mut problems = Vec::new();
+    for (i, (preset, values)) in presets.iter().enumerate() {
+        let live = recall(i);
+        assert_eq!((values.len(), live.len()), (params.len(), params.len()), "{plugin} {preset}: one value per parameter");
+        for ((p, v), (got, sent)) in params.iter().zip(*values).zip(live) {
+            let name = String::from_utf8_lossy(p.name);
+            let fits = (p.min as f32..=p.max as f32).contains(v);
+            match (fits, known.contains(&(*preset, &*name))) {
+                (false, false) => problems.push(format!("  {preset}: {name} = {v} outside {}..={}", p.min, p.max)),
+                (true, true) => problems.push(format!("  {preset}: {name} fits now, drop it from the known list")),
+                _ => {}
+            }
+            if got != *v {
+                problems.push(format!("  {preset}: {name} is {got} after the recall, the preset says {v}"));
+            }
+            if sent != fits.then_some(*v as f64) {
+                problems.push(format!("  {preset}: {name} = {v}, and the host was told {sent:?}"));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{plugin}'s factory presets:\n{}", problems.join("\n"));
 }
 
 /// Record the table's shape so a change to it shows up in review.

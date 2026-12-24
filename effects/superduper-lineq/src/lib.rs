@@ -173,7 +173,7 @@ pub struct PluginAudioProcessor<'a> {
     dry_r: LatencyDelay,
     sample_rate: f32,
     /// Last param values the FIR was designed for. The dirty_params array
-    /// cannot be used for this: emit_dirty_param_events clears it at the top
+    /// cannot be used for this: emit_param_edits clears it at the top
     /// of every block, so by the time the rebuild check ran, every flag was
     /// already false and host automation never triggered a redesign at all.
     last_params: [f32; PARAMS.len()],

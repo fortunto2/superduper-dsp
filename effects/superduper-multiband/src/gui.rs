@@ -87,16 +87,11 @@ pub fn open_window<P: HasRawWindowHandle>(parent: &P, shared: SharedParams, resi
     )
 }
 
-/// Store a param from the GUI the way the host must hear it: value, dirty,
-/// and a begin/end gesture pulse.
+/// Store a param while its drag gesture is open; a click goes through
+/// `Ctl::set`, which is a whole gesture.
 pub(crate) fn set_param(sh: &crate::SharedParamsInner, i: usize, v: f32) {
     sh.params[i].store(v, Ordering::Relaxed);
-    sh.dirty_params[i].store(true, Ordering::Relaxed);
-}
-
-fn pulse_gesture(sh: &crate::SharedParamsInner, i: usize) {
-    sh.gesture_begin[i].store(true, Ordering::Relaxed);
-    sh.gesture_end[i].store(true, Ordering::Relaxed);
+    sh.dirty_params[i].store(true, Ordering::Release);
 }
 
 /// The plugin window without a host, for ui-gallery.
@@ -134,11 +129,11 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             crate::gui_spectrum::draw(ui, state);
             ui.add_space(4.0);
-            band_tabs(ui, state);
+            let sh = state.shared.clone();
+            let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
+            band_tabs(ui, state, &ctl);
             ui.add_space(2.0);
 
-            let sh = &state.shared;
-            let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
             band_section(ui, &ctl, state.selected_band);
             card(ui, "Key (bus track — one per instance)", |ui| {
                 superduper_synth_core::mix_view::key_picker(ui, &state.shared.scope);
@@ -148,13 +143,13 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                         .small(),
                 );
             });
-            global_section(ui, sh, &ctl);
+            global_section(ui, &sh, &ctl);
             help(ui);
         });
     });
 }
 
-fn band_tabs(ui: &mut egui::Ui, state: &mut GuiState) {
+fn band_tabs(ui: &mut egui::Ui, state: &mut GuiState, ctl: &Ctl<'_>) {
     let sh = &state.shared;
     let s = settings_from(&sh.params);
     if state.selected_band >= s.bands { state.selected_band = s.bands - 1; }
@@ -175,8 +170,7 @@ fn band_tabs(ui: &mut egui::Ui, state: &mut GuiState) {
             let on = sh.params[i].load(Ordering::Relaxed) >= 0.5;
             let txt = format!("[{}] B{} {label}", if on { "X" } else { " " }, b + 1);
             if ui.selectable_label(on, egui::RichText::new(txt).color(core_gui::GREEN).monospace()).clicked() {
-                set_param(sh, i, if on { 0.0 } else { 1.0 });
-                pulse_gesture(sh, i);
+                ctl.set(i, if on { 0.0 } else { 1.0 });
             }
         }
     });
@@ -198,8 +192,7 @@ fn global_section(ui: &mut egui::Ui, sh: &crate::SharedParamsInner, ctl: &Ctl<'_
             for n in 2..=MAX_BANDS {
                 let txt = format!("{}{n}", if cur == n { "●" } else { "○" });
                 if ui.selectable_label(cur == n, egui::RichText::new(txt).color(core_gui::GREEN).monospace()).clicked() {
-                    set_param(sh, P_BANDS, n as f32);
-                    pulse_gesture(sh, P_BANDS);
+                    ctl.set(P_BANDS, n as f32);
                 }
             }
         });

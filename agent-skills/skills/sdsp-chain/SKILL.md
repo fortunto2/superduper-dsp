@@ -228,6 +228,8 @@ automate = { Learn = [[0.0, 1.0], [0.9, 1.0], [0.95, 0.0]] }   # learn the first
 
 - **Sample rate comes from the input file.** All inputs must share a rate (a mismatch
   is a clear error, not a silently wrong render).
+- **No broken sample passes.** NaN or infinity in a track, a key, a stage's output or the mix is an
+  error that names the place and the second, and no file is written.
 - **No sample is dropped.** The final partial block is padded and the output truncated
   back to the input length, so output length == input length (+ `tail_s`).
 - **Deterministic.** Fixed 256-frame blocks, so a render is identical regardless of

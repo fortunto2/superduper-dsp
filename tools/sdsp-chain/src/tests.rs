@@ -152,6 +152,41 @@ fn what_cannot_stay_aligned_or_clean_is_an_error() {
     assert!(curve.err().expect("LinEq automated, render passed").contains("lineq"));
 }
 
+#[test]
+fn a_broken_sample_stops_the_render_where_it_appears() {
+    fn breaks(_: &ParamSet, _: &AutoSet, io: StageIo) -> Result<Audio, String> {
+        let mut a = io.input.clone();
+        a.r[24_000] = f32::INFINITY;
+        Ok(a)
+    }
+    let broken: &'static PluginSpec = Box::leak(Box::new(PluginSpec { key: "broken", render: breaks, ..*spec("eq") }));
+    let chain = |input: Audio, stages: &[ResolvedStage]| {
+        render::run_chain("", input, stages, None, &mut render::SidechainCache::new(), None, false)
+    };
+    let stage = |spec| ResolvedStage { spec, params: vec![], auto: vec![], sidechain: None };
+    assert!(chain(tone(440.0, 0.3, 1.0), &[stage(spec("eq"))]).is_ok());
+    let e = chain(tone(440.0, 0.3, 1.0), &[stage(spec("eq")), stage(broken)]).err().expect("infinity passed");
+    assert!(e.contains("stage 2 (broken)") && e.contains("0.500 s"), "{e}");
+
+    // From a file: as a part, and as a key. Exit 0 and a broken out.wav before.
+    let dir = scratch("broken-sample");
+    let mut bad = tone(440.0, 0.3, 1.0);
+    bad.l[12_000] = f32::NAN;
+    let good = tone(300.0, 0.3, 1.0);
+    for (name, a) in [("bad.wav", &bad), ("good.wav", &good)] {
+        write_stereo_f32_wav(&dir.join(name), &a.l, &a.r, SR as u32).unwrap();
+    }
+    for (toml, names) in [
+        ("[[track]]\nname='lead'\ninput='bad.wav'", "track 'lead'"),
+        ("[[track]]\nname='lead'\ninput='good.wav'\nsidechain='bad.wav'\n[[track.stage]]\nplugin='compressor'", "sidechain"),
+    ] {
+        let out = run_status(&dir, toml, &[]);
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!out.status.success() && said.contains(names) && said.contains("0.250 s"), "{toml}: {said}");
+        assert!(!dir.join("out.wav").exists(), "{toml}: a file was written");
+    }
+}
+
 /// A scratch folder for one test, emptied first.
 fn scratch(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("sdsp-chain-test-{}-{name}", std::process::id()));

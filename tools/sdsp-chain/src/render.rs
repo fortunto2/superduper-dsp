@@ -49,6 +49,7 @@ impl SidechainCache {
                     a.sr
                 ));
             }
+            check_finite(&format!("sidechain {path}"), &a)?;
             a.resize(frames);
             self.files.insert(path.to_string(), a);
         }
@@ -98,6 +99,7 @@ pub(crate) fn run_chain(
         }
         let io = StageIo { input: &cur, sidechain: sc.as_ref(), bpm };
         cur = (st.spec.render)(&st.params, &st.auto, io)?;
+        check_finite(&format!("stage {} ({})", i + 1, st.spec.key), &cur)?;
         let mut tag = format!("{label}{}. {}", i + 1, st.spec.key);
         if sc.is_some() {
             tag.push_str(" +sc");
@@ -105,6 +107,16 @@ pub(crate) fn run_chain(
         if report { measure(&tag, &cur); }
     }
     Ok(cur)
+}
+
+/// One NaN or infinity stays in every filter it meets and in the file, while the render reads as finished.
+/// So it stops here, at the first signal that carries one.
+fn check_finite(what: &str, a: &Audio) -> Result<(), String> {
+    let first = |ch: &[f32]| ch.iter().position(|x| !x.is_finite());
+    match first(&a.l).into_iter().chain(first(&a.r)).min() {
+        None => Ok(()),
+        Some(at) => Err(format!("{what}: a sample is not a number or is infinite, first at {:.3} s", at as f64 / a.sr)),
+    }
 }
 
 /// Morph without a target timbre passes the voice through untouched, which reads as a finished render.
@@ -286,6 +298,7 @@ pub(crate) fn render(cfg: &Config, cli_input: Option<PathBuf>, capture: Option<&
     let mut sc_cache = SidechainCache::new();
     let multiple = tracks.len() > 1;
     let master = mix_tracks(cfg, tracks, frames, sr, written_notes, &mut sc_cache, capture)?;
+    check_finite("the mix of the tracks", &master)?;
 
     if multiple || !cfg.master.is_empty() {
         progress!(report, "── master");
@@ -631,6 +644,8 @@ fn mix_tracks(
             progress!(report, "── {}", t.name);
             measure("in", &t.audio);
         }
+        let in_track = |e: String| format!("track '{}': {e}", t.name);
+        check_finite("its audio before the chain", &t.audio).map_err(in_track)?;
         let default_sc = t.sidechain.as_deref().or(cfg.sidechain.as_deref());
         let rendered = run_chain(
             "  ",

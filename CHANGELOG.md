@@ -45,3 +45,5 @@ differently than before.
   silence the second. **Changes the sound of existing mixes** with such notes.
 - `sdsp-chain`: `vocal` gets its `sidechain`, so `Ext Key = 1` listens to it. The chain ignored the key and the
   de-esser followed the voice. **Changes the sound of existing mixes** that set both.
+- `sdsp-chain`: a sample that is not a number or is infinite, in a track, a key, a stage's output or the mix, is an
+  error that names the place. It was written to the file and reported as success.

@@ -386,3 +386,26 @@ fn every_shipped_config_is_one_this_binary_reads() {
         }
     }
 }
+
+/// A muted 100 Hz key at `key_db` dBFS peak ducking a 1 kHz tone: how far the tone drops.
+fn duck_depth(dir: &Path, key_db: f64, duck: &str) -> f64 {
+    let write = |name: &str, a: &Audio| write_stereo_f32_wav(&dir.join(name), &a.l, &a.r, SR as u32).unwrap();
+    let part = tone(1000.0, 0.25, 2.0);
+    write("part.wav", &part);
+    write("key.wav", &tone(100.0, 10f64.powf(key_db / 20.0), 2.0));
+    let d = dir.display();
+    let cfg: Config = toml::from_str(&format!(
+        "[[track]]\nname='key'\ninput='{d}/key.wav'\nmute=true\n\
+         [[track]]\nname='part'\ninput='{d}/part.wav'\nduck_from='key'\n{duck}\n")).unwrap();
+    let mix = render(&cfg, None, None).unwrap();
+    level(&part, 0.5, 1.5) - level(&mix, 0.5, 1.5)
+}
+
+#[test]
+fn duck_db_is_the_depth_whatever_the_key_level() {
+    let dir = scratch("duck");
+    for (key_db, depth) in [(-20.0, 5.0), (-6.0, 5.0), (0.0, 5.0), (-6.0, 12.0), (-20.0, 24.0)] {
+        let drop = duck_depth(&dir, key_db, &format!("duck_db={depth:?}"));
+        assert!((drop - depth).abs() < 0.5, "key at {key_db} dBFS, duck_db {depth}: dropped {drop:.1} dB");
+    }
+}

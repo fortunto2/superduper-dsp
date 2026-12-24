@@ -309,7 +309,7 @@ mute = true              # optional: key only, never heard
 name = "bass"
 input = "bass.wav"
 duck_from = "kick"       # appends a compressor keyed off the kick's render
-duck_db = 5.0            # depth in dB
+duck_db = 5.0            # depth in dB, the same for any key above about -20 dBFS
 duck_release_ms = 90     # back up before the next beat (90 ms suits 100-150 BPM)
 ```
 

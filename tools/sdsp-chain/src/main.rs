@@ -937,7 +937,8 @@ struct TrackCfg {
     /// limiter eats the result. Ducking the bass 3-6 dB for ~90 ms gives the
     /// kick its own moment and hands back the headroom.
     duck_from: Option<String>,
-    /// How hard to duck, in dB of gain reduction. Default 5.
+    /// How hard to duck, in dB of gain reduction (1..24), the same for any key
+    /// above about -20 dBFS. Default 5.
     duck_db: Option<f64>,
     /// How long to stay down, in ms. Default 90 — recovered before the next
     /// beat at anything from 100 to 150 BPM.

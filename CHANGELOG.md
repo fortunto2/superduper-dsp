@@ -14,3 +14,6 @@ differently than before.
   next to `[[track]]`, and `notes`, `preset`, `params`, `automate` or `duration_s` on a WAV track, are errors too.
 - `sdsp-chain`: `preset = <index>` works on an effect stage. `params = { Preset = N }` there never recalled
   anything and is now an error that says so.
+- `sdsp-chain`: `duck_db` is the depth of the duck in dB. It was used as a ratio, so a loud key ducked far
+  deeper than asked (`duck_db = 5` under a kick at 0 dBFS took about 21 dB). Raise `duck_db` where the old
+  depth was wanted. **Changes the sound of existing mixes.**

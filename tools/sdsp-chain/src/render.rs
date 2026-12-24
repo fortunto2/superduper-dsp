@@ -423,13 +423,15 @@ fn duck_stage(t: &TrackCfg, key: &str) -> Result<ResolvedStage, String> {
     // Fast attack so the duck lands on the transient, no lookahead
     // (ducking early sounds like a mistake), and the sidechain HPF
     // off — the key here IS low end, filtering it would deafen the
-    // detector. Ratio and threshold are derived from the requested
-    // depth so the knob the user turns is "how many dB".
+    // detector. The depth is Range, a hard floor on the reduction; the
+    // threshold lies far enough below a -20 dBFS key that the steep ratio
+    // always reaches that floor, so a louder key ducks no deeper.
     let depth = t.duck_db.unwrap_or(5.0).clamp(1.0, 24.0);
     let release = t.duck_release_ms.unwrap_or(90.0).clamp(5.0, 1000.0);
     let mut params: BTreeMap<String, f64> = BTreeMap::new();
-    params.insert("Threshold".into(), -26.0);
-    params.insert("Ratio".into(), (1.0 + depth * 1.0).min(20.0));
+    params.insert("Threshold".into(), -22.0 - 1.1 * depth);
+    params.insert("Ratio".into(), 20.0);
+    params.insert("Range".into(), depth);
     params.insert("Attack".into(), 0.5);
     params.insert("Release".into(), release);
     params.insert("Knee".into(), 3.0);

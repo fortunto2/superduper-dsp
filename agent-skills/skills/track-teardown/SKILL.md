@@ -129,11 +129,6 @@ makes the result yours rather than a copy.
 
 ## Gotchas in our own tools
 
-- **`duck_from`/`duck_db` in sdsp-chain is not a depth in dB.** It fixes the
-  threshold at −26 dB and turns `duck_db` into a ratio, so `3.5` against a kick
-  peaking at 0 dBFS asks for ~20 dB of gain reduction — held permanently when
-  kick and bass share every beat. Use an explicit `[[track.stage]]` compressor
-  with `sidechain = "track:kick"` and real numbers.
 - **An automated LP that dips below a fixed HP silences the layer.** It read as
   −36 LUFS and no gain would have fixed it.
 - **A stretched drone has almost no energy above 800 Hz.** PaulStretch keeps

@@ -859,6 +859,7 @@ pub fn load_user_preset(
 
 /// A/B snapshot pair — each slot is a frozen copy of every param.
 /// `current` points at which slot the user is editing right now.
+/// A slot is empty until something was saved into it.
 #[derive(Default)]
 pub struct AbSnapshot {
     pub a: std::sync::Mutex<Vec<f32>>,
@@ -869,8 +870,8 @@ pub struct AbSnapshot {
 impl AbSnapshot {
     pub fn new(n: usize) -> Self {
         Self {
-            a: std::sync::Mutex::new(vec![0.0; n]),
-            b: std::sync::Mutex::new(vec![0.0; n]),
+            a: std::sync::Mutex::new(Vec::with_capacity(n)),
+            b: std::sync::Mutex::new(Vec::with_capacity(n)),
             current_is_b: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -887,13 +888,14 @@ pub fn ab_copy_to_other(snap: &AbSnapshot, params: &[AtomicF32], _dirty: &[Atomi
 
 /// Swap A↔B: snapshot live into current, then load the other slot back
 /// into the live params. Raises dirty on every param so REAPER records
-/// the switch into automation.
+/// the switch into automation. The first switch to a slot nobody filled
+/// keeps the live values: B starts as a copy of A, and the host hears nothing.
 pub fn ab_swap(snap: &AbSnapshot, params: &[AtomicF32], dirty: &[AtomicBool]) {
     let was_b = snap.current_is_b.load(Ordering::Relaxed);
     let current = if was_b { &snap.b } else { &snap.a };
     let other = if was_b { &snap.a } else { &snap.b };
     *current.lock().unwrap() = live_values(params);
-    // Load other slot into live + mark every param dirty.
+    // Load other slot into live + mark every param dirty (empty: a no-op).
     recall_params(params, &other.lock().unwrap(), dirty);
     snap.current_is_b.store(!was_b, Ordering::Relaxed);
 }
@@ -1567,6 +1569,9 @@ fn top_bar_inner(
     ui.add_space(4.0);
     new_selection
 }
+
+#[cfg(test)]
+pub(crate) mod ab_tests;
 
 #[cfg(test)]
 mod key_tests {

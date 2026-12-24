@@ -847,6 +847,21 @@ mod tests {
         assert!(hits.contains(&1), "clicking next from Init picks Big (index 1); got {hits:?}");
     }
 
+    /// The first click on B in every plugin window used to load zeros.
+    #[test]
+    fn the_first_click_on_b_keeps_the_sound() {
+        let params: Vec<AtomicF32> = [0.8, 4.0, 1.0].map(AtomicF32::new).into();
+        let dirty: Vec<AtomicBool> = DEFS.iter().map(|_| AtomicBool::new(false)).collect();
+        let ab = AbSnapshot::new(DEFS.len());
+        let bypass = AtomicBool::new(false);
+        let io = PresetIo { params: &params, defs: DEFS, dirty: &dirty, ab: &ab, bypass: &bypass, ignore: &[] };
+        let mut bar = PresetBar::new("sdsp-test-no-such-plugin", vec!["Init"], Some(0));
+        crate::gui::ab_tests::click_label("B", |ui| { bar.show(ui, io); });
+        assert!(ab.current_is_b.load(Ordering::Relaxed), "the click landed");
+        assert_eq!(PresetBar::snapshot(&io), [0.8, 4.0, 1.0]);
+        assert!(dirty.iter().all(|d| !d.load(Ordering::Relaxed)), "no zeros into the automation lanes");
+    }
+
     #[test]
     fn stepping_wraps_and_returns_the_factory_index_to_apply() {
         let params: Vec<AtomicF32> = DEFS.iter().map(|d| AtomicF32::new(d.default as f32)).collect();

@@ -795,33 +795,48 @@ pub struct UserPreset {
 
 pub const USER_PRESET_VERSION: u32 = 1;
 
+/// "Save as": a new file named after `name` (`user_preset::sanitise_name`).
+/// A preset that is already there is never replaced: the error is
+/// `ErrorKind::AlreadyExists`. [`replace_user_preset`] is the deliberate one.
 pub fn save_user_preset(
     plugin_slug: &str,
     name: &str,
     params: &[AtomicF32],
     extra: serde_json::Value,
 ) -> std::io::Result<std::path::PathBuf> {
-    let dir = user_preset_dir(plugin_slug);
-    std::fs::create_dir_all(&dir)?;
-    // Sanitise the filename — keep ASCII alphanum + `-` + `_` + spaces.
-    let safe: String = name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '_' }
-        })
-        .collect();
-    let trimmed = safe.trim();
-    let final_name = if trimmed.is_empty() { "preset" } else { trimmed };
-    let path = dir.join(format!("{final_name}.json"));
+    let safe = crate::user_preset::sanitise_name(name);
+    let stem = if safe.is_empty() { "preset" } else { safe.as_str() };
+    let path = user_preset_dir(plugin_slug).join(format!("{stem}.json"));
+    if path.exists() {
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("\"{stem}\" already exists")));
+    }
+    write_user_preset(path, stem, params, extra)
+}
+
+/// "Save" on a loaded user preset: overwrite the file it came from. `stem` is
+/// its name as [`list_user_presets`] found it, used as it is.
+pub fn replace_user_preset(
+    plugin_slug: &str,
+    stem: &str,
+    params: &[AtomicF32],
+    extra: serde_json::Value,
+) -> std::io::Result<std::path::PathBuf> {
+    write_user_preset(user_preset_dir(plugin_slug).join(format!("{stem}.json")), stem, params, extra)
+}
+
+fn write_user_preset(
+    path: std::path::PathBuf,
+    name: &str,
+    params: &[AtomicF32],
+    extra: serde_json::Value,
+) -> std::io::Result<std::path::PathBuf> {
     let preset = UserPreset {
         version: USER_PRESET_VERSION,
-        name: final_name.to_string(),
-        params: params.iter().map(|a| a.load(Ordering::Relaxed)).collect(),
+        name: name.to_string(),
+        params: live_values(params),
         extra,
     };
-    let file = std::fs::File::create(&path)?;
-    serde_json::to_writer_pretty(file, &preset)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    crate::user_preset::write_file(&path, &serde_json::to_vec_pretty(&preset)?)?;
     Ok(path)
 }
 

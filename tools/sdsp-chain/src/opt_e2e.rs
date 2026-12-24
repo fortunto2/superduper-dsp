@@ -95,6 +95,17 @@ fn setup(
     loss: &str,
     reference: Option<&Path>,
 ) -> Evaluator {
+    setup_span(cfg, d, vary, loss, reference, None).unwrap()
+}
+
+fn setup_span(
+    cfg: &mut toml::Value,
+    d: &Path,
+    vary: &[&str],
+    loss: &str,
+    reference: Option<&Path>,
+    span: Option<(f64, Option<f64>)>,
+) -> Result<Evaluator, String> {
     let chain = chain_bin();
     let mut tables = param_table_cache();
     let targets: Vec<Target> = vary
@@ -111,10 +122,9 @@ fn setup(
         terms,
         reference,
         work: Some(&work),
-        span: None,
+        span,
         ref_span: None,
     })
-    .unwrap()
 }
 
 fn targets_of(ev: &Evaluator) -> Vec<Target> {
@@ -225,6 +235,42 @@ fn a_muted_track_is_not_a_stem() {
     assert_eq!(term(&r, "masking"), 0.0, "the mix does not play b");
     let levels = r.1.levels.unwrap();
     assert_eq!(levels.keys().collect::<Vec<_>>(), ["a"]);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn stems_are_read_inside_the_span() {
+    // Only `a` plays after 2 s: `b` goes silent there, `c` is a one-second file.
+    let d = scratch("span");
+    let mut cfg = clashing_pair(
+        &d,
+        "[[track]]\nname = \"a\"\ninput = \"a.wav\"\n\
+         [[track]]\nname = \"b\"\ninput = \"b.wav\"\ngain_db = 0.0\n\
+         [[track]]\nname = \"c\"\ninput = \"c.wav\"\n",
+    );
+    let mut b = tone(305.0, 0.14);
+    b[2 * SR as usize..].fill(0.0);
+    write_wav(&d.join("b.wav"), &b);
+    write_wav(&d.join("c.wav"), &tone(302.0, 0.14)[..SR as usize]);
+    let mut read = |span| {
+        let mut ev = setup_span(
+            &mut cfg,
+            &d,
+            &["b.gain_db:-12:0"],
+            "masking,level",
+            None,
+            span,
+        )?;
+        let (same, quieter) = (ev.measure(&[0.0])?, ev.measure(&[-12.0])?);
+        Ok::<_, String>((term(&same, "masking"), term(&quieter, "level")))
+    };
+    let (masking, level) = read(None).unwrap();
+    assert!(
+        masking > 0.5 && (level - 10.0).abs() < 0.05,
+        "{masking} {level}"
+    );
+    assert_eq!(read(Some((2.5, Some(3.5)))).unwrap(), (0.0, 0.0));
+    assert!(read(Some((9.0, None))).unwrap_err().contains("reaches 9 s"));
     let _ = std::fs::remove_dir_all(&d);
 }
 

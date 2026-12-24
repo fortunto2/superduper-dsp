@@ -388,13 +388,35 @@ impl Evaluator {
         Ok(out)
     }
 
-    fn stem_levels(&self, cfg: &Cfg) -> Result<BTreeMap<String, Vec<f64>>, String> {
-        let mut out = BTreeMap::new();
-        for (n, p) in self.render_stems(cfg)? {
-            let a = read_wav(&p)?;
-            out.insert(n, dsp::avg_bands(&a.l, &a.r, a.sr));
+    /// The rendered stems, cut to --span like the mix. A part that ends before the span is silent in it.
+    fn stems(&self, cfg: &Cfg) -> Result<BTreeMap<String, check::Audio>, String> {
+        let mut stems: BTreeMap<String, check::Audio> = self
+            .render_stems(cfg)?
+            .into_iter()
+            .map(|(n, p)| Ok((n, read_wav(&p)?)))
+            .collect::<Result<_, String>>()?;
+        let Some((start, _)) = self.span else {
+            return Ok(stems);
+        };
+        let plays = |a: &check::Audio| ((start * a.sr) as usize) < a.l.len();
+        if !stems.values().any(plays) {
+            return Err(format!("--span: no audible track reaches {start} s"));
         }
-        Ok(out)
+        for a in stems.values_mut() {
+            (a.l, a.r) = if plays(a) {
+                cut(&a.l, &a.r, a.sr, self.span)?
+            } else {
+                (vec![], vec![])
+            };
+        }
+        Ok(stems)
+    }
+
+    fn stem_levels(&self, cfg: &Cfg) -> Result<BTreeMap<String, Vec<f64>>, String> {
+        let stems = self.stems(cfg)?.into_iter();
+        Ok(stems
+            .map(|(n, a)| (n, dsp::avg_bands(&a.l, &a.r, a.sr)))
+            .collect())
     }
 
     /// Band and loudness terms from the mix render.
@@ -433,11 +455,7 @@ impl Evaluator {
 
     /// Masking and level terms from the stem renders.
     fn stem_terms(&mut self, cfg: &Cfg, terms: &mut Terms) -> Result<(), String> {
-        let audio: BTreeMap<String, check::Audio> = self
-            .render_stems(cfg)?
-            .into_iter()
-            .map(|(n, p)| Ok((n, read_wav(&p)?)))
-            .collect::<Result<_, String>>()?;
+        let audio = self.stems(cfg)?;
         if self.has("masking") {
             let bands: BTreeMap<String, Vec<Vec<f64>>> = audio
                 .iter()

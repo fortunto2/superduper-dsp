@@ -19,7 +19,7 @@ in **both** `agent-skills/.claude-plugin/plugin.json` and `.claude-plugin/market
 (`scripts/build_plugin_bundle.sh` reads the plugin.json one as its default bundle version). Checks: `claude plugin validate ./agent-skills`
 and `python3 -m pytest tools/test_mixcheck.py tools/test_mixopt.py tools/test_mixverify.py tools/test_skill_refs.py tools/test_docs.py`.
 
-## Current state — 36 plugins (29 effects + 7 instruments)
+## Current state — 37 plugins (30 effects + 7 instruments)
 
 **Effects (audio-in, audio-out):**
 
@@ -499,7 +499,7 @@ and `python3 -m pytest tools/test_mixcheck.py tools/test_mixopt.py tools/test_mi
   load on 8 threads. Not yet: disk streaming, WAV `smpl` loop points, filters/EGs
   beyond ampeg, CC modulation of already-sounding voices.
 
-All 32 ship as `.clap` bundles with a `[bNNNNN]` build-number suffix
+They all ship as `.clap` bundles with a `[bNNNNN]` build-number suffix
 in their display name. Released for macOS arm64 + Windows x64 via CI.
 
 **Cross-cutting features now in every plugin:**
@@ -1706,8 +1706,8 @@ Build flow on a workstation:
 ```
 
 CI release.yml runs both steps on macos-15 and uploads two zips per
-plugin (CLAP + VST3) plus combined zips. Windows currently ships CLAP
-only — VST3 on Windows is plumbing-ready but not in CI scope yet.
+plugin (CLAP + VST3) plus combined zips. The Windows job ships a CLAP zip per
+plugin, one combined VST3 zip and the installer.
 
 ## Sampler / Drum — sample folders
 

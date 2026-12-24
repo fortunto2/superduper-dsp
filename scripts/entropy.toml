@@ -17,7 +17,7 @@ place = [
   # a runtime lock file of Claude Code that entered git; nobody reads it from git (a candidate to untrack)
   { glob = ".claude/scheduled_tasks.lock", who = "Claude Code at run time, not from git", whose = "foreign" },
   { glob = "agent-skills/**", who = "the Claude Code plugin: skills and their references (CLAUDE.md, scripts/build_skill_refs.py)", whose = "engine" },
-  { glob = "effects/*/**", who = "cargo: one CLAP plugin per folder (36: effects and instruments, CLAUDE.md Current state)", whose = "engine" },
+  { glob = "effects/*/**", who = "cargo: one CLAP plugin per folder (effects and instruments, CLAUDE.md Current state)", whose = "engine" },
   { glob = "synth-core/**", who = "cargo: the shared DSP and GUI core of the plugins", whose = "engine" },
   { glob = "dsp-core/**", who = "cargo: low-level DSP blocks", whose = "engine" },
   { glob = "connectome-core/**", who = "cargo: the connectome crate", whose = "engine" },

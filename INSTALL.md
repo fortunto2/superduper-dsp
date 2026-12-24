@@ -102,9 +102,9 @@ without digging through plugin info.
 From the latest [GitHub release](https://github.com/fortunto2/superduper-dsp/releases)
 grab whatever formats you want:
 
-- `superduper-dsp-<version>-macos-arm64.zip` — all 13 CLAP plugins (**always download this one**)
-- `superduper-dsp-<version>-macos-arm64-vst3.zip` — all 13 VST3 wrappers (optional)
-- `superduper-dsp-<version>-macos-arm64-au.zip` — all 13 Audio Unit wrappers (optional)
+- `superduper-dsp-<version>-macos-arm64.zip` — all CLAP plugins (**always download this one**)
+- `superduper-dsp-<version>-macos-arm64-vst3.zip` — all VST3 wrappers (optional)
+- `superduper-dsp-<version>-macos-arm64-au.zip` — all Audio Unit wrappers (optional)
 
 Or grab individual plugins (e.g. `SuperDuperReverb-<version>-macos-arm64-vst3.zip`)
 if you only want a subset.

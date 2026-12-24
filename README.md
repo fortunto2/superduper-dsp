@@ -225,15 +225,15 @@ Delay) is the classic pop-vocal trick:
 Prerequisites:
 - Rust stable (`rustup install stable`)
 - Apple Silicon Mac, Windows x64 or Linux x64
-- CMake ≥ 3.21 (for VST3 / AU wrappers, macOS only)
+- CMake ≥ 3.21 (for the VST3 and AU wrappers; AU is macOS only)
 
 ### Quick path — Makefile
 
 ```bash
 make all              # CLAP + VST3 + AU, installed to ~/Library/Audio/Plug-Ins/
-make clap             # Just the 17 .clap bundles
+make clap             # Just the .clap bundles, every plugin
 make wrappers         # VST3 + AU (depends on clap)
-make wave             # One plugin (any of the 17 — name matches the crate)
+make wave             # One plugin (the name matches the crate)
 make test             # cargo test --release --workspace
 make test-fast        # Skip slow clack-host audits (smoke + lib tests only)
 make release VERSION=0.11.0   # Versioned signed zips in ./dist/
@@ -271,8 +271,8 @@ git submodule update --init --recursive
 ```
 
 The wrapper script applies local clap-wrapper patches needed for the
-macOS 26 SDK, runs CMake against the submodule, builds 17 × `.vst3` +
-17 × `.component`, and with `--install` drops them into
+macOS 26 SDK, runs CMake against the submodule, builds a `.vst3` and a
+`.component` for every plugin in `cmake/plugin_list.cmake`, and with `--install` drops them into
 `~/Library/Audio/Plug-Ins/VST3/` and `~/Library/Audio/Plug-Ins/Components/`.
 
 VST3 and AU wrappers are pure CLAP loaders — they dynamically `dlopen`
@@ -348,8 +348,8 @@ tools/sdsp-runner/    — standalone CLAP host (effects only, file → cpal)
 tools/clap-wrapper/   — git submodule (free-audio/clap-wrapper)
 tools/clap-wrapper-patches/ — local patches for macOS 26 SDK compat
 tools/kubyz_analyser/ — Python FFT analyser for fitting new Kubyz presets
-.github/workflows/    — release CI (macos-14 builds CLAP + VST3 + AU,
-                        windows-latest builds CLAP only)
+.github/workflows/    — release CI (macos-15 builds CLAP + VST3 + AU,
+                        windows-latest and ubuntu-24.04 build CLAP + VST3)
 ```
 
 ## License

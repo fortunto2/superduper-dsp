@@ -853,14 +853,7 @@ pub fn load_user_preset(
             "preset version mismatch",
         ));
     }
-    for (i, v) in preset.params.iter().enumerate() {
-        if let Some(atom) = params.get(i) {
-            atom.store(*v, Ordering::Relaxed);
-            if let Some(d) = dirty.get(i) {
-                d.store(true, Ordering::Relaxed);
-            }
-        }
-    }
+    recall_params(params, &preset.params, dirty);
     Ok(preset)
 }
 
@@ -884,25 +877,12 @@ impl AbSnapshot {
 }
 
 /// Snapshot the live params into the currently-inactive slot (A or B,
-/// whichever the user isn't editing), then flip `current_is_b`. Drives
-/// the standard "copy A → B" pattern in DAW plugin UIs.
-pub fn ab_copy_to_other(
-    snap: &AbSnapshot,
-    params: &[AtomicF32],
-    dirty: &[AtomicBool],
-) {
+/// whichever the user isn't editing). The user stays on the slot they are
+/// on: `ab_swap` is the switch.
+pub fn ab_copy_to_other(snap: &AbSnapshot, params: &[AtomicF32], _dirty: &[AtomicBool]) {
     let was_b = snap.current_is_b.load(Ordering::Relaxed);
     let target = if was_b { &snap.a } else { &snap.b };
-    let mut t = target.lock().unwrap();
-    if t.len() != params.len() {
-        t.resize(params.len(), 0.0);
-    }
-    for (i, atom) in params.iter().enumerate() {
-        t[i] = atom.load(Ordering::Relaxed);
-    }
-    // Don't actually swap which slot we're on — A→B means copy, user
-    // stays on A. Use `ab_swap` for the actual swap.
-    let _ = dirty;
+    *target.lock().unwrap() = live_values(params);
 }
 
 /// Swap A↔B: snapshot live into current, then load the other slot back
@@ -912,27 +892,26 @@ pub fn ab_swap(snap: &AbSnapshot, params: &[AtomicF32], dirty: &[AtomicBool]) {
     let was_b = snap.current_is_b.load(Ordering::Relaxed);
     let current = if was_b { &snap.b } else { &snap.a };
     let other = if was_b { &snap.a } else { &snap.b };
-    // Save live into current slot.
-    {
-        let mut c = current.lock().unwrap();
-        if c.len() != params.len() {
-            c.resize(params.len(), 0.0);
-        }
-        for (i, atom) in params.iter().enumerate() {
-            c[i] = atom.load(Ordering::Relaxed);
-        }
-    }
+    *current.lock().unwrap() = live_values(params);
     // Load other slot into live + mark every param dirty.
-    let o = other.lock().unwrap();
-    for (i, atom) in params.iter().enumerate() {
-        if let Some(v) = o.get(i).copied() {
-            atom.store(v, Ordering::Relaxed);
-            if let Some(d) = dirty.get(i) {
-                d.store(true, Ordering::Relaxed);
-            }
+    recall_params(params, &other.lock().unwrap(), dirty);
+    snap.current_is_b.store(!was_b, Ordering::Relaxed);
+}
+
+fn live_values(params: &[AtomicF32]) -> Vec<f32> {
+    params.iter().map(|a| a.load(Ordering::Relaxed)).collect()
+}
+
+/// Write a stored set of values (a preset, an A/B slot) into the live params
+/// and mark each one dirty, so the host records the recall and its envelopes
+/// do not pull the old values back. Params past the end of `values` keep theirs.
+pub fn recall_params(params: &[AtomicF32], values: &[f32], dirty: &[AtomicBool]) {
+    for (i, (atom, v)) in params.iter().zip(values).enumerate() {
+        atom.store(*v, Ordering::Relaxed);
+        if let Some(d) = dirty.get(i) {
+            d.store(true, Ordering::Relaxed);
         }
     }
-    snap.current_is_b.store(!was_b, Ordering::Relaxed);
 }
 
 /// Restore every param to its declared default. Marks every param dirty

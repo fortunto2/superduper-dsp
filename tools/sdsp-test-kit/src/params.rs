@@ -94,6 +94,44 @@ pub fn check_table(plugin: &str, params: &[ParamDef], stepped: &[u32]) {
     );
 }
 
+/// Factory presets against the parameter table and the host.
+///
+/// Every stored value is inside its parameter's range, and `recall(i)` —
+/// preset `i` applied to a fresh instance, `(value, dirty)` per parameter —
+/// carries the values and marks every parameter dirty. Without the marks the
+/// host records nothing and its envelopes pull the old values back.
+/// `known` names the `(preset, parameter)` pairs that are out of range today;
+/// one that no longer is must leave the list.
+pub fn check_presets(
+    plugin: &str,
+    params: &[ParamDef],
+    presets: &[(&str, &[f32])],
+    known: &[(&str, &str)],
+    mut recall: impl FnMut(usize) -> Vec<(f32, bool)>,
+) {
+    let mut problems = Vec::new();
+    for (i, (preset, values)) in presets.iter().enumerate() {
+        let live = recall(i);
+        assert_eq!((values.len(), live.len()), (params.len(), params.len()), "{plugin} {preset}: one value per parameter");
+        for ((p, v), (got, dirty)) in params.iter().zip(*values).zip(live) {
+            let name = String::from_utf8_lossy(p.name);
+            let fits = (p.min as f32..=p.max as f32).contains(v);
+            match (fits, known.contains(&(*preset, &*name))) {
+                (false, false) => problems.push(format!("  {preset}: {name} = {v} outside {}..={}", p.min, p.max)),
+                (true, true) => problems.push(format!("  {preset}: {name} fits now, drop it from the known list")),
+                _ => {}
+            }
+            if got != *v {
+                problems.push(format!("  {preset}: {name} is {got} after the recall, the preset says {v}"));
+            }
+            if !dirty {
+                problems.push(format!("  {preset}: {name} not marked dirty, the host never hears it"));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{plugin}'s factory presets:\n{}", problems.join("\n"));
+}
+
 /// Record the table's shape so a change to it shows up in review.
 pub fn record_table(suite: &mut crate::Suite, params: &[ParamDef]) {
     suite.record("params_count", params.len() as f64);

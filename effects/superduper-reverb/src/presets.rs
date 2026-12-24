@@ -166,12 +166,23 @@ pub static PRESETS: &[Preset] = &[
     ]),
 ];
 
-/// Apply a preset by writing every value into the shared atomics.
+/// Recall a preset: every value into the shared atomics, and to the host.
 pub fn apply(shared: &crate::SharedParamsInner, preset: &Preset) {
-    use std::sync::atomic::Ordering;
-    for (i, v) in preset.values.iter().enumerate() {
-        if let Some(atom) = shared.params.get(i) {
-            atom.store(*v, Ordering::Relaxed);
-        }
+    superduper_synth_core::gui::recall_params(&shared.params, &preset.values, &shared.dirty_params);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    #[test]
+    fn factory_presets_fit_the_table_and_reach_the_host() {
+        let table: Vec<_> = super::PRESETS.iter().map(|p| (p.name, &p.values[..])).collect();
+        let known = &[];
+        sdsp_test_kit::params::check_presets("superduper-reverb", crate::PARAMS, &table, known, |i| {
+            let s = crate::PluginShared::new().shared_handle();
+            super::apply(&s, &super::PRESETS[i]);
+            s.params.iter().zip(&s.dirty_params).map(|(v, d)| (v.load(Relaxed), d.load(Relaxed))).collect()
+        });
     }
 }

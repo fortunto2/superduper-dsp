@@ -3,7 +3,7 @@
 //! Port of tools/mixverify.py. Instrument 1 is the offline render (this binary renders both TOMLs and
 //! profiles them with `check`); instrument 2 is the bus log (`mix_masking` runs in mix-log.jsonl). A change
 //! is KEEP only when both move the same way by at least their threshold and no guard trips. One instrument
-//! is never an argument. Exit code: KEEP 0, UNDO 1, UNKNOWN 2.
+//! is never an argument. Exit code: KEEP 0, UNDO 1, UNKNOWN 2, no verdict 3 (a usage error, a file it cannot read).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -22,7 +22,7 @@ pub const USAGE: &str = "Usage: sdsp-chain verify <before.toml> <after.toml> [--
                            [--labels before,after] [--section A B] [--ref ref.wav --ref-start S --ref-end E]
                            [--pair A,B] [--band LO HI] [--track NAME] [--expect up|down]
                            [--input in.wav] [--mix-log FILE] [--chain BIN] [--keep DIR] [--json]
-Exit code: KEEP 0, UNDO 1, UNKNOWN 2. Needs both instruments: the offline render and two labelled bus runs.";
+Exit code: KEEP 0, UNDO 1, UNKNOWN 2, no verdict 3 (a wrong flag, a file it cannot read). Needs both instruments: the offline render and two labelled bus runs.";
 
 pub struct Args {
     pub before: String,

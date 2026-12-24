@@ -368,6 +368,12 @@ fn render_effect(
     for a in &mut inputs {
         a.resize(padded);
     }
+    // A plugin takes its key port as routed from the first non-zero sample, and
+    // keys off its own input until then. The routing is known here, so say it at
+    // sample 0: -180 dBFS opens the port and moves no detector.
+    if let Some(first) = inputs.get_mut(1).and_then(|key| key.l.first_mut()).filter(|x| **x == 0.0) {
+        *first = 1e-9;
+    }
     let mut out = Audio::silence(padded, sr);
     let (stopped, mut out) = on_audio_thread(&mut plugin, &wake, move |serve_callback| {
         let mut proc = stopped.start_processing().expect("start_processing");

@@ -409,3 +409,19 @@ fn duck_db_is_the_depth_whatever_the_key_level() {
         assert!((drop - depth).abs() < 0.5, "key at {key_db} dBFS, duck_db {depth}: dropped {drop:.1} dB");
     }
 }
+
+#[test]
+fn a_key_that_has_not_sounded_yet_moves_nothing() {
+    let input = tone(1000.0, 0.5, 3.0);
+    let stage = "plugin='compressor'\nparams={Threshold=-40.0, Ratio=10.0, Lookahead=0.0}";
+    let mut late = tone(100.0, 0.5, 3.0);
+    late.l[..2 * SR as usize].fill(0.0);
+    late.r[..2 * SR as usize].fill(0.0);
+    let out = through(stage, &input, Some(&late)).unwrap();
+    assert!((level(&out, 0.0, 2.0) - level(&input, 0.0, 2.0)).abs() < 0.01, "compressed before its key sounded");
+    assert!(level(&input, 2.5, 3.0) - level(&out, 2.5, 3.0) > 10.0, "the key does nothing at all");
+    let silent = Audio::silence(input.frames(), SR);
+    let out = through(stage, &input, Some(&silent)).unwrap();
+    let worst = input.l.iter().zip(&out.l).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    assert!(worst < 1e-5, "a silent key changed the sound by {worst}");
+}

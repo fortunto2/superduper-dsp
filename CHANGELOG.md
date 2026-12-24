@@ -17,3 +17,5 @@ differently than before.
 - `sdsp-chain`: `duck_db` is the depth of the duck in dB. It was used as a ratio, so a loud key ducked far
   deeper than asked (`duck_db = 5` under a kick at 0 dBFS took about 21 dB). Raise `duck_db` where the old
   depth was wanted. **Changes the sound of existing mixes.**
+- `sdsp-chain`: until its key first sounds, a keyed stage stays idle; it used to compress its own input.
+  **Changes the sound of existing mixes.**

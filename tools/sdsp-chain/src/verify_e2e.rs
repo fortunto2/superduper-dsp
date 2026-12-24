@@ -54,8 +54,8 @@ fn run_line(label: &str, share: f64, chord_db: f64) -> String {
     format!(r#"{{"label":"{label}","seconds":4.0,"tracks":["bass","chord"],"clashes":{clashes},"buried":[],"levels":[{{"track":"Master","rms_db":-12.0}},{{"track":"bass","rms_db":-13.0}},{{"track":"chord","rms_db":{chord_db}}}]}}"#)
 }
 
-fn fixture() -> PathBuf {
-    let d = std::env::temp_dir().join(format!("sdsp-verify-test-{}", std::process::id()));
+fn fixture(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("sdsp-verify-test-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     write_wav(&d.join("bass.wav"), &tones(&(1..=6).map(|k| (55.0 * k as f64, 0.4 / k as f64)).collect::<Vec<_>>()));
     write_wav(&d.join("chord.wav"), &tones(&[(300.0, 0.08), (450.0, 0.08), (600.0, 0.08)]));
@@ -84,7 +84,7 @@ fn verify(d: &Path, before: &str, after: &str, extra: &[&str]) -> (i32, Value, S
 
 #[test]
 fn verify_controls_and_table() {
-    let d = fixture();
+    let d = fixture("controls");
 
     // KEEP: the bus fell 42 pt, the stems' separation at 250-340 Hz grew ~6 dB, the bass did not move there.
     let (code, res, _) = verify(&d, "before.toml", "after.toml", &["--labels", "before,after", "--json"]);
@@ -129,5 +129,26 @@ fn verify_controls_and_table() {
     assert!(text.contains("instrument 1") && text.contains("instrument 2") && text.contains("VERDICT: KEEP"), "{text}");
     let (_, res, _) = verify(&d, "before.toml", "after.toml", &["--labels", "before,after", "--json"]);
     assert_eq!(res["thresholds"], serde_json::json!({"level_db": 1.0, "band_db": 1.5, "share": 0.1}));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// `track = [{...}]` is the same mix as `[[track]]`, and a part the mix mutes contributes nothing.
+#[test]
+fn a_stem_is_one_part_however_the_tracks_are_written() {
+    let d = fixture("stems");
+    let inline = "track = [{ name = \"bass\", input = \"bass.wav\" }, { name = \"chord\", input = \"chord.wav\" }]\nmaster = [{ plugin = \"eq\" }]\n";
+    std::fs::write(d.join("inline.toml"), inline).unwrap();
+    std::fs::write(d.join("muted.toml"), BEFORE.replace("input = \"chord.wav\"\n", "input = \"chord.wav\"\nmute = true\n")).unwrap();
+    let rms = |after: &str, part: &str| {
+        let (_, res, _) = verify(&d, "before.toml", after, &["--question", "masking", "--pair", "bass,chord", "--band", "250", "340", "--json"]);
+        let read = |side: &str| res["render"][side]["stems"][part]["rms_db"].as_f64().unwrap_or_else(|| panic!("{res}"));
+        (read("before"), read("after"))
+    };
+    for part in ["bass", "chord"] {
+        let (blocks, inline) = rms("inline.toml", part);
+        assert!((blocks - inline).abs() < 1e-6, "{part}: {blocks} dB as [[track]], {inline} dB inline");
+    }
+    let (heard, muted) = rms("muted.toml", "chord");
+    assert!(heard > -40.0 && muted < -100.0, "chord {heard} dB, muted {muted} dB");
     let _ = std::fs::remove_dir_all(&d);
 }

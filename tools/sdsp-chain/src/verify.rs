@@ -12,6 +12,7 @@ use realfft::RealFftPlanner;
 use serde_json::{json, Map, Value};
 
 use crate::check::{self, BANDS};
+use crate::opt_spec::is_muted;
 
 pub const LEVEL_DB: f64 = 1.0;
 pub const BAND_DB: f64 = 1.5;
@@ -103,63 +104,25 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
 }
 
 // ---------------------------------------------------------------------------
-// TOML text surgery: stems
+// Stems
 // ---------------------------------------------------------------------------
 
-fn header_kind(line: &str) -> Option<&'static str> {
-    let t = line.split('#').next().unwrap_or("").trim();
-    let inner = t.strip_prefix("[[")?.strip_suffix("]]")?.trim();
-    match inner {
-        "track" => Some("track"),
-        "master" => Some("master"),
-        _ => None,
-    }
-}
-
-type Block = Vec<String>;
-
-/// (preamble, track blocks, master blocks) as lines. A block runs from its `[[track]]`/`[[master]]` header
-/// to the next one; the `[[track.stage]]` sub-tables stay inside their track.
-pub fn split_toml(text: &str) -> (Block, Vec<Block>, Vec<Block>) {
-    let (mut pre, mut tracks, mut masters) = (vec![], vec![], vec![]);
-    let mut cur: Option<Block> = None;
-    let mut kind = "track";
-    for line in text.lines() {
-        if let Some(k) = header_kind(line) {
-            if let Some(c) = cur.take() {
-                if kind == "track" { tracks.push(c) } else { masters.push(c) }
-            }
-            cur = Some(vec![line.to_string()]);
-            kind = k;
-        } else if let Some(c) = cur.as_mut() {
-            c.push(line.to_string());
-        } else {
-            pre.push(line.to_string());
-        }
-    }
-    if let Some(c) = cur {
-        if kind == "track" { tracks.push(c) } else { masters.push(c) }
-    }
-    (pre, tracks, masters)
-}
-
-fn is_mute_line(l: &str) -> bool {
-    l.trim_start().strip_prefix("mute").is_some_and(|r| r.trim_start().starts_with('='))
-}
-
 /// The same mix with every track but `keep` muted and no master chain: what that one part contributes.
-/// Muted tracks still render as keys, so ducks and sidechains survive.
-pub fn stem_toml(text: &str, keep: usize) -> String {
-    let (pre, tracks, _) = split_toml(text);
-    let mut out = pre;
-    for (i, block) in tracks.iter().enumerate() {
-        out.push(block[0].clone());
-        if i != keep {
-            out.push("mute = true".into());
-        }
-        out.extend(block[1..].iter().filter(|l| !is_mute_line(l)).cloned());
+/// Muted tracks still render as keys, so ducks and sidechains survive; a part the mix mutes stays silent.
+pub fn stem_toml(cfg: &toml::Value, keep: usize) -> Result<String, String> {
+    let mut out = cfg.clone();
+    if let Some(root) = out.as_table_mut() {
+        root.remove("master");
     }
-    out.join("\n") + "\n"
+    let tracks = out.get_mut("track").and_then(|t| t.as_array_mut()).into_iter().flatten();
+    for (i, t) in tracks.filter_map(|t| t.as_table_mut()).enumerate() {
+        let muted = i != keep || is_muted(t);
+        t.remove("mute");
+        if muted {
+            t.insert("mute".into(), toml::Value::Boolean(true));
+        }
+    }
+    toml::to_string(&out).map_err(|e| e.to_string())
 }
 
 fn track_names(cfg: &toml::Value) -> Vec<String> {
@@ -267,7 +230,7 @@ impl Renderer<'_> {
         for name in stems {
             let Some(i) = names.iter().position(|n| n == name) else { continue };
             let wav = self.tmp.join(format!("{tag}-stem{i}.wav"));
-            render(self.chain, Path::new(toml_path), &wav, Some(&stem_toml(&text, i)), ph)?;
+            render(self.chain, Path::new(toml_path), &wav, Some(&stem_toml(&cfg, i)?), ph)?;
             stem_map.insert(name.clone(), stem_reading(&wav, self.section, self.band)?);
         }
         Ok(json!({"toml": toml_path, "tracks": names, "mix": mix, "stems": stem_map}))
@@ -780,7 +743,7 @@ mod tests {
     #[test]
     fn stem_toml_mutes_the_others_and_drops_the_master() {
         let text = BEFORE.replace("input = \"chord.wav\"\n", &format!("input = \"chord.wav\"\nmute = false\n{CUT_300}"));
-        let stem = stem_toml(&text, 1);
+        let stem = stem_toml(&toml::from_str(&text).unwrap(), 1).unwrap();
         assert!(!stem.contains("[[master]]"));
         let blocks: Vec<&str> = stem.split("[[track]]").skip(1).collect();
         assert!(blocks[0].contains("mute = true") && !blocks[1].contains("mute"));

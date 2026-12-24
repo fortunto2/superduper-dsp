@@ -53,6 +53,7 @@ fn denoise_is_in_the_chain_and_lowers_the_noise_between_bursts() {
         StageIo {
             input: &input,
             sidechain: None,
+            bpm: None,
         },
     )
     .unwrap();
@@ -82,6 +83,7 @@ fn a_dry_denoise_comes_out_sample_aligned_with_its_input() {
         StageIo {
             input: &input,
             sidechain: None,
+            bpm: None,
         },
     )
     .unwrap();
@@ -112,7 +114,7 @@ fn level(a: &Audio, from: f64, to: f64) -> f64 {
 /// One stage, written as TOML, over `input`.
 fn through(stage: &str, input: &Audio, sidechain: Option<&Audio>) -> Result<Audio, String> {
     let st = resolve_stage(&toml::from_str(stage).unwrap())?;
-    (st.spec.render)(&st.params, &st.auto, StageIo { input, sidechain })
+    (st.spec.render)(&st.params, &st.auto, StageIo { input, sidechain, bpm: None })
 }
 
 #[test]
@@ -227,7 +229,7 @@ fn space_is_stereo_by_default_and_distance_moves_the_source_away() {
         let cfg: StageCfg = toml::from_str(&format!("plugin = \"space\"\nparams = {{ {extra} }}")).unwrap();
         let st = resolve_stage(&cfg).unwrap();
         let a = tone(1.0);
-        let out = (st.spec.render)(&st.params, &st.auto, StageIo { input: &a, sidechain: None }).unwrap();
+        let out = (st.spec.render)(&st.params, &st.auto, StageIo { input: &a, sidechain: None, bpm: None }).unwrap();
         let rms = |x: &[f32]| (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
         20.0 * ((rms(&out.l) + rms(&out.r)) / (rms(&a.l) + rms(&a.r))).log10()
     };
@@ -424,4 +426,36 @@ fn a_key_that_has_not_sounded_yet_moves_nothing() {
     let out = through(stage, &input, Some(&silent)).unwrap();
     let worst = input.l.iter().zip(&out.l).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
     assert!(worst < 1e-5, "a silent key changed the sound by {worst}");
+}
+
+#[test]
+fn a_synced_delay_follows_the_songs_bpm() {
+    let dir = scratch("bpm");
+    let mut click = Audio::silence(3 * SR as usize, SR);
+    (click.l[48_000], click.r[48_000]) = (0.9, 0.9);
+    write_stereo_f32_wav(&dir.join("click.wav"), &click.l, &click.r, SR as u32).unwrap();
+    // Time Div 4 is a quarter note.
+    let echo_ms = |top: &str| {
+        let cfg: Config = toml::from_str(&format!("{top}\n[[stage]]\nplugin='delay'\n\
+            params={{'Time Sync'=1, 'Time Div'=4, Width=0, Feedback=0, Mix=1}}")).unwrap();
+        let out = render(&cfg, Some(dir.join("click.wav")), None).unwrap();
+        let at = (0..out.frames()).max_by(|&a, &b| out.l[a].abs().total_cmp(&out.l[b].abs())).unwrap();
+        (at as f64 - 48_000.0) / SR * 1000.0
+    };
+    assert!((echo_ms("bpm=90") - 667.0).abs() < 2.0, "at 90 BPM the echo came after {:.0} ms", echo_ms("bpm=90"));
+    assert!((echo_ms("") - 500.0).abs() < 2.0, "without bpm it is still 120");
+}
+
+#[test]
+fn a_synced_parameter_without_bpm_is_noticed() {
+    let synced = |stage: &str| {
+        let st = resolve_stage(&toml::from_str(stage).unwrap()).unwrap();
+        tempo_synced(st.spec.key, st.spec.params, &st.params, |id| st.points(id))
+    };
+    assert_eq!(synced("plugin='delay'\nparams={'Time Sync'=1}"), Some("Time Sync"));
+    assert_eq!(synced("plugin='granular'\nautomate={Sync=[[0,0],[1,1]]}"), Some("Sync"));
+    assert_eq!(synced("plugin='delay'"), None);
+    for (key, name) in TEMPO_SYNC {
+        assert!(tables_for(key).unwrap().0.iter().any(|d| param_name(d) == *name), "{key} has no {name}");
+    }
 }

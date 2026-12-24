@@ -26,6 +26,7 @@
 //! # Multi-track mix (what the app needs)
 //! ```toml
 //! out = "render.wav"
+//! bpm = 100.0                              # what tempo-synced parameters follow
 //! tail_s = 3.0                             # let reverbs/pads ring out
 //! sidechain = "voice.wav"                  # default key for every stage
 //!
@@ -80,9 +81,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 
-use clack_common::events::event_types::{NoteOffEvent, NoteOnEvent, ParamValueEvent};
-use clack_common::events::Pckn;
-use clack_common::utils::{ClapId, Cookie};
+use clack_common::events::event_types::{NoteOffEvent, NoteOnEvent, ParamValueEvent, TransportEvent, TransportFlags};
+use clack_common::events::{EventFlags, EventHeader, Pckn};
+use clack_common::utils::{BeatTime, ClapId, Cookie, SecondsTime};
 use clack_extensions::log::{HostLog, HostLogImpl, LogSeverity};
 use clack_extensions::params::PluginParams;
 use clack_host::events::io::{EventBuffer, InputEvents, OutputEvents};
@@ -224,6 +225,7 @@ type AutoSet = Vec<(u32, Vec<(f32, f64)>)>;
 struct StageIo<'a> {
     input: &'a Audio,
     sidechain: Option<&'a Audio>,
+    bpm: Option<f64>,
 }
 
 type RenderFn = fn(&ParamSet, &AutoSet, StageIo<'_>) -> Result<Audio, String>;
@@ -270,6 +272,54 @@ fn instantiate(entry: &PluginEntry, id: &CStr) -> Result<(Plugin, Arc<AtomicBool
 fn param_event(events: &mut EventBuffer, id: u32, value: f64) {
     events.push(&ParamValueEvent::new(0, ClapId::new(id),
         Pckn::new(0u16, 0u16, 0u16, 0u32), value, Cookie::empty()));
+}
+
+/// The song's tempo and nothing else: a playing transport with a seconds timeline
+/// would make the plugins read their bus key from whatever the live bus holds.
+fn tempo(bpm: f64) -> TransportEvent {
+    let (beat, second) = (BeatTime::from_float(0.0), SecondsTime::from_float(0.0));
+    TransportEvent {
+        header: EventHeader::new_core(0, EventFlags::empty()),
+        flags: TransportFlags::HAS_TEMPO,
+        song_pos_beats: beat, song_pos_seconds: second,
+        tempo: bpm, tempo_inc: 0.0,
+        loop_start_beats: beat, loop_end_beats: beat,
+        loop_start_seconds: second, loop_end_seconds: second,
+        bar_start: beat, bar_number: 0,
+        time_signature_numerator: 4, time_signature_denominator: 4,
+    }
+}
+
+/// The parameter that ties a plugin to the song's tempo (Wave's `Sync` is
+/// oscillator sync and is not one).
+const TEMPO_SYNC: &[(&str, &str)] = &[
+    ("delay", "Time Sync"), ("reverb", "PD Sync"), ("filter", "LFO Sync"), ("formant", "Sync"),
+    ("granular", "Sync"), ("wave", "LFO Sync"), ("kubyz", "M Sync"),
+];
+
+/// Whether a parameter ever holds a value that passes `test`: any of its
+/// automation points, else its last setting, else its default.
+fn ever<'a>(
+    defs: &[ParamDef], name: &str, params: &ParamSet,
+    points: impl Fn(u32) -> Option<&'a [(f32, f64)]>, test: impl Fn(f64) -> bool,
+) -> bool {
+    let Some(d) = defs.iter().find(|d| param_name(d) == name) else { return false };
+    match points(d.id) {
+        Some(points) => points.iter().any(|p| test(p.1)),
+        None => test(params.iter().rev().find(|p| p.0 == d.id).map_or(d.default, |p| p.1)),
+    }
+}
+
+/// The sync parameter of `key` that is on, if any.
+fn tempo_synced<'a>(
+    key: &str, defs: &[ParamDef], params: &ParamSet, points: impl Fn(u32) -> Option<&'a [(f32, f64)]>,
+) -> Option<&'static str> {
+    let (_, name) = TEMPO_SYNC.iter().find(|(plugin, _)| *plugin == key)?;
+    ever(defs, name, params, points, |v| v >= 0.5).then_some(name)
+}
+
+fn warn_no_bpm(key: &str, name: &str) {
+    eprintln!("  warning: {key}.{name} follows the tempo and the config sets no `bpm`: it plays at 120 BPM");
 }
 
 /// Settings go in before `activate()`: that is where a plugin designs its FIR,
@@ -326,7 +376,7 @@ fn on_audio_thread<T: Send>(
 /// the main one, then the sidechain key.
 fn run_block(
     proc: &mut StartedPluginAudioProcessor<TH>, ports: &mut (AudioPorts, AudioPorts),
-    inputs: &mut [[&mut [f32]; 2]], mut output: [&mut [f32]; 2], events: &EventBuffer,
+    inputs: &mut [[&mut [f32]; 2]], mut output: [&mut [f32]; 2], events: &EventBuffer, bpm: Option<f64>,
 ) {
     let input_audio = ports.0.with_input_buffers(inputs.iter_mut().map(|[l, r]| AudioPortBuffer {
         latency: 0,
@@ -339,7 +389,7 @@ fn run_block(
     }]);
     let mut replies = EventBuffer::new();
     proc.process(&input_audio, &mut output_audio, &InputEvents::from_buffer(events),
-        &mut OutputEvents::from_buffer(&mut replies), None, None).expect("process");
+        &mut OutputEvents::from_buffer(&mut replies), None, bpm.map(tempo).as_ref()).expect("process");
 }
 
 fn stereo_ports() -> (AudioPorts, AudioPorts) {
@@ -384,12 +434,16 @@ fn render_effect(
             // 5.3 ms at 48 kHz: finer than a DAW's own automation grid, and
             // enough for Freeze to land on the beat you asked for.
             let mut events = EventBuffer::new();
+            // Granular takes the tempo from an event, the others from the transport.
+            if let Some(bpm) = io.bpm.filter(|_| start == 0) {
+                events.push(&tempo(bpm));
+            }
             for (id, points) in auto {
                 param_event(&mut events, *id, interp_at(points, start as f32 / sr as f32));
             }
             let mut bufs: Vec<_> = inputs.iter_mut()
                 .map(|a| [&mut a.l[start..end], &mut a.r[start..end]]).collect();
-            run_block(&mut proc, &mut ports, &mut bufs, [&mut out.l[start..end], &mut out.r[start..end]], &events);
+            run_block(&mut proc, &mut ports, &mut bufs, [&mut out.l[start..end], &mut out.r[start..end]], &events, io.bpm);
             serve_callback();
         }
         (proc.stop_processing(), out)
@@ -478,7 +532,7 @@ fn render_instrument(
         let mut input = silence.clone();
         let mut bufs: Vec<_> = input.iter_mut().map(|[l, r]| [&mut l[..], &mut r[..]]).collect();
         let (mut l, mut r) = (vec![0.0; block], vec![0.0; block]);
-        run_block(&mut proc, &mut stereo_ports(), &mut bufs, [&mut l, &mut r], &events);
+        run_block(&mut proc, &mut stereo_ports(), &mut bufs, [&mut l, &mut r], &events, motion.bpm);
         proc.stop_processing()
     });
     plugin.call_on_main_thread_callback();
@@ -516,7 +570,7 @@ fn render_instrument(
                 push_notes(&mut events, notes, start, end);
                 let mut input = silence.clone();
                 let mut bufs: Vec<_> = input.iter_mut().map(|[l, r]| [&mut l[..], &mut r[..]]).collect();
-                run_block(&mut proc, &mut ports, &mut bufs, [&mut out.l[start..end], &mut out.r[start..end]], &events);
+                run_block(&mut proc, &mut ports, &mut bufs, [&mut out.l[start..end], &mut out.r[start..end]], &events, motion.bpm);
                 serve_callback();
             }
             proc.stop_processing()
@@ -667,6 +721,8 @@ struct InstrumentMotion {
     preset: Vec<(f32, f64)>,
     last_index: usize,
     ambient: bool,
+    /// The song's tempo, for a synced LFO.
+    bpm: Option<f64>,
     curves: Vec<(&'static ParamDef, Vec<(f32, f64)>)>,
 }
 
@@ -690,6 +746,7 @@ impl InstrumentMotion {
         Ok(Self {
             last_index: if preset.is_empty() { 0 } else { (spec.presets)().len().saturating_sub(1) },
             ambient: spec.key == "ambient",
+            bpm: None,
             preset,
             curves: curves.into_iter().map(|(id, points)| {
                 let def = spec.params.iter().find(|d| d.id == id).expect("resolved param");
@@ -913,6 +970,10 @@ struct Config {
     /// ring out instead of being cut at the last input sample.
     #[serde(default)]
     tail_s: f64,
+    /// The song's tempo, for every parameter that syncs to it. Without it they
+    /// run at 120 BPM.
+    #[serde(default)]
+    bpm: Option<f64>,
     /// Render rate when NO track reads a WAV (instrument-only configs).
     /// With any WAV in the mix, the WAV's rate wins. Default 48000.
     #[serde(default)]
@@ -1014,6 +1075,13 @@ struct ResolvedStage {
     params: ParamSet,
     auto: AutoSet,
     sidechain: Option<String>,
+}
+
+impl ResolvedStage {
+    /// The automation of one parameter, if it has any.
+    fn points(&self, id: u32) -> Option<&[(f32, f64)]> {
+        self.auto.iter().find(|a| a.0 == id).map(|a| a.1.as_slice())
+    }
 }
 
 fn automation_point(label: &str, key: &str, item: &toml::Value) -> Result<(f64, f64), String> {

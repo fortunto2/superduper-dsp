@@ -13,6 +13,7 @@
 # For a mix, paste these as [[track.stage]] under a [[track]] instead.
 
 out = "vocal.wav"
+bpm = 120.0        # the song's tempo: the synced delay in step 8 follows it
 tail_s = 2.0
 
 # 0. PITCH — first, always on the DRY take: the tracker reads pitch reliably
@@ -88,7 +89,7 @@ params = { "Mid Freq" = 3500.0, "Mid Gain" = 2.0, "Mid Q" = 0.7, "High Freq" = 1
 [[stage]]
 plugin = "delay"
 params = { Mix = 0.12, "Time Sync" = 1.0, Feedback = 0.35, Tone = 4500.0, "Duck Amount" = 10.0 }
-# Time Div: pick against the song's BPM by ear (1/4 and 1/8 dotted are the usual two).
+# "Time Div": 4 = 1/4, 7 = 1/8 (the default), 8 = 1/8 dotted. Pick by ear.
 
 [[stage]]
 plugin = "reverb"

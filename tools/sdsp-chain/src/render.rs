@@ -62,6 +62,7 @@ fn run_chain(
     stages: &[ResolvedStage],
     default_sc: Option<&str>,
     sc_cache: &mut SidechainCache,
+    bpm: Option<f64>,
     report: bool,
 ) -> Result<Audio, String> {
     for (i, st) in stages.iter().enumerate() {
@@ -87,7 +88,12 @@ fn run_chain(
             }
             None => None,
         };
-        let io = StageIo { input: &cur, sidechain: sc.as_ref() };
+        if bpm.is_none() {
+            if let Some(name) = tempo_synced(st.spec.key, st.spec.params, &st.params, |id| st.points(id)) {
+                warn_no_bpm(st.spec.key, name);
+            }
+        }
+        let io = StageIo { input: &cur, sidechain: sc.as_ref(), bpm };
         cur = (st.spec.render)(&st.params, &st.auto, io)?;
         let mut tag = format!("{label}{}. {}", i + 1, st.spec.key);
         if sc.is_some() {
@@ -269,12 +275,15 @@ pub(crate) fn render(cfg: &Config, cli_input: Option<PathBuf>, capture: Option<&
         master,
         &master_stages,
         cfg.sidechain.as_deref().filter(|p| !p.is_empty()),
-        &mut sc_cache, report,
+        &mut sc_cache, cfg.bpm, report,
     )
 }
 
 /// Refuse what parses but that nothing would read.
 pub(crate) fn check_shape(cfg: &Config) -> Result<(), String> {
+    if let Some(bpm) = cfg.bpm.filter(|bpm| !(20.0..=999.0).contains(bpm)) {
+        return Err(format!("bpm = {bpm}: expected 20..999"));
+    }
     if !cfg.stage.is_empty() && !cfg.track.is_empty() {
         return Err("[[stage]] is the chain of a config without tracks, and this one has [[track]]: \
                     move those stages to [[track.stage]] or [[master]]".into());
@@ -318,7 +327,16 @@ fn build_tracks(cfg: &Config, cli_input: Option<PathBuf>) -> Result<Vec<Track>, 
     }
     let mut tracks = Vec::new();
     for (i, t) in cfg.track.iter().enumerate() {
-        tracks.push(build_track(i, t, cli_input.as_ref())?);
+        let mut track = build_track(i, t, cli_input.as_ref())?;
+        if let Some(job) = &mut track.instr {
+            job.motion.bpm = cfg.bpm;
+            let curve = |id: u32| job.motion.curves.iter().find(|(d, _)| d.id == id).map(|(_, points)| points.as_slice());
+            if let Some(name) = instruments().iter().find(|s| s.key == job.key).filter(|_| cfg.bpm.is_none())
+                .and_then(|s| tempo_synced(s.key, s.params, &job.params, curve)) {
+                warn_no_bpm(&job.key, name);
+            }
+        }
+        tracks.push(track);
     }
     Ok(tracks)
 }
@@ -544,7 +562,7 @@ fn mix_tracks(
             t.audio,
             &t.stages,
             default_sc.filter(|p| !p.is_empty()),
-            sc_cache, report,
+            sc_cache, cfg.bpm, report,
         )?;
         // Publish before gain/pan: a key should follow the part's sound, not
         // the fader move the engineer makes afterwards.

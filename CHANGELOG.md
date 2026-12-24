@@ -19,3 +19,5 @@ differently than before.
   depth was wanted. **Changes the sound of existing mixes.**
 - `sdsp-chain`: until its key first sounds, a keyed stage stays idle; it used to compress its own input.
   **Changes the sound of existing mixes.**
+- `sdsp-chain`: `bpm` at the top level sets the tempo that synced parameters follow (they always ran at
+  120 BPM). A synced parameter without it still plays at 120 and prints a warning.

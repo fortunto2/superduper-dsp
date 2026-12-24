@@ -143,6 +143,7 @@ stages run on the mix.
 
 ```toml
 out = "render.wav"
+bpm = 96.0                      # what tempo-synced params follow (delay Time Sync, LFO Sync…); 120 without it
 tail_s = 4.0                    # extra silence so reverbs/pads/clouds ring out
 sidechain = "voice.wav"         # default key for every sidechain-capable stage
 

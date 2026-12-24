@@ -2,7 +2,7 @@
 //! window, frame by frame, at work on a render — the "capture" door for a plugin's promo film.
 //!
 //! The recipe is the sdsp-chain TOML that made `rendered.wav`: the window takes its instrument track's or stage's
-//! `params` and follows its `automate` breakpoints (the same `[[seconds, value]]` notation,
+//! `preset` and `params` and follows its `automate` breakpoints (the same `[[seconds, value]]` notation,
 //! linear, clamped), so a knob turns on screen exactly as it turned in the render, and the
 //! window's analyzer is fed that render's samples at the frame's time (and, for a window that
 //! meters its input too, a compressor's, the dry input's: `dry.wav`). Writes
@@ -13,7 +13,9 @@
 //! Vocoder displays the main modulator (`dry.wav`), with the key as its external carrier.
 //! Example: `ui-gallery film formant follow.toml wet.wav frames 30 --key voice.wav`.
 
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
 use egui_kittest::Harness;
@@ -22,11 +24,17 @@ use superduper_synth_core::wav::parse_wav_file;
 
 type Analyze = Box<dyn FnMut(&[f32], &[f32])>;
 
+/// A plugin's factory presets: `recall(i)` puts number i on the window and returns its values.
+struct Presets {
+    count: usize,
+    recall: Box<dyn Fn(usize) -> Vec<f32>>,
+}
+
 /// One plugin as the film sees it: its param table, where its values live, its scope, its window.
 pub(super) struct Window {
     pub(super) defs: &'static [ParamDef],
     pub(super) set: Box<dyn Fn(usize, f32)>,
-    recall: Option<Box<dyn Fn(usize) -> Vec<f32>>>,
+    presets: Option<Presets>,
     /// One sample of the render (wet) and of the stage's input (dry; the wet one when none is given).
     pub(super) push: Box<dyn Fn(f32, f32, Option<(f32, f32)>)>,
     /// Replay the main input and key through the plugin for its live display.
@@ -41,27 +49,41 @@ pub(super) struct Window {
 // Film and stills share the same constructors. Only stills select a demo preset.
 type Factory = fn(bool) -> Window;
 
+/// The presets of a window: how many there are and what recalls one. With nothing after the `;` a preset
+/// is its parameter values and the name the header shows, as in most effects.
+macro_rules! presets {
+    ($module:ident, $shared:expr, $gui:expr; $count:expr, $apply:expr) => {{
+        let (target, editor, apply) = ($shared.clone(), $gui.clone(), $apply);
+        Presets {
+            count: $count,
+            recall: Box::new(move |i| {
+                apply(&target, i);
+                // Headless snapshots the selected name and waveform at construction.
+                *editor.borrow_mut() = $module::gui::Headless::new(target.clone());
+                target.params.iter().map(|p| p.load(Ordering::Relaxed)).collect()
+            }),
+        }
+    }};
+    ($module:ident, $shared:expr, $gui:expr;) => {
+        presets!($module, $shared, $gui; $module::presets::PRESETS.len(), |s: &$module::SharedParams, i: usize| {
+            $module::presets::apply(s, &$module::presets::PRESETS[i]);
+            s.active_preset.store(i as u32, Ordering::Relaxed);
+        })
+    };
+}
+
 macro_rules! plugin {
-    ($slug:literal, $module:ident, $setup:expr $(, $apply:expr)? $(; analyze $analysis:expr)?) => {
+    ($slug:literal, $module:ident, $setup:expr $(, presets($($custom:tt)*))? $(; analyze $analysis:expr)?) => {
         ($slug, |demo| {
             use $module as d;
             let shared = d::PluginShared::default().shared_handle();
             if demo { ($setup)(&shared); }
             let params = shared.clone();
-            let gui = std::rc::Rc::new(std::cell::RefCell::new(d::gui::Headless::new(shared.clone())));
-            let recall: Option<Box<dyn Fn(usize) -> Vec<f32>>> = None;
-            $(
-                let target = shared.clone();
-                let editor = gui.clone();
-                let recall = recall.or_else(|| Some(Box::new(move |i| {
-                    ($apply)(&target, i);
-                    // Headless snapshots the selected name and waveform at construction.
-                    *editor.borrow_mut() = d::gui::Headless::new(target.clone());
-                    target.params.iter().map(|p| p.load(Ordering::Relaxed)).collect()
-                })));
-            )?
+            let gui = Rc::new(RefCell::new(d::gui::Headless::new(shared.clone())));
+            let presets: Option<Presets> = None;
+            $(let presets = presets.or_else(|| Some(presets!(d, shared, gui; $($custom)*)));)?
             Window {
-                recall,
+                presets,
                 defs: d::PARAMS,
                 set: Box::new(move |i, v| params.params[i].store(v, Ordering::Relaxed)),
                 analyze: {
@@ -82,7 +104,7 @@ macro_rules! plugin {
             d::presets::apply(s, &d::presets::PRESETS[1]);
             s.active_preset.store(1, Ordering::Relaxed);
             $(($extra)(s);)?
-        })
+        }, presets())
     };
 }
 
@@ -90,15 +112,12 @@ pub(super) const WINDOWS: &[(&str, Factory)] = &[
     plugin!("ambient", superduper_ambient, |s: &d::SharedParams| {
         d::presets::apply(s, &d::presets::PRESETS[1]);
         s.active_preset.store(1, Ordering::Relaxed);
-    }, |s: &d::SharedParams, i: usize| {
-        d::presets::apply(s, &d::presets::PRESETS[i]);
-        s.active_preset.store(i as u32, Ordering::Relaxed);
-    }),
+    }, presets()),
     plugin!("audio2midi", superduper_audio2midi, crate::shots::midi),
     plugin!("chorus", superduper_chorus, |s: &d::SharedParams| {
         d::presets::apply(s, &d::presets::PRESETS[6]);
         s.active_preset.store(6, Ordering::Relaxed);
-    }),
+    }, presets()),
     ("compressor", compressor),
     plugin!("delay", superduper_delay),
     ("denoise", denoise),
@@ -106,13 +125,13 @@ pub(super) const WINDOWS: &[(&str, Factory)] = &[
     plugin!("drum", superduper_drum, |s: &d::SharedParams| {
         d::presets::apply(s, &d::presets::PRESETS[1]);
         s.active_preset.store(1, Ordering::Relaxed);
-    }, d::apply_preset),
+    }, presets(d::presets::PRESETS.len(), d::apply_preset)),
     plugin!("eq", superduper_eq),
     plugin!("filter", superduper_filter),
-    plugin!("formant", superduper_formant, |s| d::apply_preset_idx(s, 1); analyze formant),
-    plugin!("granular", superduper_granular, crate::shots::granular),
+    plugin!("formant", superduper_formant, |s| d::apply_preset_idx(s, 1), presets(d::presets::PRESETS.len(), d::apply_preset_idx); analyze formant),
+    plugin!("granular", superduper_granular, crate::shots::granular, presets(d::presets::PRESETS.len(), d::apply_preset_idx)),
     plugin!("harmonic", superduper_harmonic; crate::shots::harmonic),
-    plugin!("kubyz", superduper_kubyz, |s| d::apply_preset_idx(s, 1), d::apply_preset_idx; analyze kubyz_mouth),
+    plugin!("kubyz", superduper_kubyz, |s| d::apply_preset_idx(s, 1), presets(d::presets::PRESET_COUNT, d::apply_preset_idx); analyze kubyz_mouth),
     ("limiter", limiter),
     plugin!("lineq", superduper_lineq),
     plugin!("looper", superduper_looper, crate::shots::looper),
@@ -123,16 +142,16 @@ pub(super) const WINDOWS: &[(&str, Factory)] = &[
     plugin!("pad", superduper_pad, |s: &d::SharedParams| {
         d::presets::apply(s, &d::presets::PRESETS[1]);
         s.active_preset.store(1, Ordering::Relaxed);
-    }, d::apply_preset),
+    }, presets(d::presets::PRESETS.len(), d::apply_preset)),
     plugin!("piano", superduper_piano, |s: &d::SharedParams| { d::refresh_library(s); }),
     plugin!("pitch", superduper_pitch),
     plugin!("reverb", superduper_reverb),
-    plugin!("sampler", superduper_sampler, crate::shots::sampler, d::apply_preset),
+    plugin!("sampler", superduper_sampler, crate::shots::sampler, presets(d::presets::PRESETS.len(), d::apply_preset)),
     plugin!("saturator", superduper_saturator),
     plugin!("soothe", superduper_soothe; crate::shots::soothe),
     plugin!("space", superduper_space),
     ("spectrum", spectrum),
-    plugin!("stretch", superduper_stretch, crate::shots::stretch),
+    plugin!("stretch", superduper_stretch, crate::shots::stretch, presets(d::presets::PRESETS.len(), d::apply_preset_idx)),
     plugin!("supermass", superduper_supermass),
     plugin!("tune", superduper_tune; crate::shots::tune),
     plugin!("vocal", superduper_vocal),
@@ -140,9 +159,9 @@ pub(super) const WINDOWS: &[(&str, Factory)] = &[
         d::presets::apply(s, &d::presets::PRESETS[1]);
         s.active_preset.store(1, Ordering::Relaxed);
         crate::shots::vocoder(s);
-    }; analyze vocoder),
-    plugin!("wave", superduper_wave, |s| d::apply_preset(s, 10), d::apply_preset),
-    plugin!("wind", superduper_wind, |s| d::apply_preset_idx(s, 1), d::apply_preset_idx),
+    }, presets(); analyze vocoder),
+    plugin!("wave", superduper_wave, |s| d::apply_preset(s, 10), presets(d::presets::PRESETS.len(), d::apply_preset)),
+    plugin!("wind", superduper_wind, |s| d::apply_preset_idx(s, 1), presets(d::presets::PRESETS.len(), d::apply_preset_idx)),
 ];
 
 pub(super) fn window(plugin: &str, demo: bool) -> Result<Window, String> {
@@ -183,7 +202,6 @@ fn vocoder(shared: superduper_vocoder::SharedParams) -> Analyze {
 }
 
 fn spectrum(demo: bool) -> Window {
-    use std::cell::RefCell;
     use superduper_spectrum as d;
     let shared = d::PluginShared::default().shared_handle();
     if demo { crate::shots::spectrum(&shared); }
@@ -191,7 +209,7 @@ fn spectrum(demo: bool) -> Window {
     let mut gui = d::gui::Headless::new(shared.clone());
     let producer = RefCell::new(gui.connect());
     Window {
-        recall: None,
+        presets: None,
         analyze: None,
         defs: d::PARAMS,
         set: Box::new(move |i, v| params.params[i].store(v, Ordering::Relaxed)),
@@ -214,9 +232,9 @@ fn denoise(demo: bool) -> Window {
         shared.active_preset.store(1, Ordering::Relaxed);
     }
     let (s1, s2, s3) = (shared.clone(), shared.clone(), shared.clone());
-    let mut gui = d::gui::Headless::new(shared);
+    let gui = Rc::new(RefCell::new(d::gui::Headless::new(shared.clone())));
     Window {
-        recall: None,
+        presets: Some(presets!(d, shared, gui;)),
         analyze: None,
         defs: d::PARAMS,
         set: Box::new(move |i, v| s1.params[i].store(v, Ordering::Relaxed)),
@@ -227,7 +245,7 @@ fn denoise(demo: bool) -> Window {
                 s3.has_profile.store(true, Ordering::Relaxed);
             }
         }),
-        draw: Box::new(move |ctx| gui.draw(ctx)),
+        draw: Box::new(move |ctx| gui.borrow_mut().draw(ctx)),
         style: d::gui::Headless::style,
         size: d::gui::Headless::size(),
     }
@@ -238,7 +256,6 @@ fn denoise(demo: bool) -> Window {
 /// peak of each `SCOPE_HOP` samples in and out, and the gain reduction as the ratio of the two
 /// envelopes (10 ms) less the makeup gain, never above 0 dB.
 fn compressor(demo: bool) -> Window {
-    use std::cell::RefCell;
     use superduper_compressor as c;
     let shared = c::PluginShared::new().shared_handle();
     if demo {
@@ -246,7 +263,7 @@ fn compressor(demo: bool) -> Window {
         shared.active_preset.store(1, Ordering::Relaxed);
     }
     let (s1, s2) = (shared.clone(), shared.clone());
-    let mut gui = c::gui::Headless::new(shared);
+    let gui = Rc::new(RefCell::new(c::gui::Headless::new(shared.clone())));
     // peak in, peak out, deepest GR this hop, samples in the hop, envelope in, envelope out
     let acc = RefCell::new((0f32, 0f32, 0f32, 0usize, 0f32, 0f32));
     let sr = RATE.load(Ordering::Relaxed) as f32;
@@ -254,7 +271,7 @@ fn compressor(demo: bool) -> Window {
     let k = (-1.0f32 / (0.010 * sr)).exp();
     let db = |x: f32| 20.0 * x.max(1e-7).log10();
     Window {
-        recall: None,
+        presets: Some(presets!(c, shared, gui;)),
         analyze: None,
         defs: c::PARAMS,
         set: Box::new(move |i, v| s1.params[i].store(v, Ordering::Relaxed)),
@@ -281,7 +298,7 @@ fn compressor(demo: bool) -> Window {
             }
         }),
         tick: Box::new(|_, _| {}),
-        draw: Box::new(move |ctx| gui.draw(ctx)),
+        draw: Box::new(move |ctx| gui.borrow_mut().draw(ctx)),
         style: c::gui::Headless::style,
         size: c::gui::Headless::size(),
     }
@@ -297,7 +314,6 @@ static RATE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(48
 /// the input's (10 ms) less the input gain, never above 0 dB, and the headroom from the output's peak
 /// to the ceiling, each published every 100 ms as the plugin does.
 fn limiter(demo: bool) -> Window {
-    use std::cell::RefCell;
     use superduper_limiter as d;
     use superduper_synth_core::loudness::{LoudnessMeter, TruePeakDetector};
     let shared = d::PluginShared::new().shared_handle();
@@ -307,7 +323,7 @@ fn limiter(demo: bool) -> Window {
         crate::shots::limiter(&shared);
     }
     let (s1, s2) = (shared.clone(), shared.clone());
-    let mut gui = d::gui::Headless::new(shared);
+    let gui = Rc::new(RefCell::new(d::gui::Headless::new(shared.clone())));
     let sr = RATE.load(Ordering::Relaxed) as f32;
     let hop = (sr * 0.1) as usize;
     let k = (-1.0f32 / (0.010 * sr)).exp();
@@ -315,7 +331,7 @@ fn limiter(demo: bool) -> Window {
     // meter, true peak, envelope in, envelope out, deepest GR this hop, peak out this hop, samples
     let acc = RefCell::new((LoudnessMeter::new(sr), TruePeakDetector::new(), 0f32, 0f32, 0f32, 0f32, 0usize));
     Window {
-        recall: None,
+        presets: Some(presets!(d, shared, gui;)),
         analyze: None,
         defs: d::PARAMS,
         set: Box::new(move |i, v| s1.params[i].store(v, Ordering::Relaxed)),
@@ -342,7 +358,7 @@ fn limiter(demo: bool) -> Window {
             }
         }),
         tick: Box::new(|_, _| {}),
-        draw: Box::new(move |ctx| gui.draw(ctx)),
+        draw: Box::new(move |ctx| gui.borrow_mut().draw(ctx)),
         style: d::gui::Headless::style,
         size: d::gui::Headless::size(),
     }
@@ -385,7 +401,7 @@ impl Motion {
             toml::Value::get(parent, "stage").and_then(|v| v.as_array()).into_iter().flatten()
                 .find(|s| matches(s, "plugin"))
         };
-        let track = w.recall.as_ref().and_then(|_| tracks.clone().find(|t| matches(t, "instrument")));
+        let track = w.presets.as_ref().and_then(|_| tracks.clone().find(|t| matches(t, "instrument")));
         let st = track.or_else(|| stage(doc)).or_else(|| tracks.find_map(stage))
             .ok_or_else(|| format!("recipe: no track or stage for `{plugin}`"))?;
         let num = |v: &toml::Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64))
@@ -394,8 +410,14 @@ impl Motion {
             base: w.defs.iter().map(|d| d.default as f32).collect(),
             ..Default::default()
         };
-        if let Some(v) = track.and_then(|t| t.get("preset")) {
-            m.preset = vec![(0., num(v)?)];
+        if let Some(v) = st.get("preset") {
+            let index = num(v)?;
+            let count = w.presets.as_ref().map_or(0, |p| p.count);
+            // A stage's preset is a whole number the chain has checked; a track's is rounded and held to the list.
+            if track.is_none() && !(index >= 0. && index.fract() == 0. && (index as usize) < count) {
+                return Err(format!("{plugin}: no preset {index}, there are {count}"));
+            }
+            m.preset = vec![(0., index)];
         }
         let selector = |k: &str| track.is_some() && k.eq_ignore_ascii_case("Preset");
         for (k, v) in st.get("params").and_then(|p| p.as_table()).into_iter().flatten() {
@@ -424,13 +446,12 @@ impl Motion {
         Ok(m)
     }
 
-    fn values(&mut self, t: f32, defs: &[ParamDef], recall: Option<&dyn Fn(usize) -> Vec<f32>>) -> Vec<f32> {
+    fn values(&mut self, t: f32, defs: &[ParamDef], presets: Option<&Presets>) -> Vec<f32> {
         if !self.preset.is_empty() {
-            let last = index(defs, "Preset").map(|i| defs[i].max as usize)
-                .unwrap_or_else(|_| superduper_ambient::presets::PRESETS.len() - 1);
-            let next = (at(&self.preset, t).round() as usize).min(last);
+            let presets = presets.expect("parse() found them");
+            let next = (at(&self.preset, t).round() as usize).min(presets.count - 1);
             if self.current != Some(next) {
-                self.base = recall.expect("instrument track")(next);
+                self.base = (presets.recall)(next);
                 self.current = Some(next);
             }
         }
@@ -476,7 +497,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let text = std::fs::read_to_string(recipe).map_err(|e| format!("{recipe}: {e}"))?;
     let doc: toml::Value = text.parse().map_err(|e| format!("{recipe}: {e}"))?;
     let mut motion = Motion::parse(&doc, plugin, &w)?;
-    let mut values = |t| motion.values(t, defs, w.recall.as_deref());
+    let mut values = |t| motion.values(t, defs, w.presets.as_ref());
     let frames = (seconds * fps).floor() as usize;
     let (ww, wh) = w.size;
     let (set, push, tick, style) = (w.set, w.push, w.tick, w.style);
@@ -645,7 +666,7 @@ mod tests {
             automate = { Preset = [[0,1],[0.999,1],[1,9]], Cutoff = [[0,200],[2,8000]] }
         "#.parse().unwrap();
         let mut m = Motion::parse(&doc, "wave", &w).unwrap();
-        let mut values = |t| m.values(t, w.defs, w.recall.as_deref());
+        let mut values = |t| m.values(t, w.defs, w.presets.as_ref());
         let ctx = egui::Context::default();
         (w.style)(&ctx);
         let mut shows = |name: &str| {
@@ -669,11 +690,37 @@ mod tests {
             let w = window(plugin, false).unwrap();
             let doc = format!("[[track]]\ninstrument='{plugin}'\npreset=0.8").parse().unwrap();
             let mut m = Motion::parse(&doc, plugin, &w).unwrap();
-            let v = m.values(0., w.defs, w.recall.as_deref());
+            let v = m.values(0., w.defs, w.presets.as_ref());
             if plugin == "ambient" {
                 assert_eq!(v[superduper_ambient::P_ROOT], 55.);
             } else {
                 assert_eq!(v[index(w.defs, "Preset").unwrap()], 1., "{plugin}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_stage_preset_is_on_the_window_as_in_the_render() {
+        let film = |plugin: &str, stage: &str| {
+            let w = window(plugin, false).unwrap();
+            let doc = format!("[[stage]]\nplugin='{plugin}'\n{stage}").parse().unwrap();
+            Motion::parse(&doc, plugin, &w).map(|mut m| m.values(0., w.defs, w.presets.as_ref()))
+        };
+        // Every effect sdsp-chain renders.
+        for plugin in ["eq", "lineq", "compressor", "saturator", "limiter", "midside", "vocal", "filter", "reverb",
+            "supermass", "delay", "chorus", "formant", "granular", "stretch", "pitch", "tune", "vocoder", "harmonic",
+            "wind", "soothe", "space", "multiband", "morph", "double", "denoise"] {
+            let count = window(plugin, false).unwrap().presets.unwrap_or_else(|| panic!("{plugin} has no presets")).count;
+            let init = film(plugin, "").unwrap();
+            assert!((0..count).any(|n| film(plugin, &format!("preset={n}")).unwrap() != init), "{plugin}: no preset moves a knob");
+            assert!(film(plugin, &format!("preset={count}")).is_err(), "{plugin}: preset {count} does not exist");
+        }
+        let formant = film("formant", "preset=3\nparams={Mix=0.25}").unwrap();
+        for (i, v) in superduper_formant::presets::PRESETS[3].values.iter().enumerate() {
+            match superduper_formant::PARAMS[i].name {
+                b"Mix" => assert_eq!(formant[i], 0.25),
+                b"Preset" => assert_eq!(formant[i], 3.),
+                _ => assert_eq!(formant[i], *v),
             }
         }
     }

@@ -280,10 +280,9 @@ pub fn pick_sample(shared: &SharedParamsInner, idx: usize) -> Result<String, Str
     Ok(label)
 }
 
-/// Decode library entry `idx` and make it the active sample; the caller holds
-/// `load_lock`. The `Sample` param is left alone: when the host set it, writing a clamped index back
-/// made the value depend on which path (flush or process) delivered it —
-/// clap-validator param-set-events, flaky with the library size (2026-10-21).
+/// Decode library entry `idx` and make it the active sample; the caller holds `load_lock`.
+/// The `Sample` param is left alone: a clamped index written back made the value depend on
+/// which path (flush or process) delivered it (clap-validator param-set-events, 2026-10-21).
 fn load_sample_index(shared: &SharedParamsInner, idx: usize) -> Result<String, String> {
     let lib = shared.library.lock();
     let entry = lib.get(idx)

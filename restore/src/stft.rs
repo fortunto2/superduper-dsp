@@ -3,6 +3,7 @@
 //! per-bin power in, per-bin gains out. The two modes differ only in how a channel's state turns
 //! power into gains ([`BinGains`]); the frame plumbing and the gain smoothing live here once.
 
+use superduper_dsp_core::finite_or_zero;
 use superduper_dsp_core::spectral::{StftProcessor, Window};
 
 /// FFT size for spectral effects at a sample rate (~43 ms at 48 kHz).
@@ -65,7 +66,8 @@ impl SpectralRunner {
         let (power, smoothed) = (&mut self.power, &mut self.smoothed);
         for ((buf, stft), st) in channels.iter_mut().zip(&mut self.stft).zip(states.iter_mut()) {
             for v in buf.iter_mut() {
-                *v = stft.process_sample(&[*v], |ana, syn| {
+                // A NaN would stay in the smoothed power of either mode for good.
+                *v = stft.process_sample(&[finite_or_zero(*v)], |ana, syn| {
                     for (pw, c) in power.iter_mut().zip(ana[0]) {
                         *pw = c.re * c.re + c.im * c.im;
                     }

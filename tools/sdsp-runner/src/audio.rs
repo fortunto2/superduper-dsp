@@ -19,7 +19,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use crate::host::{host_info, Host, HostShared, LoadedPlugin};
+use crate::host::{host_info, serve, Host, HostShared, LoadedPlugin};
 
 pub struct WavContent {
     pub samples_l: Vec<f32>,
@@ -111,7 +111,7 @@ pub fn run(
     // ── Instantiate the CLAP plugin ──
     let host_info = host_info()?;
     let mut instance = PluginInstance::<Host>::new(
-        |_| HostShared,
+        |_| HostShared::default(),
         |_| (),
         &plugin.entry,
         &plugin.id_cstr(),
@@ -127,6 +127,7 @@ pub fn run(
     let stopped = instance
         .activate(|_, _| (), cfg)
         .context("plugin activate() failed")?;
+    serve(&mut instance);
     let mut started = stopped
         .start_processing()
         .map_err(|_| anyhow::anyhow!("plugin start_processing() failed"))?;
@@ -236,19 +237,24 @@ pub fn run(
 
     stream.play().context("stream.play() failed")?;
 
-    // ── Wait for the WAV to finish (or Ctrl-C) ──
+    wait(&mut instance, &done, looped);
+    drop(stream);
+    Ok(())
+}
+
+/// Until the WAV is over (or Ctrl-C where it loops), answering the plugin meanwhile.
+fn wait(instance: &mut PluginInstance<Host>, done: &AtomicBool, looped: bool) {
     if looped {
         eprintln!("sdsp-runner: looping forever — Ctrl-C to stop");
         loop {
+            serve(instance);
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
-    } else {
-        while !done.load(Ordering::Relaxed) {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        // Drain one more second so the plugin's tail doesn't cut off.
-        std::thread::sleep(std::time::Duration::from_secs(1));
     }
-    drop(stream);
-    Ok(())
+    while !done.load(Ordering::Relaxed) {
+        serve(instance);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    // Drain one more second so the plugin's tail doesn't cut off.
+    std::thread::sleep(std::time::Duration::from_secs(1));
 }

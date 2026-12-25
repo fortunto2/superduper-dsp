@@ -4,6 +4,8 @@
 //! master bus and kept stereo end-to-end (sdsp-chain folds to mono at the
 //! very end; a mashup master wants to stay stereo).
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use clack_common::events::event_types::ParamValueEvent;
 use clack_common::events::Pckn;
 use clack_common::utils::{ClapId, Cookie};
@@ -20,11 +22,15 @@ use crate::config::MasterStage;
 
 const BLOCK: u32 = 256;
 
-struct TS;
+/// Set when the plugin asks for its main-thread callback.
+#[derive(Default)]
+struct TS(AtomicBool);
 impl SharedHandler<'_> for TS {
     fn request_restart(&self) {}
     fn request_process(&self) {}
-    fn request_callback(&self) {}
+    fn request_callback(&self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 impl HostLogImpl for TS {
     fn log(&self, _: LogSeverity, _: &str) {}
@@ -62,7 +68,7 @@ macro_rules! impl_stage {
             let host_info =
                 HostInfo::new("sdsp-mash", "SuperDuperAI", "https://sdai.co", "0.1").unwrap();
             let mut plugin = PluginInstance::<TH>::new(
-                |_| TS,
+                |_| TS::default(),
                 |_| (),
                 &entry,
                 concat_cstr!($bundle_id),
@@ -108,6 +114,9 @@ macro_rules! impl_stage {
                     },
                 )
                 .expect("activate");
+            if plugin.access_shared_handler(|h| h.0.swap(false, Ordering::AcqRel)) {
+                plugin.call_on_main_thread_callback();
+            }
 
             let mut out_l = vec![0.0f32; n];
             let mut out_r = vec![0.0f32; n];

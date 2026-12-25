@@ -110,5 +110,5 @@ links = [   # cargo package needs the license inside each published crate; one f
 "synth-core/src/wave_osc.rs::process#3" = 177
 "tools/sdsp-mash/src/render.rs::prepare" = 255
 "tools/sdsp-mash/src/render.rs::apply_section_transitions" = 153
-"tools/sdsp-runner/src/audio.rs::run" = 166
+"tools/sdsp-runner/src/audio.rs::run" = 155
 "tools/wave-inspect/src/main.rs::process_one" = 257

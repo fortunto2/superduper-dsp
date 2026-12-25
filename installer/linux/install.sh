@@ -44,7 +44,8 @@ if "$uninstall"; then
 fi
 
 mkdir -p "$clap_dir"
-cp -f "$here"/clap/*.clap "$clap_dir"/
+# A new file, not new bytes in the old one: a running DAW has the old one mapped.
+cp --remove-destination "$here"/clap/*.clap "$clap_dir"/
 echo "CLAP: $(ls "$here"/clap/*.clap | wc -l) plugins -> $clap_dir"
 
 if ! "$clap_only" && [[ -d "$here/vst3" ]]; then

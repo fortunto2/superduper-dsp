@@ -21,6 +21,22 @@ curl -fsSL https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/insta
 Then rescan plugins in your DAW. The rest of this page is the manual route
 (per-plugin zips) and troubleshooting.
 
+### The system refuses to open the installer
+
+Neither installer is signed yet, so a downloaded one is stopped once:
+
+- **macOS**: open the `.pkg` and close the warning. Then go to System Settings →
+  Privacy & Security, scroll down to the message about the file and press **Open Anyway**.
+- **Windows**: in "Windows protected your PC" press **More info**, then **Run anyway**.
+
+The macOS plugins are Apple Silicon only. The `.pkg` opens on an Intel Mac too, but
+what it installs there does not load.
+
+**If you once installed by hand into `~/Library`**, remove those copies before you run the
+`.pkg` (first block under [Uninstall](#uninstall)). It installs into `/Library`, and the
+VST3 and AU wrappers look for their CLAP in `~/Library` first: they would keep playing the
+old version.
+
 ## Piano samples
 
 Samples are not bundled. One command fetches [Salamander Grand V3](https://github.com/sfzinstruments/SalamanderGrandPiano)
@@ -115,21 +131,19 @@ Unzip each archive and drag the bundles into the matching system
 folders. Create directories if they don't exist:
 
 ```bash
-# CLAP — required for all formats
-mkdir -p ~/Library/Audio/Plug-Ins/CLAP
-mv SuperDuper*.clap ~/Library/Audio/Plug-Ins/CLAP/
+# Moves the unzipped bundles, replacing an older copy of the same plugin.
+put() {
+  mkdir -p "$2"
+  for b in SuperDuper*."$1"; do rm -rf "${2:?}/$b" && mv "$b" "$2/"; done
+}
 
-# VST3 — optional
-mkdir -p ~/Library/Audio/Plug-Ins/VST3
-mv SuperDuper*.vst3 ~/Library/Audio/Plug-Ins/VST3/
-
-# Audio Unit — optional
-mkdir -p ~/Library/Audio/Plug-Ins/Components
-mv SuperDuper*.component ~/Library/Audio/Plug-Ins/Components/
+put clap      ~/Library/Audio/Plug-Ins/CLAP         # required for all formats
+put vst3      ~/Library/Audio/Plug-Ins/VST3         # optional
+put component ~/Library/Audio/Plug-Ins/Components   # optional, Audio Unit
 ```
 
-For an all-users install use `/Library/Audio/Plug-Ins/...` instead
-(needs admin privileges, prefix `sudo` to the `mv` commands).
+For an all-users install drag the bundles into `/Library/Audio/Plug-Ins/...`
+in Finder instead; it asks for an administrator password.
 
 ### 3. Bypass Gatekeeper quarantine
 
@@ -210,10 +224,18 @@ The VST3 wrappers load the matching `.clap`, so install both.
 ## Uninstall
 
 ```bash
-# macOS
+# macOS, installed by hand
 rm -rf ~/Library/Audio/Plug-Ins/CLAP/SuperDuper*.clap
 rm -rf ~/Library/Audio/Plug-Ins/VST3/SuperDuper*.vst3
 rm -rf ~/Library/Audio/Plug-Ins/Components/SuperDuper*.component
+
+# macOS, installed with the .pkg
+sdsp-bus setup --uninstall     # first, if you took the agent tools
+sudo rm -rf /Library/Audio/Plug-Ins/CLAP/SuperDuper*.clap
+sudo rm -rf /Library/Audio/Plug-Ins/VST3/SuperDuper*.vst3
+sudo rm -rf /Library/Audio/Plug-Ins/Components/SuperDuper*.component
+sudo rm -rf "/Library/Application Support/SuperDuperDSP"
+sudo rm -f /usr/local/bin/sdsp-bus /usr/local/bin/sdsp-chain
 
 # Windows
 del "C:\Program Files\Common Files\CLAP\SuperDuper*.clap"

@@ -52,3 +52,25 @@ differently than before.
   misses some samples prints a warning.
 - `sdsp-chain`: a sample that is not a number or is infinite, in a track, a key, a stage's output or the mix, is an
   error that names the place. It was written to the file and reported as success.
+- `sdsp-chain opt`: masking and level measure each part at the length of the mix, so reverb tails count and a part
+  that ends early is no longer scored as clashing all the time.
+- `sdsp-mash`: a setting written as an integer (`-12`) works; it was ignored. **Changes the sound of existing
+  mixes** that carried one.
+- `sdsp-tune`: `fix --apply` no longer rewrites the edited note list, `edit N=+0.5` keeps the fraction, and the last
+  samples of a take are no longer replaced with silence.
+- Plugins: every window reports an edit to the host as gesture begin, value, end, instruments included. A value
+  outside a parameter's range is never sent to the host. In Wave and Kubyz, saving under the loaded preset's name
+  updates it.
+- Plugins: one NaN or infinite input sample no longer silences or disables Formant, Space, Pitch (Track), Tune,
+  Harmonic or Denoise until the plugin is reactivated.
+- NAM: a `.nam` file with an unsupported layer shape is refused at load instead of crashing the host.
+- Audio2MIDI: looping no longer grows memory without limit, Clear during an analysis sticks, and the recording after
+  a Clear keeps its beginning.
+- Installers: Windows and Linux carry the agent tools (`sdsp-bus`, `sdsp-chain`, the skills) and register the MCP
+  gateway in the agent apps they find, as the macOS one does. The Linux `install.sh --uninstall` takes them out.
+- Windows: the plugins, `sdsp-bus` and `sdsp-chain` keep the bus, presets and logs in one folder, the user profile,
+  when `HOME` is not set. The gateway could not hear the plugins there.
+- `sdsp-bus setup`: a config it edits keeps its permissions. Up to 0.21.2 `~/.claude.json` came out readable by every
+  account of the computer (0600 became 0644). **If you installed the agent tools before, run
+  `chmod 600 ~/.claude.json`.** A config it cannot read is left alone, and a symlinked one stays a symlink.
+- Piano: a "Get piano" button in the window downloads a sample pack.

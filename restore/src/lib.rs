@@ -27,7 +27,7 @@ mod stft;
 pub use denoise::Denoiser;
 pub use dereverb::Dereverb;
 
-use superduper_dsp_core::LatencyDelay;
+use superduper_dsp_core::{finite_or_zero, LatencyDelay};
 
 /// Which restoration runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -212,7 +212,10 @@ impl Restorer {
         // The dry line runs at every mix, so moving the Mix knob never exposes stale audio.
         while at < len {
             let n = MIX_CHUNK.min(len - at);
-            for (dry, src) in self.scratch.iter_mut().zip(channels.iter()).take(nch) {
+            for (dry, src) in self.scratch.iter_mut().zip(channels.iter_mut()).take(nch) {
+                // Before the split into wet and dry: a NaN would stay in the smoothed power of
+                // Spectral and Dereverb for good, and come out of the dry line below 100 % Mix.
+                src[at..at + n].iter_mut().for_each(|v| *v = finite_or_zero(*v));
                 dry[..n].copy_from_slice(&src[at..at + n]);
             }
             self.mix_chunk(channels, nch, at, n, mix);

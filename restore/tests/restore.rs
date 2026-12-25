@@ -190,13 +190,17 @@ fn spectral_modes_realtime_factor() {
 fn one_non_finite_sample_does_not_latch_the_gate() {
     let n = SR as usize * 5;
     let x: Vec<f32> = bursts(n).iter().zip(white(n, 0.05, 7)).map(|(a, b)| a + b).collect();
-    let clean = run(spectral(20.0), &x, None);
-    for bad in [f32::NAN, f32::INFINITY] {
-        let mut poisoned = x.clone();
-        poisoned[SR as usize] = bad;
-        let y = run(spectral(20.0), &poisoned, None);
-        let snr = snr_db(&clean, &y, SR as usize * 3..n);
-        assert!(snr > 30.0, "after {bad} the output is {snr:.1} dB from the clean run");
-        assert!(y.iter().all(|v| v.is_finite()), "{bad} reached the output");
+    // Half the mix as well: the dry line carries the input past the gate.
+    let set = |mode, mix_pct| Settings { mode, mix_pct, ..spectral(20.0) };
+    for settings in [set(Mode::Spectral, 100.0), set(Mode::Spectral, 50.0), set(Mode::Dereverb, 100.0)] {
+        let clean = run(settings, &x, None);
+        for bad in [f32::NAN, f32::INFINITY] {
+            let mut poisoned = x.clone();
+            poisoned[SR as usize] = bad;
+            let y = run(settings, &poisoned, None);
+            let snr = snr_db(&clean, &y, SR as usize * 3..n);
+            assert!(snr > 30.0, "after {bad} the output is {snr:.1} dB from the clean run");
+            assert!(y.iter().all(|v| v.is_finite()), "{bad} reached the output");
+        }
     }
 }

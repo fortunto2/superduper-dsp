@@ -195,8 +195,15 @@ fn scratch(name: &str) -> PathBuf {
     d
 }
 
-/// The sibling binary on `toml`, for what a test process cannot share: the
-/// environment (`cargo build -p sdsp-chain` first).
+/// The built sdsp-chain, for tests that need a process of its own. Cargo keeps test executables in `deps/` or, in newer
+/// versions, deeper in the build folder, so it is looked for upwards. Missing, it fails the test instead of skipping it.
+pub(crate) fn chain_bin() -> PathBuf {
+    let (exe, name) = (std::env::current_exe().unwrap(), format!("sdsp-chain{}", std::env::consts::EXE_SUFFIX));
+    exe.ancestors().skip(1).map(|dir| dir.join(&name)).find(|bin| bin.is_file())
+        .expect("build the binary first, in the same profile: cargo build -p sdsp-chain")
+}
+
+/// The binary on `toml`, for what a test process cannot share: the environment.
 fn run_binary(dir: &Path, toml: &str, env: &[(&str, &Path)]) -> Audio {
     let out = run_status(dir, toml, env);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -204,8 +211,7 @@ fn run_binary(dir: &Path, toml: &str, env: &[(&str, &Path)]) -> Audio {
 }
 
 fn run_status(dir: &Path, toml: &str, env: &[(&str, &Path)]) -> std::process::Output {
-    let bin = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("sdsp-chain");
-    assert!(bin.is_file(), "build the binary first: cargo build -p sdsp-chain ({})", bin.display());
+    let bin = chain_bin();
     std::fs::write(dir.join("chain.toml"), toml).unwrap();
     std::process::Command::new(bin).current_dir(dir)
         // Another test may hold Kubyz's switch in this process while the child starts.
@@ -483,7 +489,8 @@ fn shipped_configs() -> Vec<(String, String)> {
     let heads = ["[[track]]", "[[stage]]", "[[master]]", "[[track.stage]]", "track = [{"];
     let mut configs = Vec::new();
     for file in files {
-        let text = std::fs::read_to_string(&file).unwrap();
+        // A Windows checkout may have CRLF.
+        let text = std::fs::read_to_string(&file).unwrap().replace("\r\n", "\n");
         let blocks: Vec<&str> = if file.extension().unwrap() == "toml" { vec![&text] }
             else { text.split("```toml\n").skip(1).filter_map(|b| b.split("```").next()).collect() };
         for block in blocks.into_iter().filter(|b| b.lines().any(|l| heads.iter().any(|h| l.trim_start().starts_with(h)))) {
@@ -677,8 +684,7 @@ fn a_morph_without_a_target_is_an_error() {
 
 #[test]
 fn a_verify_usage_error_is_not_a_verdict() {
-    let bin = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("sdsp-chain");
-    assert!(bin.is_file(), "build the binary first: cargo build -p sdsp-chain ({})", bin.display());
+    let bin = chain_bin();
     let code = |args: &[&str]| std::process::Command::new(&bin).args(args).output().unwrap().status.code();
     assert_eq!(code(&["verify", "only-one.toml"]), Some(3));
     assert_eq!(code(&["verify", "a.toml", "b.toml", "--question", "taste"]), Some(3));

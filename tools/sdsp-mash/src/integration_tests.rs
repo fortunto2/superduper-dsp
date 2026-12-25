@@ -60,17 +60,17 @@ bpm = 120
 [[section]]
 start_sec = 0
 [[section.track]]
-path = "{a}"
+path = '{a}'
 role = "beat-drums"
 [[section]]
 start_sec = 8
 [[section.track]]
-path = "{b}"
+path = '{b}'
 role = "beat-drums"
 [[section]]
 start_sec = 16
 [[section.track]]
-path = "{c}"
+path = '{c}'
 role = "beat-drums"
 "#,
         a = qa.display(),
@@ -121,7 +121,7 @@ bpm = 120
 name = "A"
 start_sec = 0
 [[section.track]]
-path = "{b}"
+path = '{b}'
 role = "beat-drums"
 "#,
         b = bp.display(),
@@ -157,7 +157,7 @@ bpm = {BPM}
 name = "A"
 start_beat = 0
 [[section.track]]
-path = "{a}"
+path = '{a}'
 role = "beat-drums"
 [[section]]
 name = "B"
@@ -165,7 +165,7 @@ start_beat = 16
 transition = "crossfade"
 xfade_beats = 4
 [[section.track]]
-path = "{b}"
+path = '{b}'
 role = "beat-drums"
 "#,
         a = a_path.display(),
@@ -201,7 +201,7 @@ fn fx_riser_adds_energy_in_its_window() {
         r#"
 bpm = {BPM}
 [[track]]
-path = "{bed}"
+path = '{bed}'
 role = "beat-drums"
 [[fx]]
 kind = "riser"
@@ -247,10 +247,10 @@ fn vocal_lands_on_the_grid() {
         r#"
 bpm = {BPM}
 [[track]]
-path = "{drums}"
+path = '{drums}'
 role = "beat-drums"
 [[track]]
-path = "{vocal}"
+path = '{vocal}'
 role = "vocal"
 offset_beats = {offset_beats}
 "#,
@@ -297,11 +297,11 @@ fn edl_phrase_lands_on_the_grid_through_render() {
         r#"
 bpm = {BPM}
 [[track]]
-path = "{drums}"
+path = '{drums}'
 role = "beat-drums"
 [[source]]
 name = "v"
-path = "{src}"
+path = '{src}'
 [[phrase]]
 track = "v"
 start_sec = 0.9
@@ -349,11 +349,11 @@ fn source_trim_selects_the_verse_before_the_phrase_engine() {
         r#"
 bpm = {BPM}
 [[track]]
-path = "{drums}"
+path = '{drums}'
 role = "beat-drums"
 [[source]]
 name = "v"
-path = "{src}"
+path = '{src}'
 start_sec = 2.0
 len_sec = 2.0
 [[phrase]]
@@ -413,7 +413,7 @@ fn pingpong_renders_vocal_over_the_beat() {
         r#"
 bpm = {BPM}
 [[track]]
-path = "{drums}"
+path = '{drums}'
 role = "beat-drums"
 "#,
         drums = bed_path.display(),
@@ -422,10 +422,10 @@ role = "beat-drums"
         r#"{base}
 [[source]]
 name = "a"
-path = "{a}"
+path = '{a}'
 [[source]]
 name = "b"
-path = "{b}"
+path = '{b}'
 [pingpong]
 vocals = ["a", "b"]
 phrase_beats = 2
@@ -468,10 +468,10 @@ fn ducking_reduces_other_under_vocal() {
         r#"
 bpm = {BPM}
 [[track]]
-path = "{other}"
+path = '{other}'
 role = "beat-other"
 [[track]]
-path = "{vocal}"
+path = '{vocal}'
 role = "vocal"
 "#,
         other = other_path.display(),

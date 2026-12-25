@@ -1,8 +1,7 @@
 
 //! End-to-end for `sdsp-chain verify`: the controls of tools/test_mixverify.py, run on the real binary.
-//! The binary is the sibling of the test executable (`cargo build -p sdsp-chain` first); a missing binary
-//! fails the test instead of skipping it. (An integration test target would not build here: cargo then
-//! resolves the plugin crates against a second clack-plugin.)
+//! `cargo build -p sdsp-chain` first: a missing binary fails the test instead of skipping it. (An integration
+//! test target would not build here: cargo then resolves the plugin crates against a second clack-plugin.)
 //! bass + chord, an EQ cut on the chord at 300 Hz, and a bus log that says the clash fell 72 % -> 30 %.
 
 use std::path::{Path, PathBuf};
@@ -10,12 +9,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-fn chain_bin() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let bin = exe.parent().unwrap().parent().unwrap().join("sdsp-chain");
-    assert!(bin.is_file(), "build the binary first: cargo build --release -p sdsp-chain ({})", bin.display());
-    bin
-}
+use crate::tests::chain_bin;
 
 const SR: u32 = 48000;
 

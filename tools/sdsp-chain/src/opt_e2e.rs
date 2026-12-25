@@ -7,19 +7,9 @@ use std::process::Command;
 
 use crate::opt::{optimize, render, EvalSetup, Evaluator};
 use crate::opt_spec::{param_table_cache, parse_loss, parse_vary, Target};
+use crate::tests::chain_bin;
 
 const SR: u32 = 48000;
-
-fn chain_bin() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let bin = exe.parent().unwrap().parent().unwrap().join("sdsp-chain");
-    assert!(
-        bin.is_file(),
-        "build the binary first: cargo build -p sdsp-chain ({})",
-        bin.display()
-    );
-    bin
-}
 
 fn scratch(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("sdsp-opt-test-{}-{name}", std::process::id()));

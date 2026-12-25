@@ -692,7 +692,7 @@ mod tests {
             .unwrap()
             .insert("sidechain".into(), Value::String("track:gtr".into()));
         let a = absolutise(&c, Path::new("/mix"));
-        assert_eq!(a["track"][0]["input"].as_str(), Some("/mix/gtr.wav"));
+        assert_eq!(a["track"][0]["input"].as_str(), Path::new("/mix").join("gtr.wav").to_str());
         assert_eq!(a["track"][1]["sidechain"].as_str(), Some("track:gtr"));
     }
 }

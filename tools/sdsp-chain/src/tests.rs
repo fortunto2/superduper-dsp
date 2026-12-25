@@ -261,7 +261,8 @@ fn an_automated_piano_pack_changes_at_its_block() {
 fn a_piano_pack_that_is_not_there_is_an_error() {
     let dir = two_packs("no-pack");
     // The ramp to 7 passes 2 first; the step goes straight to 7.
-    for (asked, missing) in [("params={Instrument=2}", "2"), ("automate={Instrument=[[0,0],[0.1,7]]}", "2"),
+    // As f32, which is what the plugin keeps, 1.49999999 is 1.5: pack 2.
+    for (asked, missing) in [("params={Instrument=2}", "2"), ("params={Instrument=1.49999999}", "2"), ("automate={Instrument=[[0,0],[0.1,7]]}", "2"),
                              ("automate={Instrument=[[0,0],[0.1,0],[0.1,7]]}", "7")] {
         let failed = run_status(&dir, &format!("[[track]]\ninstrument='piano'\nnotes=[[0.0, 0.2, 60]]\n{asked}\n"),
             &[("SUPERDUPER_PIANO_ROOT", &dir)]);

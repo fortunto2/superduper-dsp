@@ -3,7 +3,7 @@
 
 mod common;
 use common::*;
-use superduper_restore::{process_offline, Mode, Restorer, Settings};
+use superduper_restore::{process_offline, Denoiser, Mode, Restorer, Settings};
 
 /// Speech-like program: 1 kHz + 2.5 kHz partials in 0.5 s bursts with 0.5 s gaps, so the
 /// adaptive floor sees noise in the gaps the way it does between words.
@@ -203,4 +203,9 @@ fn one_non_finite_sample_does_not_latch_the_gate() {
             assert!(y.iter().all(|v| v.is_finite()), "{bad} reached the output");
         }
     }
+    // The gate is public too, without the Restorer around it.
+    let mut y = x;
+    y[SR as usize] = f32::NAN;
+    Denoiser::new(SR, 1).process(&mut [&mut y]);
+    assert!(y.iter().all(|v| v.is_finite()), "NaN stayed in the gate");
 }

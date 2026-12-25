@@ -213,8 +213,7 @@ impl Restorer {
         while at < len {
             let n = MIX_CHUNK.min(len - at);
             for (dry, src) in self.scratch.iter_mut().zip(channels.iter_mut()).take(nch) {
-                // Before the split into wet and dry: a NaN would stay in the smoothed power of
-                // Spectral and Dereverb for good, and come out of the dry line below 100 % Mix.
+                // Before the split into wet and dry: below 100 % Mix a NaN comes out of the dry line.
                 src[at..at + n].iter_mut().for_each(|v| *v = finite_or_zero(*v));
                 dry[..n].copy_from_slice(&src[at..at + n]);
             }

@@ -1313,7 +1313,8 @@ fn real_main() -> Result<(), String> {
         Some("--params") => {
             let key = args.get(1).ok_or("--params needs a plugin key")?;
             let (params, presets) = tables_for(key)?;
-            println!("{key} — {} params", params.len());
+            let params: Vec<_> = params.iter().filter(|d| spec_for(key).is_err() || param_name(d) != "Preset").collect();
+            println!("{key} — {} params", params.len()); // no `Preset` on an effect: resolve_stage refuses it
             println!("  {:<4} {:<12} {:>10} {:>10} {:>10}  unit", "id", "name", "min", "max", "default");
             for d in params {
                 println!(

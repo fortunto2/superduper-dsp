@@ -180,7 +180,10 @@ fn load_wanted(shared: &SharedParamsInner) {
 
     for pad in 0..PADS {
         let src = shared.params[P_SRC0 + pad].load(Ordering::Relaxed).round() as u8;
-        let req = shared.pads.requested_path[pad].lock().take();
+        // The request stays until its sample is on the pad: a state saved during the
+        // decode still names it.
+        let req = shared.pads.requested_path[pad].lock().clone();
+        let asked = req.clone();
         let n = pad_len(shared, pad);
         let (idx, path) = if let Some(p) = req {
             let lib = shared.pads.library.lock();
@@ -225,6 +228,8 @@ fn load_wanted(shared: &SharedParamsInner) {
             }
             Err(e) => *shared.pads.status.lock() = format!("{}: {e}", path.display()),
         }
+        let mut request = shared.pads.requested_path[pad].lock();
+        if *request == asked { *request = None; }
     }
 }
 

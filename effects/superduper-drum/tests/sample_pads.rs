@@ -219,10 +219,12 @@ fn main_thread_waits_for_a_load_already_running() {
         let s = shared.clone();
         let loader = std::thread::spawn(move || pads::loader_step(&s));
         let t0 = std::time::Instant::now();
-        while shared.pads.requested_path[0].lock().is_some() {
+        while shared.pads.loaded_idx[0].load(Ordering::Relaxed) < 0 {
             assert!(t0.elapsed().as_secs() < 20, "the loader never took the request");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+        // What a project saved right now would name.
+        assert_eq!(shared.pads.requested_path[0].lock().as_ref(), Some(&pipe));
         let s = shared.clone();
         let main = std::thread::spawn(move || {
             door(&s);

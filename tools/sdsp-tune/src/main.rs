@@ -128,6 +128,8 @@ fn render(a: &Audio, frames: &[Frame], curve: &[f32], formant_st: f32, min_hz: f
     // same amount off the end — dropping it beside the original on a timeline
     // put it a frame and a half late.
     let total = a.l.len() + lat;
+    let padded = |x: &[f32]| x.iter().copied().chain(std::iter::repeat_n(0.0, lat)).collect::<Vec<f32>>();
+    let (in_l, in_r) = (padded(&a.l), padded(&a.r));
     let mut out_l = vec![0.0f32; total];
     let mut out_r = vec![0.0f32; total];
     let mut at = 0usize;
@@ -144,13 +146,7 @@ fn render(a: &Audio, frames: &[Frame], curve: &[f32], formant_st: f32, min_hz: f
             bypassed: false,
         };
         let mut tmp_r = vec![0.0f32; n];
-        let silence = vec![0.0f32; n];
-        let (il, ir) = if at + n <= a.l.len() {
-            (&a.l[at..at + n], &a.r[at..at + n])
-        } else {
-            (&silence[..], &silence[..])
-        };
-        sh.process(il, ir, &mut out_l[at..at + n], &mut tmp_r, &p);
+        sh.process(&in_l[at..at + n], &in_r[at..at + n], &mut out_l[at..at + n], &mut tmp_r, &p);
         out_r[at..at + n].copy_from_slice(&tmp_r);
         at += n;
     }
@@ -388,7 +384,9 @@ fn apply_spec(rows: &mut [NoteRow], spec: &str) -> Result<Vec<usize>, String> {
         {
             let (v, sign) = rel;
             let st: f32 = v.parse().map_err(|_| format!("{what:?}: bad relative shift"))?;
-            row.target = melody::note_name(row.target_st() + sign * st);
+            // A note left as sung moves from the semitone it is nearest to.
+            let from = if row.target == "-" { row.sung_st().round() } else { row.target_st() };
+            row.target = melody::pitch_text(from + sign * st);
         } else {
             melody::parse_pitch(what).ok_or_else(|| format!("{what:?}: not a note, MIDI number, +N/-N, or sung"))?;
             row.target = what.to_uppercase();
@@ -482,7 +480,7 @@ fn usage() {
     println!("  --split <cents>       pitch jump that starts a new note (default 80)");
     println!("  --min-dur <s>         drop notes shorter than this (default 0.06)");
     println!("  --apply <notes.txt>   use hand-edited targets from a previous run");
-    println!("  --notes <path>        where to write the note list (default <in>.notes.txt)");
+    println!("  --notes <path>        where to write the note list (default <in>.notes.txt; with --apply, nowhere)");
     println!("  --png <path>          where to write the picture (default <in>.notes.png)");
 }
 
@@ -612,10 +610,16 @@ fn run() -> Result<(), String> {
         );
     }
 
-    let notes_path = o.notes_path.clone().unwrap_or_else(|| with_suffix(&in_path, ".notes.txt"));
-    std::fs::write(&notes_path, melody::notes_to_text(&notes))
-        .map_err(|e| format!("{}: {e}", notes_path.display()))?;
-    println!("wrote {}", notes_path.display());
+    // An applied list is the user's own file: it is read, and written only where --notes says.
+    let notes_path = match (&o.notes_path, &o.apply) {
+        (None, Some(applied)) => applied.clone(),
+        (asked, _) => {
+            let path = asked.clone().unwrap_or_else(|| with_suffix(&in_path, ".notes.txt"));
+            std::fs::write(&path, melody::notes_to_text(&notes)).map_err(|e| format!("{}: {e}", path.display()))?;
+            println!("wrote {}", path.display());
+            path
+        }
+    };
 
     let png_path = o.png_path.clone().unwrap_or_else(|| with_suffix(&in_path, ".notes.png"));
     match draw(&png_path, &frames, &notes, o.seg.conf_gate) {
@@ -710,7 +714,36 @@ mod edit_tests {
         assert_eq!(r[2].target, "-");
         apply_spec(&mut r, "all=69").unwrap();
         assert!(r.iter().all(|x| x.target == "69"));
+        // Half a semitone up from a whole one, and back.
+        apply_spec(&mut r, "0=+0.5").unwrap();
+        assert_eq!(r[0].target, "69.5");
+        apply_spec(&mut r, "0=-0.5").unwrap();
+        assert_eq!(r[0].target, "A4");
         assert!(apply_spec(&mut r, "9=C4").is_err());
         assert!(apply_spec(&mut r, "0=xyz").is_err());
+    }
+}
+
+#[cfg(test)]
+mod render_tests {
+    use super::*;
+
+    /// The take ends inside a block. The same take with silence after it renders
+    /// the same up to there, so no sample of that block may be dropped.
+    #[test]
+    fn the_last_partial_block_is_heard() {
+        let sr = 48_000.0;
+        let len = 100 * BLOCK + 200;
+        let take = |silence: usize| {
+            let l: Vec<f32> = (0..len + silence)
+                .map(|i| if i < len { 0.3 * (std::f32::consts::TAU * 220.0 * i as f32 / sr).sin() } else { 0.0 })
+                .collect();
+            render(&Audio { r: l.clone(), l, sr, stereo: false }, &[], &[], 0.0, 95.0).l
+        };
+        let (short, long) = (take(0), take(BLOCK));
+        assert_eq!(short.len(), len);
+        // The two runs cut their own last block differently; compare what comes before it.
+        let same = short[..len - BLOCK].iter().zip(&long).all(|(a, b)| (a - b).abs() < 1e-6);
+        assert!(same, "the end of the take changed");
     }
 }

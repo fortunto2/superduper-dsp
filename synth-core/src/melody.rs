@@ -73,6 +73,13 @@ pub fn note_name(st: f32) -> String {
     format!("{}{}", NOTE_NAMES[pc], m / 12 - 1)
 }
 
+/// A target as the note list writes it: the name of a whole semitone, else the
+/// number, to a tenth of a cent. [`parse_pitch`] reads both back.
+pub fn pitch_text(st: f32) -> String {
+    let st = (st * 1000.0).round() / 1000.0;
+    if st.fract() == 0.0 { note_name(st) } else { st.to_string() }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct SegmentOpts {
     /// Frames below this confidence are unvoiced and break a note.
@@ -291,7 +298,7 @@ pub fn notes_to_text(notes: &[Note]) -> String {
             n.dur_s(),
             note_name(n.sung_st),
             (n.sung_st - n.sung_st.round()) * 100.0,
-            note_name(n.target_st),
+            if n.target_st == n.sung_st { "-".into() } else { pitch_text(n.target_st) },
             n.error_cents(),
             n.range_cents,
         ));
@@ -355,4 +362,23 @@ pub fn parse_pitch(s: &str) -> Option<f32> {
     }
     let oct: i32 = s[i..].parse().ok()?;
     Some(((oct + 1) * 12 + pc) as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_list_keeps_every_target_it_was_given() {
+        let note = |sung_st, target_st| Note { start_s: 0.0, end_s: 0.5, first: 0, last: 1, sung_st, target_st, range_cents: 0.0 };
+        // Left as sung, a whole semitone, 35 cents above one.
+        let given = [note(60.08, 60.08), note(56.66, 57.0), note(62.9, 63.35)];
+        let text = notes_to_text(&given);
+        let mut read = [note(60.08, 1.0), note(56.66, 1.0), note(62.9, 1.0)];
+        parse_notes(&text, &mut read).unwrap();
+        for (g, r) in given.iter().zip(&read) {
+            assert!((g.target_st - r.target_st).abs() < 1e-3, "{} came back as {}\n{text}", g.target_st, r.target_st);
+        }
+        assert_eq!(notes_to_text(&read), text);
+    }
 }

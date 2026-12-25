@@ -8,6 +8,12 @@
 //! Supermass reverb effect. Voices and math will follow as the Ambient and
 //! Pad plugins land.
 
+/// The user's home folder. The same rule as `sdk::home_dir` (this crate has no sdk without
+/// `gui`); `tools/sdsp-bus/tests/setup.rs` keeps the two equal.
+pub fn home_dir() -> std::path::PathBuf {
+    ["HOME", "USERPROFILE"].iter().filter_map(std::env::var_os).map(std::path::PathBuf::from).find(|h| h.is_absolute()).unwrap_or_else(std::env::temp_dir)
+}
+
 pub mod analysis;
 pub mod dsp_blocks;
 pub mod peak_limit;

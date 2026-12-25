@@ -769,11 +769,7 @@ pub fn draw_spectrum_strip(
 /// `~/.superduper-dsp` (Windows: `%USERPROFILE%\.superduper-dsp`) — where
 /// every plugin keeps its user files, same root as the bus and the logs.
 pub fn superduper_home() -> std::path::PathBuf {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join(".superduper-dsp")
+    crate::home_dir().join(".superduper-dsp")
 }
 
 /// Folder where a plugin keeps its user presets. Auto-created on first save.

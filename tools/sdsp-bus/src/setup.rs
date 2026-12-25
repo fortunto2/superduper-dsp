@@ -327,11 +327,6 @@ pub fn default_skills(bin: &Path) -> Option<PathBuf> {
     p.is_dir().then_some(p)
 }
 
-/// `HOME`, else `USERPROFILE`: Windows sets no `HOME`. Never relative.
-fn home_dir() -> PathBuf {
-    ["HOME", "USERPROFILE"].iter().filter_map(std::env::var_os).map(PathBuf::from).find(|h| h.is_absolute()).unwrap_or_else(std::env::temp_dir)
-}
-
 pub fn main(args: &[String]) -> i32 {
     let flag = |f: &str| args.iter().any(|a| a == f);
     let opt = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).map(PathBuf::from);
@@ -343,7 +338,7 @@ pub fn main(args: &[String]) -> i32 {
                   Sends one anonymous count (which clients, version, OS; no id). SDSP_NO_STATS=1 sends nothing.");
         return 0;
     }
-    let home = opt("--home").unwrap_or_else(home_dir);
+    let home = opt("--home").unwrap_or_else(superduper_dsp_sdk::home_dir);
     let bin = opt("--bin").or_else(|| std::env::current_exe().ok().and_then(|p| p.canonicalize().ok())).unwrap_or_else(|| PathBuf::from("sdsp-bus"));
     // Windows canonicalizes to a verbatim path (`\\?\C:\...`), which not every agent app can start.
     let bin = bin.to_str().and_then(|b| b.strip_prefix(r"\\?\")).map(PathBuf::from).unwrap_or(bin);

@@ -42,6 +42,28 @@
 // for `libm::expf`/`libm::tanhf`. For now, every effect is a normal cdylib that
 // already links std, so #![no_std] would buy us nothing.
 
+/// The user's home folder: `HOME`, else `USERPROFILE` (Windows sets no `HOME`), else the temp
+/// folder. Never relative: a relative bus path put every plugin and `sdsp-bus` in a different file.
+pub fn home_dir() -> std::path::PathBuf {
+    home_from(std::env::var_os("HOME"), std::env::var_os("USERPROFILE"))
+}
+
+fn home_from(home: Option<std::ffi::OsString>, profile: Option<std::ffi::OsString>) -> std::path::PathBuf {
+    [home, profile].into_iter().flatten().map(std::path::PathBuf::from).find(|h| h.is_absolute()).unwrap_or_else(std::env::temp_dir)
+}
+
+#[cfg(test)]
+#[test]
+fn home_falls_back_to_the_windows_profile() {
+    let (h, p) = (std::env::temp_dir().join("h"), std::env::temp_dir().join("p"));
+    let os = |p: &std::path::Path| Some(p.as_os_str().to_owned());
+    assert_eq!(home_from(os(&h), os(&p)), h);
+    assert_eq!(home_from(None, os(&p)), p);
+    assert_eq!(home_from(Some("".into()), os(&p)), p);
+    assert_eq!(home_from(Some("rel".into()), os(&p)), p);
+    assert_eq!(home_from(None, None), std::env::temp_dir());
+}
+
 pub mod dsp;
 pub mod build_meta;
 pub mod bus; // shared-memory bus: every instance publishes level + spectrum (+ key); anyone reads

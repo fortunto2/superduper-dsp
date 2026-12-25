@@ -46,7 +46,7 @@ pub struct Reply {
 pub fn mail_dir() -> PathBuf {
     std::env::var_os("SUPERDUPER_BUS")
         .map(|p| PathBuf::from(p).with_file_name("mail"))
-        .unwrap_or_else(|| std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(".superduper-dsp").join("mail"))
+        .unwrap_or_else(|| crate::home_dir().join(".superduper-dsp").join("mail"))
 }
 
 fn req_path(instance: u64) -> PathBuf { mail_dir().join(format!("{instance:016x}.req.json")) }

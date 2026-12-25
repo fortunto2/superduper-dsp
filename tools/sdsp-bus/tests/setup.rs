@@ -49,6 +49,11 @@ fn json_clients_merge_and_uninstall() {
 }
 
 #[test]
+fn the_plugins_and_the_gateway_agree_on_the_home_folder() {
+    assert_eq!(superduper_dsp_sdk::home_dir(), superduper_synth_core::home_dir());
+}
+
+#[test]
 fn an_unreadable_config_is_left_alone() {
     let home = tmp("utf16");
     let utf16: Vec<u8> = "{\"mcpServers\":{}}".encode_utf16().flat_map(u16::to_le_bytes).collect();

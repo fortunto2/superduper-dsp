@@ -244,7 +244,7 @@ impl SharedParamsInner {
         // the built-in preamp. Tests set it: a snapshot recorded with a model from one
         // machine's ~/.superduper-dsp fails on every machine without it.
         let factory_only = std::env::var_os("SUPERDUPER_NAM_FACTORY").is_some();
-        let lib = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        let lib = superduper_synth_core::home_dir()
             .join(".superduper-dsp/nam/wavenet_a1_standard.nam");
         if !factory_only && lib.exists() {
             if let Ok((net, name, rate)) = try_load_nam(&lib) {

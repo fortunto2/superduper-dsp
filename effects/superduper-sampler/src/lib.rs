@@ -358,10 +358,7 @@ pub fn add_sample_root(shared: &SharedParamsInner, raw: &str) -> Result<String, 
     // Expand `~` to the home directory — by-far the most common form
     // a user types.
     let expanded = if let Some(rest) = trimmed.strip_prefix("~/") {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .ok_or_else(|| "HOME not set".to_string())?;
-        home.join(rest)
+        superduper_synth_core::home_dir().join(rest)
     } else {
         PathBuf::from(trimmed)
     };

@@ -54,7 +54,7 @@ pub const TRACK_RETURN: u32 = 4;
 
 pub fn bus_path() -> PathBuf {
     std::env::var_os("SUPERDUPER_BUS").map(PathBuf::from).unwrap_or_else(|| {
-        std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(".superduper-dsp").join("bus")
+        crate::home_dir().join(".superduper-dsp").join("bus")
     })
 }
 

@@ -161,7 +161,7 @@ fn compute_peaks(samples: &[f32], channels: u16) -> Vec<(f32, f32)> {
 /// Built-in fallback folder set, used when the user has no
 /// `sampler-config.json` yet (first launch).
 pub fn default_sample_folders() -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = superduper_synth_core::home_dir();
     let mut paths = Vec::new();
     if !home.as_os_str().is_empty() {
         paths.push(home.join("Music/SuperDuper Samples"));
@@ -172,8 +172,7 @@ pub fn default_sample_folders() -> Vec<PathBuf> {
 
 /// Where we keep the user's editable folder list.
 pub fn config_path() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    home.join(".superduper-dsp").join("sampler-config.json")
+    superduper_synth_core::home_dir().join(".superduper-dsp").join("sampler-config.json")
 }
 
 /// Load the user's sample-folder list from disk, falling back to the

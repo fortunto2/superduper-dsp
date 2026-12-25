@@ -265,7 +265,7 @@ pub fn key_shift(from: u8, to: u8) -> i32 {
 /// because every plugin is its own dylib — they share no statics.
 pub fn song_key_path() -> PathBuf {
     std::env::var_os("SUPERDUPER_SONG_KEY").map(PathBuf::from).unwrap_or_else(|| {
-        std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(".superduper-dsp").join("song-key")
+        crate::home_dir().join(".superduper-dsp").join("song-key")
     })
 }
 
@@ -414,7 +414,7 @@ mod scan {
     const CACHE_VERSION: u32 = 2; // 2: features carry pitch_hz
 
     fn cache_path() -> PathBuf {
-        std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(".superduper-dsp").join("drum-library.json")
+        crate::home_dir().join(".superduper-dsp").join("drum-library.json")
     }
 
     fn stamp(p: &Path) -> Option<(u64, u64)> {
@@ -433,7 +433,7 @@ mod scan {
     /// Default roots: our sample folders plus any mounted volume's
     /// `SuperDuper Samples` (the external drive).
     pub fn default_roots() -> Vec<PathBuf> {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let home = crate::home_dir();
         let mut roots = vec![home.join("Music/SuperDuper Samples"), home.join("Music/Favorite 808s")];
         if let Ok(rd) = std::fs::read_dir("/Volumes") {
             for v in rd.flatten() {

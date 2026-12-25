@@ -241,10 +241,7 @@ pub struct PresetRepo<E: PresetExtra> {
 
 impl<E: PresetExtra> PresetRepo<E> {
     pub fn for_plugin(slug: &str) -> Self {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/tmp"));
-        Self::with_base_dir(home.join(".superduper-dsp").join(slug))
+        Self::with_base_dir(crate::home_dir().join(".superduper-dsp").join(slug))
     }
 
     /// Construct against an explicit directory — useful for tests so

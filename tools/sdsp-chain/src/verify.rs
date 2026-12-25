@@ -45,7 +45,6 @@ pub struct Args {
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
-    let home = std::env::var("HOME").unwrap_or_default();
     let mut a = Args {
         before: String::new(),
         after: String::new(),
@@ -59,7 +58,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         track: None,
         expect: None,
         input: None,
-        mix_log: Path::new(&home).join(".superduper-dsp/mix-log.jsonl"),
+        mix_log: superduper_synth_core::home_dir().join(".superduper-dsp/mix-log.jsonl"),
         chain: None,
         keep: None,
         json: false,

@@ -9,7 +9,7 @@ use crate::presets::PRESETS;
 use crate::{try_load_nam, PARAMS, P_DRIVE, P_INPUT, P_MIX, P_OUTPUT, P_TONE, SharedParams};
 
 fn nam_library_dir() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".superduper-dsp/nam")
+    superduper_synth_core::home_dir().join(".superduper-dsp/nam")
 }
 
 /// An entry in the library view — path plus a quick "loadable?" check

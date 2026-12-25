@@ -1578,7 +1578,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                         ui.add(egui::Slider::new(&mut state.neural.mix, 0.0..=1.0).text("dry/wet"));
                     });
                     ui.separator();
-                    let nam_dir = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
+                    let nam_dir = superduper_synth_core::home_dir()
                         .join(".superduper-dsp/nam");
                     let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&nam_dir)
                         .map(|rd| {

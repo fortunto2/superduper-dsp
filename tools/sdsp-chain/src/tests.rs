@@ -195,12 +195,16 @@ fn scratch(name: &str) -> PathBuf {
     d
 }
 
-/// The built sdsp-chain, for tests that need a process of its own. Cargo keeps test executables in `deps/` or, in newer
-/// versions, deeper in the build folder, so it is looked for upwards. Missing, it fails the test instead of skipping it.
+/// The built sdsp-chain, for tests that need a process of its own; missing, it fails the test instead of skipping it.
+/// Cargo keeps test executables in `deps/`, deeper (newer versions), or away from the finished binaries (`build-dir`),
+/// so it is looked for upwards from this one and then in the target folder.
 pub(crate) fn chain_bin() -> PathBuf {
     let (exe, name) = (std::env::current_exe().unwrap(), format!("sdsp-chain{}", std::env::consts::EXE_SUFFIX));
-    exe.ancestors().skip(1).map(|dir| dir.join(&name)).find(|bin| bin.is_file())
-        .expect("build the binary first, in the same profile: cargo build -p sdsp-chain")
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"), PathBuf::from);
+    let finished = target.join(if cfg!(debug_assertions) { "debug" } else { "release" });
+    let bin = exe.ancestors().skip(1).chain([finished.as_path()]).map(|dir| dir.join(&name)).find(|bin| bin.is_file());
+    bin.expect("build the binary first, in the same profile: cargo build -p sdsp-chain")
 }
 
 /// The binary on `toml`, for what a test process cannot share: the environment.

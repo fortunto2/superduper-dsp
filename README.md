@@ -30,7 +30,7 @@ Every plugin publishes its track's level and a 32-band spectrum while the song p
 set by name. `sdsp-bus` serves that as a local MCP server (`superduper-bus`), so an agent works from measurements.
 
 1. Install with **Agent tools** ticked (the default). It registers the server in Claude Code, Claude Desktop, Cursor, Windsurf and
-   Codex, whichever you have. The macOS installer has it now; Windows and Linux get it in the release after 0.21.2.
+   Codex, whichever you have. Windows and Linux have it from 0.21.3.
 2. Put a SuperDuper plugin on each track the agent should hear. Spectrum is enough to measure; to fix something it needs a plugin
    that can, such as EQ, Compressor or Soothe (`duck_under` drives Soothe). Restart the agent app and press play.
 3. Ask: *"Which tracks mask each other? Make room for the vocal, then check it helped."* In Claude Code the same methods are

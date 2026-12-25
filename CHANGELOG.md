@@ -3,7 +3,7 @@
 Newest first. A line marked **changes the sound of existing mixes** means that the same TOML renders
 differently than before.
 
-## Unreleased
+## 0.21.3 (2026-12-26)
 
 - `sdsp-chain`, `sdsp-mash`: a stage gets its settings before it is activated. LinEq plays its curve (it
   rendered flat), a compressor with its own Lookahead, Ceiling or OS stays aligned, smoothed knobs start at
@@ -74,3 +74,6 @@ differently than before.
   account of the computer (0600 became 0644). **If you installed the agent tools before, run
   `chmod 600 ~/.claude.json`.** A config it cannot read is left alone, and a symlinked one stays a symlink.
 - Piano: a "Get piano" button in the window downloads a sample pack.
+- Every plugin window shows the release version and checks for an update when clicked, never by itself.
+- Installers, the piano pack scripts and `sdsp-bus setup` each send one anonymous count. What is sent and how to turn
+  it off: "What we count" in INSTALL.md.

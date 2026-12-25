@@ -11,6 +11,8 @@
 | Windows x64 | [SuperDuperDSP-windows-x64-Setup.exe](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-windows-x64-Setup.exe) | CLAP + VST3 into `C:\Program Files\Common Files\`, agent tools (MCP) |
 | Linux x64 | [SuperDuperDSP-linux-x64.tar.gz](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-linux-x64.tar.gz) | unpack, run `./install.sh`: CLAP into `~/.clap`, VST3 into `~/.vst3` (`--clap` for CLAP only, `--uninstall` to remove), agent tools (MCP; `--no-agent` to skip) |
 
+The Windows and Linux installers carry the agent tools from the release after 0.21.2; the macOS one has them now.
+
 From a terminal:
 
 ```bash

@@ -10,7 +10,7 @@ community `.nam` files), custom egui GUIs with a retro phosphor-green
 theme, factory presets, sidechain ducking, automation write, MIDI CC
 / pitch-bend, tempo sync, and CLAP state persistence across the family.
 
-**Download, one click:** [macOS installer (.pkg)](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-macos-arm64.pkg) · [Windows installer (.exe)](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-windows-x64-Setup.exe) · [Linux (.tar.gz)](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-linux-x64.tar.gz). CLAP + VST3 everywhere, AU on macOS.
+**Download, one click:** [macOS installer (.pkg)](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-macos-arm64.pkg) · [Windows installer (.exe)](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-windows-x64-Setup.exe) · [Linux (.tar.gz)](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-linux-x64.tar.gz). CLAP + VST3 everywhere, AU on macOS. Not signed yet: [if the system refuses to open it](INSTALL.md#the-system-refuses-to-open-the-installer).
 
 **Or from a terminal:**
 
@@ -159,8 +159,9 @@ brew install --cask fortunto2/tap/superduper-dsp      # macOS
 curl -fsSL https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/installer/linux/install.sh | bash   # Linux, into ~/.clap and ~/.vst3
 ```
 
-Then rescan plugins in your DAW. Per-plugin zips, checksums and the
-macOS Gatekeeper note: [INSTALL.md](INSTALL.md).
+Then rescan plugins in your DAW. The installers are not signed yet: if macOS or Windows
+refuses to open one, see [how to open it](INSTALL.md#the-system-refuses-to-open-the-installer).
+Per-plugin zips, uninstall and troubleshooting: [INSTALL.md](INSTALL.md).
 
 ### Piano samples
 

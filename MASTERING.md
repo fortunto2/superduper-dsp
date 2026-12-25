@@ -29,9 +29,9 @@ not absolutes — your ears decide.
 - **Threshold**: -18 dB
 - **Ratio**: 2:1
 - **Attack**: 30 ms (let transients through)
-- **Release**: 200 ms (or "Auto")
-- **Range**: -3 dB (cap gain reduction)
-- **Sidechain HPF**: 100 Hz (don't let kick pump everything)
+- **Release**: 200 ms (**Auto Rel**, on by default, lengthens it on sustained material)
+- **Range**: 3 dB (cap gain reduction; 0 = no cap)
+- **SC HPF**: 80 or 150 Hz (don't let kick pump everything)
 
 ### 3. SuperDuper Mid/Side
 - **Mode**: Width
@@ -47,12 +47,12 @@ Mid/Side (Mode=Encode →) → Stereo EQ (left=mid, right=side) → Mid/Side (Mo
 ### 4. SuperDuper Saturator
 - **Type**: Tape (warmth) or Tube (harmonics)
 - **Drive**: 2..4 dB (subtle — too much smears transients)
-- **Tone**: 0 (neutral) or +1 (slight brightness)
+- **Tone**: 0 (neutral) or +0.2 (slight brightness, about +1 dB; the full +1 is +6 dB)
 - **OS**: 2× (mastering grade)
 - **Mix**: 100% (full series; for parallel use a send)
 
 ### 5. SuperDuper Limiter
-- **Threshold**: drive into until target LUFS hit
+- **Input**: raise until the target LUFS is hit
 - **Ceiling**: -1.0 dBTP (Spotify / Apple Music standard)
 - **Release**: 50..200 ms (longer = more transparent, shorter = louder)
 - **True-Peak**: ON (4× oversampling sidechain detector)

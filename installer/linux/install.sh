@@ -74,8 +74,8 @@ if [[ $agent == yes && -x "$here/agent/bin/sdsp-bus" ]]; then
     mkdir -p "$agent_dir" "$bin_dir"
     cp -Rf "$here"/agent/. "$agent_dir"/
     for t in sdsp-bus sdsp-chain; do
-        # A copy of your own (cargo install) stays.
-        [[ -e "$bin_dir/$t" && ! -L "$bin_dir/$t" ]] || ln -sfn "$agent_dir/bin/$t" "$bin_dir/$t"
+        # A file or link of your own stays; ours, from an earlier install, already points there.
+        [[ -e "$bin_dir/$t" || -L "$bin_dir/$t" ]] || ln -s "$agent_dir/bin/$t" "$bin_dir/$t"
     done
     echo "Agent tools -> $agent_dir (skip with --no-agent)"
     "$agent_dir/bin/sdsp-bus" setup || echo "MCP server not registered; run later: $agent_dir/bin/sdsp-bus setup"

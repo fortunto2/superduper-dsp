@@ -67,6 +67,8 @@ impl Setup {
                 Ok(v) => v,
                 Err(e) => return format!("{} is not valid JSON ({e}), left alone", file.display()),
             },
+            // UTF-16 from an old PowerShell, no permission: never replace what we could not read.
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return format!("{} cannot be read ({e}), left alone", file.display()),
             _ => serde_json::json!({}),
         };
         let Some(obj) = doc.as_object_mut() else {
@@ -101,7 +103,10 @@ impl Setup {
             return "not installed, skipped".into();
         }
         let file = dir.join("config.toml");
-        let text = fs::read_to_string(&file).unwrap_or_default();
+        let text = match fs::read_to_string(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return format!("{} cannot be read ({e}), left alone", file.display()),
+            t => t.unwrap_or_default(),
+        };
         let header = format!("[mcp_servers.{SERVER}]");
         let stripped = strip_toml_table(&text, &header);
         let had = stripped != text;
@@ -196,7 +201,10 @@ fn toml_str(s: &str) -> String {
 }
 
 /// Keep the user's original once as `<file>.sdsp-bak`, then replace atomically.
+/// A symlinked config (dotfiles) stays a symlink: the file behind it is replaced.
 fn write_with_backup(file: &Path, text: &str) -> std::io::Result<()> {
+    let real = fs::canonicalize(file);
+    let file = real.as_deref().unwrap_or(file);
     let bak = file.with_extension(format!("{}sdsp-bak", file.extension().map(|e| format!("{}.", e.to_string_lossy())).unwrap_or_default()));
     if file.exists() && !bak.exists() {
         fs::copy(file, &bak)?;
@@ -288,9 +296,9 @@ pub fn default_skills(bin: &Path) -> Option<PathBuf> {
     p.is_dir().then_some(p)
 }
 
-/// `HOME`, else `USERPROFILE`: Windows sets no `HOME`.
+/// `HOME`, else `USERPROFILE`: Windows sets no `HOME`. Never relative.
 fn home_dir() -> PathBuf {
-    ["HOME", "USERPROFILE"].iter().filter_map(std::env::var_os).find(|h| !h.is_empty()).map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+    ["HOME", "USERPROFILE"].iter().filter_map(std::env::var_os).map(PathBuf::from).find(|h| h.is_absolute()).unwrap_or_else(std::env::temp_dir)
 }
 
 pub fn main(args: &[String]) -> i32 {

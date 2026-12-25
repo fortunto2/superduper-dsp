@@ -75,6 +75,7 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 Filename: "https://github.com/fortunto2/superduper-dsp"; Description: "Open project page"; Flags: postinstall shellexec skipifsilent unchecked
 
 [UninstallRun]
+; Runs elevated: with another account's admin password it cleans that account, not the user's.
 Filename: "{app}\bin\sdsp-bus.exe"; Parameters: "setup --uninstall"; Components: agent; RunOnceId: "sdspbus"; Flags: runhidden
 
 [UninstallDelete]

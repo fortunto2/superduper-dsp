@@ -48,6 +48,33 @@ fn json_clients_merge_and_uninstall() {
     assert_eq!(cur["mcpServers"]["other"]["command"], "x");
 }
 
+#[test]
+fn an_unreadable_config_is_left_alone() {
+    let home = tmp("utf16");
+    let utf16: Vec<u8> = "{\"mcpServers\":{}}".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let bytes = [&[0xff, 0xfe][..], &utf16].concat();
+    for (dir, file) in [(".cursor", "mcp.json"), (".codex", "config.toml")] {
+        fs::create_dir_all(home.join(dir)).unwrap();
+        fs::write(home.join(dir).join(file), &bytes).unwrap();
+    }
+    let out = setup(&home, None, false);
+    assert_eq!(out.iter().filter(|l| l.contains("cannot be read")).count(), 2, "{out:?}");
+    assert_eq!(fs::read(home.join(".cursor/mcp.json")).unwrap(), bytes);
+    assert_eq!(fs::read(home.join(".codex/config.toml")).unwrap(), bytes);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_config_stays_a_symlink() {
+    let home = tmp("dotfiles");
+    fs::create_dir_all(home.join(".cursor")).unwrap();
+    fs::write(home.join("managed.json"), "{}").unwrap();
+    std::os::unix::fs::symlink(home.join("managed.json"), home.join(".cursor/mcp.json")).unwrap();
+    setup(&home, None, false);
+    assert!(home.join(".cursor/mcp.json").is_symlink());
+    assert_eq!(json(home.join("managed.json"))["mcpServers"][SERVER]["args"][0], "serve");
+}
+
 /// Windows sets no `HOME`: setup used to stop with "no HOME" there.
 #[test]
 fn setup_without_home_uses_the_windows_profile() {

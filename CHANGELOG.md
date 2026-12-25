@@ -14,9 +14,10 @@ differently than before.
 - `sdsp-chain`: `params = { Instrument = 0 }` on a `piano` track plays pack 0; it played Salamander wherever that
   was. An index with no pack is an error, and an automated `Instrument` changes the pack at the block the curve
   names, not when the disk is done. **Changes the sound of existing mixes** with these settings.
-- `sdsp-chain`: an unknown or misplaced key in the TOML is an error that names it (it was ignored). A `[studio]` table and a stage's
-  `name`, which SuperDuper Studio writes into every recipe, are still accepted. `[[stage]]`
-  next to `[[track]]`, and `notes`, `preset`, `params`, `automate` or `duration_s` on a WAV track, are errors too.
+- `sdsp-chain`: an unknown or misplaced key in the TOML is an error that names it (it was ignored). A `[studio]`
+  table and a stage's `name`, which SuperDuper Studio writes into every recipe, are still accepted. `[[stage]]`
+  next to `[[track]]`, and `notes`, `preset`, `params`, `automate` or `duration_s` on a WAV track, are errors
+  too.
 - `sdsp-chain`: `preset = <index>` works on an effect stage. `params = { Preset = N }` there never recalled
   anything and is now an error that says so. `ui-gallery film` draws the stage's preset too.
 - `sdsp-chain`: `params = { Preset = "Choir" }` on an instrument track recalls that preset; it played the default

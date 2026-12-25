@@ -901,7 +901,11 @@ impl PluginStateImpl for PluginMainThread<'_> {
             bypass: self.shared.bypass.load(Ordering::Relaxed),
             active_preset: self.shared.active_preset.load(Ordering::Relaxed),
             pad_samples: (0..pads::PADS)
-                .map(|i| pads.requested_path[i].lock().clone().or_else(|| pads.loaded_path[i].lock().clone()))
+                .map(|i| {
+                    // One lock at a time: a scan takes these two in the other order.
+                    let asked = pads.requested_path[i].lock().clone();
+                    asked.or_else(|| pads.loaded_path[i].lock().clone())
+                })
                 .collect(),
         };
         serde_json::to_writer(output, &state).map_err(|_| PluginError::Message("state JSON write error"))

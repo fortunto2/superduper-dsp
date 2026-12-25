@@ -238,6 +238,21 @@ fn main_thread_waits_for_a_load_already_running() {
     }
 }
 
+/// A session restored onto a playing Drum: activation asks again for what is on
+/// the pads, but not over the sample the session has just named.
+#[test]
+fn a_restored_sample_survives_the_next_activation() {
+    let _serial = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("SUPERDUPER_DRUM_ROOT", fixture());
+    let named = fixture().join("Fixture Kit").join("Kick_A.wav");
+    let shared = superduper_drum::PluginShared::new().shared_handle();
+    *shared.pads.loaded_path[0].lock() = Some("played-before.wav".into());
+    *shared.pads.requested_path[0].lock() = Some(named.clone());
+    pads::prepare_activation(&shared);
+    assert_eq!(*shared.pads.loaded_path[0].lock(), Some(named));
+    assert!(shared.pads.pending[0].lock().is_some());
+}
+
 #[test]
 fn nothing_sounds_before_a_note() {
     // The synth Clap used to fire once on the first block of every instance.

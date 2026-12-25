@@ -11,7 +11,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use superduper_sampler::{bank::PackedSample, maybe_load_pending_sample, refresh_library, PluginShared, P_SAMPLE};
+use superduper_sampler::{bank::PackedSample, maybe_load_pending_sample, pick_sample, refresh_library, PluginShared, P_SAMPLE};
 
 /// Write a minimal 16-bit PCM mono WAV (a short sine) the sampler can decode.
 fn write_tone_wav(path: &Path, hz: f32, secs: f32, sr: u32) {
@@ -107,6 +107,7 @@ fn unreadable_wav_is_read_again_only_when_the_slot_or_the_file_changes() {
         f.set_modified(t0 + std::time::Duration::from_secs(secs)).unwrap();
     };
     let junk = vec![0u8; tone.len()];
+    write_at(&junk, 0);
 
     let shared = PluginShared::new();
     *shared.inner.sample_roots.lock() = vec![root.clone()];
@@ -117,7 +118,6 @@ fn unreadable_wav_is_read_again_only_when_the_slot_or_the_file_changes() {
         shared.inner.current_index.load(Ordering::Relaxed)
     };
 
-    write_at(&junk, 0);
     assert_eq!(step(0.0), -1, "junk does not load");
     write_at(&tone, 0);
     assert_eq!(step(0.0), -1, "the unreadable file was read again on the next tick");
@@ -132,6 +132,14 @@ fn unreadable_wav_is_read_again_only_when_the_slot_or_the_file_changes() {
     assert_eq!(step(0.0), 1);
     assert_eq!(step(1.0), 1);
     assert_eq!(step(0.0), 0, "a slot picked again is tried again");
+
+    // So is one left for another sample that loaded in between.
+    write_at(&junk, 15);
+    assert_eq!(step(1.0), 1);
+    assert_eq!(step(0.0), 1, "junk does not load");
+    write_at(&tone, 15);
+    pick_sample(&shared.inner, 1).unwrap();
+    assert_eq!(step(0.0), 0, "the old failure outlived a load that worked");
     let _ = std::fs::remove_dir_all(&root);
 }
 

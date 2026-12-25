@@ -116,6 +116,7 @@ pub fn rescan(shared: &SharedParamsInner) {
 
 /// Scan the sample folders unless that is done (or being done) already.
 pub fn ensure_scanned(shared: &SharedParamsInner) {
+    if shared.pads.scanned.load(Ordering::Relaxed) { return; }
     let _serial = shared.pads.load_lock.lock();
     if !shared.pads.scanned.load(Ordering::Relaxed) { scan(shared); }
 }
@@ -133,13 +134,18 @@ fn scan(shared: &SharedParamsInner) {
     *shared.pads.lists.lock() = lists;
     // Indices may have moved: reload what is loaded by path.
     for pad in 0..PADS {
-        if let Some(p) = shared.pads.loaded_path[pad].lock().take() {
-            let mut req = shared.pads.requested_path[pad].lock();
-            if req.is_none() { *req = Some(p); }
-        }
+        ask_again(shared, pad);
         shared.pads.loaded_idx[pad].store(-1, Ordering::Relaxed);
     }
     shared.pads.scanned.store(true, Ordering::Relaxed);
+}
+
+/// Ask for the sample `pad` holds once more. A newer request (a state the host
+/// has just restored) stays.
+fn ask_again(shared: &SharedParamsInner, pad: usize) {
+    let loaded = shared.pads.loaded_path[pad].lock().take();
+    let mut asked = shared.pads.requested_path[pad].lock();
+    if asked.is_none() { *asked = loaded; }
 }
 
 /// The library entry at `idx` of `pad`'s list.
@@ -259,11 +265,8 @@ pub fn prepare_activation(shared: &SharedParamsInner) {
     // A re-activation starts with empty pads: ask for every loaded sample
     // again (the decode is cheap, one-shots are small).
     for pad in 0..PADS {
-        if shared.pads.pending[pad].lock().is_none() {
-            if let Some(p) = shared.pads.loaded_path[pad].lock().take() {
-                *shared.pads.requested_path[pad].lock() = Some(p);
-            }
-        }
+        let taken = shared.pads.pending[pad].lock().is_none();
+        if taken { ask_again(shared, pad); }
     }
     if wanted { load_wanted(shared); }
 }

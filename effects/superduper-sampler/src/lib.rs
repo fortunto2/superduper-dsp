@@ -297,6 +297,7 @@ fn load_sample_index(shared: &SharedParamsInner, idx: usize) -> Result<String, S
     let old = std::mem::replace(&mut *shared.active_sample.lock(), Arc::new(data));
     drop(old);
     shared.current_index.store(idx as i32, Ordering::Relaxed);
+    *shared.failed.lock() = None;
     Ok(label)
 }
 

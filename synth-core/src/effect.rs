@@ -299,6 +299,19 @@ mod tests {
     }
 
     #[test]
+    fn the_ends_of_a_range_reach_the_host_inside_it() {
+        // As f32 the first is below 0.01 and the second above 0.3.
+        let defs = [ParamDef { id: 0, name: b"Decay", min: 0.01, max: 0.3, default: 0.1, unit: "" }];
+        for end in [0.01f32, 0.3] {
+            let (params, dirty, idle) = ([AtomicF32::new(end)], [AtomicBool::new(true)], [AtomicBool::new(false)]);
+            let mut out = Queue(EventBuffer::new(), 1);
+            emit_param_edits(&defs, &params, &dirty, &idle, &idle, &mut OutputEvents::from_buffer(&mut out));
+            let sent = out.0.iter().find_map(|e| e.as_event::<ParamValueEvent>()).expect("no value sent").value();
+            assert!((0.01..=0.3).contains(&sent), "{end} went out as {sent}");
+        }
+    }
+
+    #[test]
     fn a_full_queue_delays_the_rest_of_the_edits_in_order() {
         let s = shared();
         let ctl = crate::ui_kit::Ctl::new(&s.params, PARAMS, &s.dirty_params, &s.gesture_begin, &s.gesture_end);

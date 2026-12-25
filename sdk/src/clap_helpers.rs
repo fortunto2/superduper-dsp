@@ -348,7 +348,9 @@ pub fn emit_param_edits(
         let legal = (def.min as f32..=def.max as f32).contains(&v);
         let every_note = Pckn::new(0u16, 0u16, 0u16, 0u32);
         send(began, begin, ParamGestureBeginEvent::new(0, id).as_ref());
-        send(moved && legal, dirty, ParamValueEvent::new(0, id, every_note, v as f64, Cookie::empty()).as_ref());
+        // 0.01 as f32 is a hair under 0.01: the end of a range goes out as the range names it.
+        let sent = (v as f64).max(def.min).min(def.max);
+        send(moved && legal, dirty, ParamValueEvent::new(0, id, every_note, sent, Cookie::empty()).as_ref());
         send(ended, end, ParamGestureEndEvent::new(0, id).as_ref());
     }
 }

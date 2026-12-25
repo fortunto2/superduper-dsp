@@ -48,6 +48,22 @@ fn json_clients_merge_and_uninstall() {
     assert_eq!(cur["mcpServers"]["other"]["command"], "x");
 }
 
+/// Windows sets no `HOME`: setup used to stop with "no HOME" there.
+#[test]
+fn setup_without_home_uses_the_windows_profile() {
+    let home = tmp("profile");
+    fs::create_dir_all(home.join(".cursor")).unwrap();
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_sdsp-bus"))
+        .args(["setup", "--no-skills"])
+        .env_remove("HOME")
+        .env("USERPROFILE", &home)
+        .env("SDSP_NO_STATS", "1")
+        .status()
+        .unwrap();
+    assert!(run.success());
+    assert_eq!(json(home.join(".cursor/mcp.json"))["mcpServers"][SERVER]["args"][0], "serve");
+}
+
 #[test]
 fn broken_json_is_left_alone() {
     let home = tmp("broken");

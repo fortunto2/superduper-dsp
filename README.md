@@ -194,7 +194,7 @@ people install and which parts they use:
 
 | Sent by | Event | What it carries |
 |---|---|---|
-| macOS `.pkg`, Windows `Setup.exe`, Linux `install.sh` | `install_completed` | OS, version, chosen formats (CLAP/VST3/AU), piano samples yes/no, agent tools yes/no (macOS) |
+| macOS `.pkg`, Windows `Setup.exe`, Linux `install.sh` | `install_completed` | OS, version, chosen formats (CLAP/VST3/AU), piano samples yes/no, agent tools yes/no |
 | `get-piano-pack.sh` / `.ps1` | `pack_downloaded` | OS, pack name, ok / already present / failed |
 | `sdsp-bus setup` | `mcp_registered` | OS, version, which agent apps got the MCP server (e.g. `cursor,codex`) |
 

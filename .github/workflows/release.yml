@@ -163,14 +163,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Agent tools for the .pkg (same set as scripts/build_mac_release.sh);
-          # each tool built alone — a workspace build unifies features.
-          SDSP_RELEASE_VERSION="$V" cargo build --release -p sdsp-bus
-          cargo build --release -p sdsp-chain
-          mkdir -p dist/agent/bin dist/agent/skills
-          cp target/release/sdsp-bus target/release/sdsp-chain dist/agent/bin/
+          SDSP_RELEASE_VERSION="$V" bash scripts/stage_agent_tools.sh dist/agent
           for b in dist/agent/bin/*; do codesign --force --sign - "$b" || true; done
-          for s in sdsp-mix superduper-song sdsp-chain audio-to-midi; do ditto "agent-skills/skills/$s" "dist/agent/skills/$s"; done
           bash installer/macos/build_pkg.sh "$V"
           cp "dist/SuperDuperDSP-${V}-macos-arm64.pkg" dist/SuperDuperDSP-macos-arm64.pkg
           (cd dist && shasum -a 256 *.pkg >> SHA256SUMS-macos.txt)
@@ -297,6 +291,10 @@ jobs:
           (cd dist/vst3 && 7z a -tzip "../superduper-dsp-${V}-windows-x64-vst3.zip" . >/dev/null)
           ls -la dist/vst3
 
+      - name: Agent tools (MCP gateway, sdsp-chain, skills)
+        shell: bash
+        run: bash scripts/stage_agent_tools.sh dist/agent
+
       - name: Build Windows installer (Inno Setup)
         shell: pwsh
         env:
@@ -421,6 +419,7 @@ jobs:
         run: |
           set -euo pipefail
           N="SuperDuperDSP-${V}-linux-x64"
+          bash scripts/stage_agent_tools.sh "dist/$N/agent"
           cp installer/linux/install.sh scripts/get-piano-pack.sh INSTALL.md "dist/$N/"
           (cd dist && tar czf "$N.tar.gz" "$N")
           # Stable name for releases/latest/download.

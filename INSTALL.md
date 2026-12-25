@@ -7,9 +7,9 @@
 
 | Platform | Installer | What it installs |
 |---|---|---|
-| macOS (Apple Silicon) | [SuperDuperDSP-macos-arm64.pkg](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-macos-arm64.pkg) | CLAP, VST3, AU (choose in the installer) into `/Library/Audio/Plug-Ins/` |
-| Windows x64 | [SuperDuperDSP-windows-x64-Setup.exe](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-windows-x64-Setup.exe) | CLAP + VST3 into `C:\Program Files\Common Files\` |
-| Linux x64 | [SuperDuperDSP-linux-x64.tar.gz](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-linux-x64.tar.gz) | unpack, run `./install.sh`: CLAP into `~/.clap`, VST3 into `~/.vst3` (`--clap` for CLAP only, `--uninstall` to remove) |
+| macOS (Apple Silicon) | [SuperDuperDSP-macos-arm64.pkg](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-macos-arm64.pkg) | CLAP, VST3, AU (choose in the installer) into `/Library/Audio/Plug-Ins/`, agent tools (MCP) |
+| Windows x64 | [SuperDuperDSP-windows-x64-Setup.exe](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-windows-x64-Setup.exe) | CLAP + VST3 into `C:\Program Files\Common Files\`, agent tools (MCP) |
+| Linux x64 | [SuperDuperDSP-linux-x64.tar.gz](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-linux-x64.tar.gz) | unpack, run `./install.sh`: CLAP into `~/.clap`, VST3 into `~/.vst3` (`--clap` for CLAP only, `--uninstall` to remove), agent tools (MCP; `--no-agent` to skip) |
 
 From a terminal:
 
@@ -62,7 +62,7 @@ people install and which parts they use:
 
 | Sent by | Event | What it carries |
 |---|---|---|
-| macOS `.pkg`, Windows `Setup.exe`, Linux `install.sh` | `install_completed` | OS, version, chosen formats (CLAP/VST3/AU), piano samples yes/no, agent tools yes/no (macOS) |
+| macOS `.pkg`, Windows `Setup.exe`, Linux `install.sh` | `install_completed` | OS, version, chosen formats (CLAP/VST3/AU), piano samples yes/no, agent tools yes/no |
 | `get-piano-pack.sh` / `.ps1` | `pack_downloaded` | OS, pack name, ok / already present / failed |
 | `sdsp-bus setup` | `mcp_registered` | OS, version, which agent apps got the MCP server (e.g. `cursor,codex`) |
 

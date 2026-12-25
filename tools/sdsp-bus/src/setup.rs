@@ -25,10 +25,19 @@ pub struct Setup {
 /// (name, config file, the directory that proves the client is installed)
 const JSON_CLIENTS: &[(&str, &str, &str)] = &[
     ("Claude Code", ".claude.json", ".claude"),
-    ("Claude Desktop", "Library/Application Support/Claude/claude_desktop_config.json", "Library/Application Support/Claude"),
+    CLAUDE_DESKTOP,
     ("Cursor", ".cursor/mcp.json", ".cursor"),
     ("Windsurf", ".codeium/windsurf/mcp_config.json", ".codeium/windsurf"),
 ];
+
+#[cfg(target_os = "macos")]
+const CLAUDE_DESKTOP: (&str, &str, &str) =
+    ("Claude Desktop", "Library/Application Support/Claude/claude_desktop_config.json", "Library/Application Support/Claude");
+#[cfg(windows)]
+const CLAUDE_DESKTOP: (&str, &str, &str) =
+    ("Claude Desktop", "AppData/Roaming/Claude/claude_desktop_config.json", "AppData/Roaming/Claude");
+#[cfg(not(any(target_os = "macos", windows)))]
+const CLAUDE_DESKTOP: (&str, &str, &str) = ("Claude Desktop", ".config/Claude/claude_desktop_config.json", ".config/Claude");
 
 impl Setup {
     pub fn run(&self) -> Vec<String> {
@@ -139,7 +148,7 @@ impl Setup {
             let ours = fs::read_link(&link).map(|t| t == skill).unwrap_or(false);
             let name = name.to_string_lossy().into_owned();
             if self.uninstall {
-                if ours && (self.dry_run || fs::remove_file(&link).is_ok()) {
+                if ours && (self.dry_run || unlink(&link).is_ok()) {
                     done.push(name);
                 }
             } else if ours {
@@ -204,9 +213,25 @@ fn write_with_backup(file: &Path, text: &str) -> std::io::Result<()> {
 fn symlink(src: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(src, link)
 }
+#[cfg(unix)]
+fn unlink(link: &Path) -> std::io::Result<()> {
+    fs::remove_file(link)
+}
 #[cfg(windows)]
 fn symlink(src: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_dir(src, link)
+    use std::os::windows::process::CommandExt;
+    // A symlink needs Developer Mode or admin; a junction needs neither.
+    std::os::windows::fs::symlink_dir(src, link).or_else(|e| {
+        let done = std::process::Command::new("cmd")
+            .raw_arg(format!("/C mklink /J \"{}\" \"{}\"", link.display(), src.display()))
+            .stdout(std::process::Stdio::null())
+            .status()?;
+        if done.success() { Ok(()) } else { Err(e) }
+    })
+}
+#[cfg(windows)]
+fn unlink(link: &Path) -> std::io::Result<()> {
+    fs::remove_dir(link) // a directory link: removes the link, never what it points at
 }
 
 /// The MCP clients that hold our entry after a run, as slugs (`claude-code`), read from
@@ -263,6 +288,11 @@ pub fn default_skills(bin: &Path) -> Option<PathBuf> {
     p.is_dir().then_some(p)
 }
 
+/// `HOME`, else `USERPROFILE`: Windows sets no `HOME`.
+fn home_dir() -> PathBuf {
+    ["HOME", "USERPROFILE"].iter().filter_map(std::env::var_os).find(|h| !h.is_empty()).map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+}
+
 pub fn main(args: &[String]) -> i32 {
     let flag = |f: &str| args.iter().any(|a| a == f);
     let opt = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).map(PathBuf::from);
@@ -274,11 +304,10 @@ pub fn main(args: &[String]) -> i32 {
                   Sends one anonymous count (which clients, version, OS; no id). SDSP_NO_STATS=1 sends nothing.");
         return 0;
     }
-    let Some(home) = opt("--home").or_else(|| std::env::var_os("HOME").map(PathBuf::from)) else {
-        eprintln!("setup: no HOME");
-        return 1;
-    };
+    let home = opt("--home").unwrap_or_else(home_dir);
     let bin = opt("--bin").or_else(|| std::env::current_exe().ok().and_then(|p| p.canonicalize().ok())).unwrap_or_else(|| PathBuf::from("sdsp-bus"));
+    // Windows canonicalizes to a verbatim path (`\\?\C:\...`), which not every agent app can start.
+    let bin = bin.to_str().and_then(|b| b.strip_prefix(r"\\?\")).map(PathBuf::from).unwrap_or(bin);
     let skills = if flag("--no-skills") { None } else { opt("--skills").or_else(|| default_skills(&bin)) };
     let s = Setup { home, bin, skills, uninstall: flag("--uninstall"), dry_run: flag("--dry-run") };
     let lines = s.run();

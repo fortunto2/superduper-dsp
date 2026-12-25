@@ -129,7 +129,7 @@ fn check_morph_target(st: &ResolvedStage, keyed: bool, input: &Audio) -> Result<
         let t = (b * BLOCK as usize) as f32 / input.sr as f32;
         (t, clamped(st.spec.params, id, interp_at(points, t)))
     }).collect());
-    let takes = |source: f64| ever(st.spec.params, "Source", &st.params, |_| played.as_deref(), |v| v.round() == source);
+    let takes = |source: f64| ever(st.spec.params, "Source", &st.params, |_| played.as_deref(), |v| f64::from((v as f32).round()) == source);
     if takes(0.0) && !keyed {
         return Err("morph: Source 0 takes its timbre from the sidechain and this stage has none; \
                     set `sidechain`, or Source = 2 (the Kubyz model)".into());

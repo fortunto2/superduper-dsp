@@ -260,11 +260,48 @@ fn an_automated_piano_pack_changes_at_its_block() {
 #[test]
 fn a_piano_pack_that_is_not_there_is_an_error() {
     let dir = two_packs("no-pack");
-    for (asked, missing) in [("params={Instrument=2}", "2"), ("automate={Instrument=[[0,0],[0.1,7]]}", "7")] {
+    // The ramp to 7 passes 2 first; the step goes straight to 7.
+    for (asked, missing) in [("params={Instrument=2}", "2"), ("automate={Instrument=[[0,0],[0.1,7]]}", "2"),
+                             ("automate={Instrument=[[0,0],[0.1,0],[0.1,7]]}", "7")] {
         let failed = run_status(&dir, &format!("[[track]]\ninstrument='piano'\nnotes=[[0.0, 0.2, 60]]\n{asked}\n"),
             &[("SUPERDUPER_PIANO_ROOT", &dir)]);
         let said = String::from_utf8_lossy(&failed.stderr).into_owned();
         assert!(!failed.status.success() && said.contains(&format!("Instrument = {missing}")), "{asked}: {said}");
+    }
+}
+
+#[test]
+fn a_piano_pack_counts_from_the_block_that_plays_it() {
+    let dir = two_packs("pack-edges");
+    let play = |automate: &str| run_binary(&dir, &format!(
+        "[[track]]\ninstrument='piano'\nnotes=[[0.0, 0.5, 60, 100]]\n{automate}\n"), &[("SUPERDUPER_PIANO_ROOT", &dir)]);
+    let block = BLOCK as usize;
+    let first = play("params={Instrument=0}");
+    // The curve moves inside the first block: that block is still pack 0, the next one is not.
+    let early = play("automate={Instrument=[[0,0],[0.003,0],[0.003,1]]}");
+    assert_eq!(early.l[..block], first.l[..block]);
+    assert_ne!(early.l[block..4 * block], first.l[block..4 * block]);
+    // A pack named after the end of the render is never played, so it need not exist.
+    assert_eq!(play("automate={Instrument=[[0,0],[10,0],[10,7]]}").l, first.l);
+}
+
+/// The plugin shows a broken pack in its window and plays silence; a render has no window.
+#[test]
+fn a_piano_pack_that_cannot_play_is_an_error() {
+    let dir = scratch("broken-pack");
+    let run = |toml: &str| {
+        let out = run_status(&dir, &format!("[[track]]\ninstrument='piano'\nnotes=[[0.0, 0.2, 60]]\n{toml}\n"), &[("SUPERDUPER_PIANO_ROOT", &dir)]);
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (passed, said) = run("");
+    assert!(!passed && said.contains("no SFZ pack"), "{said}");
+    std::fs::create_dir_all(dir.join("Broken")).unwrap();
+    for (sfz, why) in [("<region> sample=gone.wav key=60\n", "gone.wav"), ("// nothing\n", "no playable regions")] {
+        std::fs::write(dir.join("Broken").join("Broken.sfz"), sfz).unwrap();
+        for toml in ["", "params={Instrument=0}"] {
+            let (passed, said) = run(toml);
+            assert!(!passed && said.contains(why), "{toml:?}: {said}");
+        }
     }
 }
 

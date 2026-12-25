@@ -544,17 +544,22 @@ fn render_instrument(
     // Piano hears of its next pack one block early: the callback between the two
     // blocks loads it, so it plays from the block the curve names.
     let is_pack = |d: &ParamDef| piano::is(id) && d.id == piano::INSTRUMENT;
-    let curves = |blk: usize| motion.curves.iter()
-        .map(move |(d, points)| (d.id, interp_at(points, time(blk + is_pack(d) as usize)).clamp(d.min, d.max)));
-    let pack = |blk: usize| motion.curves.iter().zip(curves(blk)).find(|((d, _), _)| is_pack(d)).map(|(_, (_, v))| v.round());
+    let value = |d: &ParamDef, points: &[(f32, f64)], blk: usize| interp_at(points, time(blk)).clamp(d.min, d.max);
+    let told = |d: &ParamDef, blk: usize| if is_pack(d) { (blk + 1).min(n_blocks.saturating_sub(1)) } else { blk };
+    let curves = |blk: usize| motion.curves.iter().map(move |(d, points)| (d.id, value(d, points, told(d, blk))));
+    // The pack that plays in a block.
+    let pack = |blk: usize| motion.curves.iter().find(|(d, _)| is_pack(d)).map(|(d, points)| value(d, points, blk).round());
 
     // The preset first, so explicit params win.
     recall_preset(&mut plugin, id, motion, motion.index(0.0))?;
     let mut opening = settings(motion.index(0.0));
-    let start: ParamSet = opening.iter().copied().chain(curves(0)).collect();
-    if piano::is(id) {
-        piano::open(&mut plugin, &start, motion)?;
-    }
+    let start: ParamSet = opening.iter().copied()
+        .chain(motion.curves.iter().map(|(d, points)| (d.id, value(d, points, 0)))).collect();
+    let first_pack = if piano::is(id) {
+        Some(piano::open(&mut plugin, &start, (0..n_blocks).filter_map(pack))?)
+    } else {
+        None
+    };
     flush_params(&mut plugin, &start);
     let mut stopped = activate(&mut plugin, id, sr)?;
 
@@ -575,6 +580,7 @@ fn render_instrument(
         proc.stop_processing()
     });
     plugin.call_on_main_thread_callback();
+    drop(first_pack); // the plugin holds its samples now
 
     let mut out = Audio::silence(n_blocks * block, sr);
     // Stop only at a selector change. Recall on the host thread with the same
@@ -610,7 +616,7 @@ fn render_instrument(
                 let mut input = silence.clone();
                 let mut bufs: Vec<_> = input.iter_mut().map(|[l, r]| [&mut l[..], &mut r[..]]).collect();
                 run_block(&mut proc, &mut ports, &mut bufs, [&mut out.l[start..end], &mut out.r[start..end]], &events, motion.bpm);
-                serve_callback(blk > 0 && pack(blk) != pack(blk - 1));
+                serve_callback(blk + 1 < n_blocks && pack(blk + 1) != pack(blk));
             }
             proc.stop_processing()
         });

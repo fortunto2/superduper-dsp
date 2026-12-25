@@ -259,7 +259,7 @@ pub fn request_path(shared: &SharedParamsInner, p: PathBuf) {
 }
 
 /// The pack a fresh instance starts on: Salamander when present.
-fn preferred_default(lib: &[PackEntry]) -> Option<usize> {
+pub fn preferred_default(lib: &[PackEntry]) -> Option<usize> {
     if lib.is_empty() { return None; }
     Some(lib.iter().position(|e| e.name.to_lowercase().contains("salamander")).unwrap_or(0))
 }

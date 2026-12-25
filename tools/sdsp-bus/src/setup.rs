@@ -201,10 +201,11 @@ fn toml_str(s: &str) -> String {
 }
 
 /// Keep the user's original once as `<file>.sdsp-bak`, then replace atomically.
-/// A symlinked config (dotfiles) stays a symlink: the file behind it is replaced.
+/// A symlinked config (dotfiles) stays a symlink: the file behind it is replaced, and a link
+/// to nowhere is an error. The new file keeps the old one's mode: agent configs hold tokens (0600).
 fn write_with_backup(file: &Path, text: &str) -> std::io::Result<()> {
-    let real = fs::canonicalize(file);
-    let file = real.as_deref().unwrap_or(file);
+    let real = if file.is_symlink() { fs::canonicalize(file)? } else { file.to_path_buf() };
+    let file = real.as_path();
     let bak = file.with_extension(format!("{}sdsp-bak", file.extension().map(|e| format!("{}.", e.to_string_lossy())).unwrap_or_default()));
     if file.exists() && !bak.exists() {
         fs::copy(file, &bak)?;
@@ -213,6 +214,10 @@ fn write_with_backup(file: &Path, text: &str) -> std::io::Result<()> {
         fs::create_dir_all(dir)?;
     }
     let tmp = file.with_extension("sdsp-tmp");
+    fs::write(&tmp, "")?;
+    if let Ok(old) = fs::metadata(file) {
+        fs::set_permissions(&tmp, old.permissions())?;
+    }
     fs::write(&tmp, text)?;
     fs::rename(tmp, file)
 }

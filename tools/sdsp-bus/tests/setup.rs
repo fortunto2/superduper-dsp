@@ -73,6 +73,25 @@ fn a_symlinked_config_stays_a_symlink() {
     setup(&home, None, false);
     assert!(home.join(".cursor/mcp.json").is_symlink());
     assert_eq!(json(home.join("managed.json"))["mcpServers"][SERVER]["args"][0], "serve");
+
+    fs::remove_file(home.join("managed.json")).unwrap();
+    let out = setup(&home, None, false);
+    assert!(out.iter().any(|l| l.starts_with("Cursor: write failed")), "{out:?}");
+    assert!(home.join(".cursor/mcp.json").is_symlink());
+}
+
+/// `~/.claude.json` holds tokens: 0600 became 0644 up to 0.21.2.
+#[cfg(unix)]
+#[test]
+fn a_private_config_stays_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tmp("mode");
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    fs::write(home.join(".claude.json"), "{}").unwrap();
+    fs::set_permissions(home.join(".claude.json"), fs::Permissions::from_mode(0o600)).unwrap();
+    setup(&home, None, false);
+    assert!(json(home.join(".claude.json"))["mcpServers"][SERVER].is_object());
+    assert_eq!(fs::metadata(home.join(".claude.json")).unwrap().permissions().mode() & 0o777, 0o600);
 }
 
 /// Windows sets no `HOME`: setup used to stop with "no HOME" there.

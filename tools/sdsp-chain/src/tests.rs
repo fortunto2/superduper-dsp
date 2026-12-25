@@ -281,6 +281,8 @@ fn a_piano_pack_counts_from_the_block_that_plays_it() {
     let early = play("automate={Instrument=[[0,0],[0.003,0],[0.003,1]]}");
     assert_eq!(early.l[..block], first.l[..block]);
     assert_ne!(early.l[block..4 * block], first.l[block..4 * block]);
+    // As f32, which is what the plugin keeps, this is 0.5: pack 1.
+    assert_eq!(play("automate={Instrument=[[0,0.49999999]]}").l, play("params={Instrument=1}").l);
     // A pack named after the end of the render is never played, so it need not exist.
     assert_eq!(play("automate={Instrument=[[0,0],[10,0],[10,7]]}").l, first.l);
 }
@@ -451,6 +453,7 @@ fn a_config_that_would_be_half_read_is_refused() {
     for (stage, named) in [
         ("plugin='formant'\nparams={Preset=3}", "preset = <index>"),
         ("plugin='granular'\nautomate={Preset=[[0,1]]}", "preset = <index>"),
+        ("plugin='eq'\nautomate={HP=[[0,90]],hp=[[0,200]]}", "already has a curve"),
         ("plugin='eq'\npreset=999", "eq.preset"),
         ("plugin='eq'\npreset=0.5", "eq.preset"),
     ] {

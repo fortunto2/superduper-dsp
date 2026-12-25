@@ -1020,6 +1020,9 @@ struct Config {
     /// Stages applied to the summed mix.
     #[serde(default)]
     master: Vec<StageCfg>,
+    /// SuperDuper Studio's own notes (template, target loudness) in the recipes it writes: accepted, not read.
+    #[serde(default, rename = "studio")]
+    _studio: toml::Table,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1084,6 +1087,9 @@ struct TrackCfg {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StageCfg {
+    /// A label for people and for Studio, which finds its "loudness trim" stage by it. Not read here.
+    #[serde(default, rename = "name")]
+    _name: Option<String>,
     plugin: String,
     /// Factory preset INDEX (see `--presets <plugin>`); `params` win over it.
     #[serde(default)]

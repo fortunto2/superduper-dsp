@@ -513,6 +513,19 @@ fn every_shipped_config_is_one_this_binary_reads() {
     }
 }
 
+/// The shape SuperDuper Studio writes for every film: a `[studio]` table and a named master stage.
+#[test]
+fn a_studio_recipe_is_one_this_binary_reads() {
+    let cfg: Config = toml::from_str(
+        "out = 'mix.wav'\nsample_rate = 48000\ntail_s = 0.0\n[studio]\nlufs = -16.0\ntemplate = 'voice-over-music'\n\
+         [[track]]\ninput = 'lanes/music.wav'\nname = 'music'\n[[track.stage]]\nplugin = 'compressor'\nsidechain = ''\n\
+         [[master]]\nname = 'loudness trim'\nplugin = 'eq'\nparams = { Output = 6.54 }\n").unwrap();
+    render::check_shape(&cfg).unwrap();
+    for near in ["[studoi]\nlufs = 1.0", "[[master]]\nplugin = 'eq'\nnmae = 'x'"] {
+        assert!(toml::from_str::<Config>(near).unwrap_err().to_string().contains("unknown field"), "{near}");
+    }
+}
+
 /// A muted 100 Hz key at `key_db` dBFS peak ducking a 1 kHz tone: how far the tone drops.
 fn duck_depth(dir: &Path, key_db: f64, duck: &str) -> f64 {
     let write = |name: &str, a: &Audio| write_stereo_f32_wav(&dir.join(name), &a.l, &a.r, SR as u32).unwrap();

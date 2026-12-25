@@ -532,6 +532,7 @@ fn duck_stage(t: &TrackCfg, key: &str) -> Result<ResolvedStage, String> {
     params.insert("Lookahead".into(), 0.0);
     params.insert("Mix".into(), 1.0);
     let cfg_stage = StageCfg {
+        _name: None,
         plugin: "compressor".into(),
         preset: None,
         params: params

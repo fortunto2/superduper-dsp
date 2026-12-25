@@ -70,12 +70,22 @@ pub fn load_plugin(path: &Path) -> Result<LoadedPlugin> {
 // ---------------------------------------------------------------------------
 
 pub struct Host;
-pub struct HostShared;
+#[derive(Default)]
+pub struct HostShared(pub std::sync::atomic::AtomicBool);
 
 impl SharedHandler<'_> for HostShared {
     fn request_restart(&self) { eprintln!("[host] request_restart"); }
     fn request_process(&self) {}
-    fn request_callback(&self) {}
+    fn request_callback(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Makes the main-thread call the plugin asked for, if it did.
+pub fn serve(instance: &mut PluginInstance<Host>) {
+    if instance.access_shared_handler(|h| h.0.swap(false, std::sync::atomic::Ordering::AcqRel)) {
+        instance.call_on_main_thread_callback();
+    }
 }
 
 impl HostLogImpl for HostShared {

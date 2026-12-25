@@ -60,6 +60,7 @@
 //! `--params <plugin>` to see them.
 
 pub mod check;
+mod host;
 mod nelder_mead;
 mod opt;
 mod opt_dsp;
@@ -73,6 +74,7 @@ mod verify_e2e;
 mod opt_e2e;
 
 pub use render::{session, Session, SessionError, Stem};
+use host::{TH, TS};
 use render::render;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -80,7 +82,6 @@ use std::path::{Path, PathBuf};
 use clack_common::events::event_types::{NoteOffEvent, NoteOnEvent, ParamValueEvent};
 use clack_common::events::Pckn;
 use clack_common::utils::{ClapId, Cookie};
-use clack_extensions::log::{HostLog, HostLogImpl, LogSeverity};
 use clack_extensions::params::PluginParams;
 use clack_host::events::io::{EventBuffer, InputEvents, OutputEvents};
 use clack_host::prelude::*;
@@ -112,36 +113,6 @@ use superduper_synth_core::wav::{parse_wav_file, write_stereo_f32_wav};
 /// Processing block size. Plugins are activated with this as both min and max
 /// frames, so a render is bit-identical regardless of host buffer settings.
 const BLOCK: u32 = 256;
-
-// ===========================================================================
-// Host boilerplate
-// ===========================================================================
-
-struct TS;
-impl SharedHandler<'_> for TS {
-    fn request_restart(&self) {}
-    fn request_process(&self) {}
-    /// Plugins ask for this when a Preset param moves; the recall itself runs in
-    /// the plugin's own `flush`, which clack calls for us.
-    fn request_callback(&self) {}
-}
-impl HostLogImpl for TS {
-    fn log(&self, severity: LogSeverity, msg: &str) {
-        // Plugin-side warnings are worth seeing in a render log.
-        if matches!(severity, LogSeverity::Error | LogSeverity::Warning) {
-            eprintln!("  [plugin {severity}] {msg}");
-        }
-    }
-}
-struct TH;
-impl HostHandlers for TH {
-    type Shared<'a> = TS;
-    type MainThread<'a> = ();
-    type AudioProcessor<'a> = ();
-    fn declare_extensions(b: &mut HostExtensions<Self>, _: &Self::Shared<'_>) {
-        b.register::<HostLog>();
-    }
-}
 
 // ===========================================================================
 // Audio buffers
@@ -256,7 +227,7 @@ macro_rules! impl_stage {
                 HostInfo::new("sdsp-chain", "SuperDuperAI", "https://superduperai.co", "0.1")
                     .unwrap();
             let mut plugin = PluginInstance::<TH>::new(
-                |_| TS,
+                |_| TS::default(),
                 |_| (),
                 &entry,
                 concat_cstr!($bundle_id),
@@ -267,6 +238,23 @@ macro_rules! impl_stage {
             let sr = io.input.sr;
             let frames = io.input.frames();
             let block = BLOCK as usize;
+            // Some effects build their filter at activation. Keep the block-zero events too.
+            let mut init_events = EventBuffer::new();
+            for (id, v) in params.iter() {
+                init_events.push(&ParamValueEvent::new(
+                    0,
+                    ClapId::new(*id),
+                    Pckn::new(0u16, 0u16, 0u16, 0u32),
+                    *v,
+                    Cookie::empty(),
+                ));
+            }
+
+            let knobs = plugin.plugin_handle().get_extension::<clack_extensions::params::PluginParams>();
+            if let (Some(knobs), Some(mut handle)) = (knobs, plugin.inactive_plugin_handle()) {
+                let mut output = EventBuffer::new();
+                knobs.flush(&mut handle, &init_events.as_input(), &mut output.as_output());
+            }
             let stopped = plugin
                 .activate(
                     |_, _| (),
@@ -277,6 +265,7 @@ macro_rules! impl_stage {
                     },
                 )
                 .expect("activate");
+            host::serve(&mut plugin);
             // A plugin that looks ahead (LinEq, Denoise) reports its delay; feed
             // that many extra samples and drop as many from the front, so a
             // stage's output lines up with its input as it does in a DAW with
@@ -311,18 +300,6 @@ macro_rules! impl_stage {
 
             let mut out_l = vec![0.0f32; padded];
             let mut out_r = vec![0.0f32; padded];
-
-            // Initial param values, applied on the first block.
-            let mut init_events = EventBuffer::new();
-            for (id, v) in params.iter() {
-                init_events.push(&ParamValueEvent::new(
-                    0,
-                    ClapId::new(*id),
-                    Pckn::new(0u16, 0u16, 0u16, 0u32),
-                    *v,
-                    Cookie::empty(),
-                ));
-            }
 
             let in_l_ref = &in_l;
             let in_r_ref = &in_r;
@@ -492,7 +469,7 @@ macro_rules! impl_instrument {
                 HostInfo::new("sdsp-chain", "SuperDuperAI", "https://superduperai.co", "0.1")
                     .unwrap();
             let mut plugin = PluginInstance::<TH>::new(
-                |_| TS,
+                |_| TS::default(),
                 |_| (),
                 &entry,
                 concat_cstr!($bundle_id),

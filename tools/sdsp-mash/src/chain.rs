@@ -19,11 +19,14 @@ use crate::config::MasterStage;
 
 const BLOCK: u32 = 256;
 
-struct TS;
+#[derive(Default)]
+struct TS(std::sync::atomic::AtomicBool);
 impl SharedHandler<'_> for TS {
     fn request_restart(&self) {}
     fn request_process(&self) {}
-    fn request_callback(&self) {}
+    fn request_callback(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
 }
 impl HostLogImpl for TS {
     fn log(&self, _: LogSeverity, _: &str) {}
@@ -61,7 +64,7 @@ macro_rules! impl_stage {
             let host_info =
                 HostInfo::new("sdsp-mash", "SuperDuperAI", "https://sdai.co", "0.1").unwrap();
             let mut plugin = PluginInstance::<TH>::new(
-                |_| TS,
+                |_| TS::default(),
                 |_| (),
                 &entry,
                 concat_cstr!($bundle_id),
@@ -71,20 +74,7 @@ macro_rules! impl_stage {
             let n = in_l.len().min(in_r.len());
             let block = BLOCK as usize;
             let n_blocks = n / block;
-            let stopped = plugin
-                .activate(
-                    |_, _| (),
-                    PluginAudioConfiguration {
-                        sample_rate: sr,
-                        min_frames_count: BLOCK,
-                        max_frames_count: BLOCK,
-                    },
-                )
-                .expect("activate");
-
-            let mut out_l = vec![0.0f32; n];
-            let mut out_r = vec![0.0f32; n];
-
+            // Some effects build their filter at activation. Keep the block-zero events too.
             let mut init_events = EventBuffer::new();
             for (key, val) in params_cfg.iter() {
                 if let (Ok(id), Some(v)) = (key.parse::<u32>(), val.as_float()) {
@@ -98,6 +88,28 @@ macro_rules! impl_stage {
                     init_events.push(&ev);
                 }
             }
+
+            let knobs = plugin.plugin_handle().get_extension::<clack_extensions::params::PluginParams>();
+            if let (Some(knobs), Some(mut handle)) = (knobs, plugin.inactive_plugin_handle()) {
+                let mut output = EventBuffer::new();
+                knobs.flush(&mut handle, &init_events.as_input(), &mut output.as_output());
+            }
+            let stopped = plugin
+                .activate(
+                    |_, _| (),
+                    PluginAudioConfiguration {
+                        sample_rate: sr,
+                        min_frames_count: BLOCK,
+                        max_frames_count: BLOCK,
+                    },
+                )
+                .expect("activate");
+            if plugin.access_shared_handler(|h| h.0.swap(false, std::sync::atomic::Ordering::AcqRel)) {
+                plugin.call_on_main_thread_callback();
+            }
+
+            let mut out_l = vec![0.0f32; n];
+            let mut out_r = vec![0.0f32; n];
 
             let in_l_ref = in_l;
             let in_r_ref = in_r;

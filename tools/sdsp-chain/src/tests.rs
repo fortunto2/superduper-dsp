@@ -198,3 +198,17 @@ fn wave_without_automation_matches_direct_factory_recall() {
         assert_eq!(x.to_bits(), y.to_bits());
     }
 }
+
+#[test]
+fn lineq_uses_output_at_activation() {
+    let tone: Vec<f32> = (0..24_000)
+        .map(|i| 0.2 * (std::f32::consts::TAU * 440.0 * i as f32 / SR as f32).sin())
+        .collect();
+    let input = Audio { l: tone.clone(), r: tone, sr: SR };
+    let io = StageIo { input: &input, sidechain: None };
+    let id = resolve_param(spec("lineq"), "Output").expect("Output");
+    let rendered = stage_lineq(&vec![(id, -6.0)], &vec![], io);
+    let power = |s: &[f32]| s[4096..20_000].iter().map(|x| x * x).sum::<f32>();
+    let db = 10.0 * (power(&rendered.l) / power(&input.l)).log10();
+    assert!((db + 6.0).abs() < 0.2, "{db} dB");
+}

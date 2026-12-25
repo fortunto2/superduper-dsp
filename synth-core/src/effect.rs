@@ -252,12 +252,15 @@ mod tests {
     fn a_click_during_a_block_is_still_a_whole_gesture() {
         let s = shared();
         let idle = || [&s.gesture_end[1], &s.dirty_params[1], &s.gesture_begin[1]].iter().all(|f| !f.load(Ordering::Acquire));
-        let done = AtomicBool::new(false);
+        let (done, blocks) = (AtomicBool::new(false), std::sync::atomic::AtomicUsize::new(0));
         const EDITS: usize = 100_000;
         let heard = std::thread::scope(|t| {
             let host = t.spawn(|| {
                 let mut heard = Vec::new();
-                while !done.load(Ordering::Acquire) { heard.extend(block(&s)); }
+                while !done.load(Ordering::Acquire) {
+                    heard.extend(block(&s));
+                    blocks.fetch_add(1, Ordering::Release);
+                }
                 heard.extend(block(&s));
                 heard
             });
@@ -267,6 +270,10 @@ mod tests {
                 for _ in 0..i * 7 % 512 { std::hint::spin_loop(); }
                 ctl.set(1, (i % 4) as f32);
                 while !idle() { std::hint::spin_loop(); }
+                // The flags fall while their block is still reading. An edit begun inside it is a second click
+                // nanoseconds after the first, and its Begin would leave with the first one's End.
+                let seen = blocks.load(Ordering::Acquire);
+                while blocks.load(Ordering::Acquire) == seen { std::hint::spin_loop(); }
             }
             done.store(true, Ordering::Release);
             host.join().unwrap()

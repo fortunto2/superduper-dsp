@@ -132,9 +132,13 @@ folders. Create directories if they don't exist:
 
 ```bash
 # Moves the unzipped bundles, replacing an older copy of the same plugin.
+# The old copy goes only after the new one is in place next to it.
 put() {
   mkdir -p "$2"
-  for b in SuperDuper*."$1"; do rm -rf "${2:?}/$b" && mv "$b" "$2/"; done
+  find . -maxdepth 1 -name "SuperDuper*.$1" | while read -r b; do
+    b="$2/${b#./}"
+    mv "${b##*/}" "$b.new" && rm -rf "$b" && mv "$b.new" "$b"
+  done
 }
 
 put clap      ~/Library/Audio/Plug-Ins/CLAP         # required for all formats
@@ -230,12 +234,14 @@ rm -rf ~/Library/Audio/Plug-Ins/VST3/SuperDuper*.vst3
 rm -rf ~/Library/Audio/Plug-Ins/Components/SuperDuper*.component
 
 # macOS, installed with the .pkg
-sdsp-bus setup --uninstall     # first, if you took the agent tools
 sudo rm -rf /Library/Audio/Plug-Ins/CLAP/SuperDuper*.clap
 sudo rm -rf /Library/Audio/Plug-Ins/VST3/SuperDuper*.vst3
 sudo rm -rf /Library/Audio/Plug-Ins/Components/SuperDuper*.component
-sudo rm -rf "/Library/Application Support/SuperDuperDSP"
+# only if you took the agent tools: the MCP entries, then the two links the .pkg made
+"/Library/Application Support/SuperDuperDSP/bin/sdsp-bus" setup --uninstall
 sudo rm -f /usr/local/bin/sdsp-bus /usr/local/bin/sdsp-chain
+# last: the agent tools themselves and the piano-sample downloader
+sudo rm -rf "/Library/Application Support/SuperDuperDSP"
 
 # Windows
 del "C:\Program Files\Common Files\CLAP\SuperDuper*.clap"

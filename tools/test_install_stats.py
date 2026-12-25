@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -107,7 +108,38 @@ def test_install_sh_counts_once(mock, tmp_path):
     [ev] = mock.events()
     well_formed(ev, "install_completed")
     assert ev["platform"] == "linux" and ev["version"] == "9.9.9"
-    assert ev["props"] == {"formats": "clap+vst3", "salamander_taken": "no"}
+    assert ev["props"] == {"formats": "clap+vst3", "salamander_taken": "no", "agent": "no"}
+
+
+def test_install_sh_installs_and_removes_the_agent_tools(mock, tmp_path, sdsp_bus):
+    """0.21.2 shipped the MCP gateway on macOS only; the Linux tarball now carries it."""
+    rel, e, home = release(tmp_path), env(mock, tmp_path), tmp_path / "home"
+    e.pop("XDG_DATA_HOME", None)
+    (rel / "agent" / "bin").mkdir(parents=True)
+    for tool in ("sdsp-bus", "sdsp-chain"):
+        shutil.copy2(sdsp_bus, rel / "agent" / "bin" / tool)
+    shutil.copytree(ROOT / "agent-skills/skills/sdsp-mix", rel / "agent" / "skills" / "sdsp-mix")
+    (home / ".claude").mkdir(parents=True)
+    install(rel, e, "--no-piano")
+    server = json.loads((home / ".claude.json").read_text())["mcpServers"]["superduper-bus"]
+    assert Path(server["command"]).samefile(home / ".local/bin/sdsp-bus")
+    assert (home / ".claude/skills/sdsp-mix/SKILL.md").is_file()
+    assert {ev["name"]: ev["props"].get("agent", ev["props"].get("clients")) for ev in mock.events()} == {
+        "mcp_registered": "claude-code", "install_completed": "yes"}
+
+    install(rel, e, "--uninstall")
+    assert "superduper-bus" not in (home / ".claude.json").read_text()
+    assert not (home / ".local/bin/sdsp-bus").is_symlink() and not (home / ".claude/skills/sdsp-mix").exists()
+    install(rel, e, "--no-piano", "--no-agent")
+    assert "superduper-bus" not in (home / ".claude.json").read_text()
+
+
+def test_every_installer_carries_the_agent_tools():
+    """One staging script, called by all three release jobs, and an installer that uses its output."""
+    workflow = (ROOT / ".github/workflows/release.yml").read_text()
+    assert workflow.count("bash scripts/stage_agent_tools.sh") == 3
+    iss = (ROOT / "installer/windows/superduper.iss").read_text()
+    assert re.search(r"dist\\agent\\\*.*Components: agent", iss) and re.search(r"sdsp-bus\.exe' setup.*runasoriginaluser", iss)
 
 
 @pytest.mark.parametrize("how", ["env", "flag"])

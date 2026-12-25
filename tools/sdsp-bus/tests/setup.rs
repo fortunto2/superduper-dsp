@@ -49,6 +49,68 @@ fn json_clients_merge_and_uninstall() {
 }
 
 #[test]
+fn an_unreadable_config_is_left_alone() {
+    let home = tmp("utf16");
+    let utf16: Vec<u8> = "{\"mcpServers\":{}}".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let bytes = [&[0xff, 0xfe][..], &utf16].concat();
+    for (dir, file) in [(".cursor", "mcp.json"), (".codex", "config.toml")] {
+        fs::create_dir_all(home.join(dir)).unwrap();
+        fs::write(home.join(dir).join(file), &bytes).unwrap();
+    }
+    let out = setup(&home, None, false);
+    assert_eq!(out.iter().filter(|l| l.contains("cannot be read")).count(), 2, "{out:?}");
+    assert_eq!(fs::read(home.join(".cursor/mcp.json")).unwrap(), bytes);
+    assert_eq!(fs::read(home.join(".codex/config.toml")).unwrap(), bytes);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_config_stays_a_symlink() {
+    let home = tmp("dotfiles");
+    fs::create_dir_all(home.join(".cursor")).unwrap();
+    fs::write(home.join("managed.json"), "{}").unwrap();
+    std::os::unix::fs::symlink(home.join("managed.json"), home.join(".cursor/mcp.json")).unwrap();
+    setup(&home, None, false);
+    assert!(home.join(".cursor/mcp.json").is_symlink());
+    assert_eq!(json(home.join("managed.json"))["mcpServers"][SERVER]["args"][0], "serve");
+
+    fs::remove_file(home.join("managed.json")).unwrap();
+    let out = setup(&home, None, false);
+    assert!(out.iter().any(|l| l.starts_with("Cursor: write failed")), "{out:?}");
+    assert!(home.join(".cursor/mcp.json").is_symlink());
+}
+
+/// `~/.claude.json` holds tokens: 0600 became 0644 up to 0.21.2.
+#[cfg(unix)]
+#[test]
+fn a_private_config_stays_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tmp("mode");
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    fs::write(home.join(".claude.json"), "{}").unwrap();
+    fs::set_permissions(home.join(".claude.json"), fs::Permissions::from_mode(0o600)).unwrap();
+    setup(&home, None, false);
+    assert!(json(home.join(".claude.json"))["mcpServers"][SERVER].is_object());
+    assert_eq!(fs::metadata(home.join(".claude.json")).unwrap().permissions().mode() & 0o777, 0o600);
+}
+
+/// Windows sets no `HOME`: setup used to stop with "no HOME" there.
+#[test]
+fn setup_without_home_uses_the_windows_profile() {
+    let home = tmp("profile");
+    fs::create_dir_all(home.join(".cursor")).unwrap();
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_sdsp-bus"))
+        .args(["setup", "--no-skills"])
+        .env_remove("HOME")
+        .env("USERPROFILE", &home)
+        .env("SDSP_NO_STATS", "1")
+        .status()
+        .unwrap();
+    assert!(run.success());
+    assert_eq!(json(home.join(".cursor/mcp.json"))["mcpServers"][SERVER]["args"][0], "serve");
+}
+
+#[test]
 fn broken_json_is_left_alone() {
     let home = tmp("broken");
     fs::create_dir_all(home.join(".cursor")).unwrap();

@@ -41,9 +41,10 @@ The plugin is only instructions and a few Python scripts. The audio software it 
 
 Each skill starts with a "Needs" note and checks for what it needs before running, so a missing tool is reported rather than hit halfway.
 
-- **SuperDuper DSP plugins and command-line tools** (`sdsp-chain`, `sdsp-bus`): on macOS (Apple Silicon) install the `.pkg` from the
-  [releases page](https://github.com/fortunto2/superduper-dsp/releases); it puts both tools in `/usr/local/bin`. On other systems
-  build from a checkout: `cargo build --release -p sdsp-chain` and `-p sdsp-bus`.
+- **SuperDuper DSP plugins and command-line tools** (`sdsp-chain`, `sdsp-bus`): the installer from the
+  [releases page](https://github.com/fortunto2/superduper-dsp/releases) carries both: macOS puts them in `/usr/local/bin`, Linux in
+  `~/.local/bin`, Windows in `C:\Program Files\SuperDuperAI\SuperDuper DSP\bin` (not on `PATH`: call them by full path). Windows and
+  Linux have them in releases after 0.21.2; before that, build from a checkout: `cargo build --release -p sdsp-chain` and `-p sdsp-bus`.
 - **Needed by `sdsp-mash` and `superduper-plugin`:** a checkout of the repository and a Rust toolchain (`git clone https://github.com/fortunto2/superduper-dsp`).
 - **Needed by `superduper-song` and `vocal-mix`:** REAPER 7+ and a REAPER MCP server connected to your agent. The plugin does not include one.
 - **Python 3.11+** with `numpy` and `scipy` for the measurement scripts; `librosa`, `matplotlib`, `demucs` for `track-teardown`; `uv` for the `uvx` commands.

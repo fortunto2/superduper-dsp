@@ -12,6 +12,7 @@
 ; expects the payload already staged under dist\ :
 ;   dist\clap\*.clap      — the renamed-.dll CLAP plugins
 ;   dist\vst3\*.vst3       — clap-wrapper VST3 bundles (folders)
+;   dist\agent\{bin,skills} — sdsp-bus (MCP gateway), sdsp-chain, mixing skills
 
 #ifndef MyAppVersion
   #define MyAppVersion "0.0.0-dev"
@@ -46,6 +47,8 @@ Name: "custom"; Description: "Custom"; Flags: iscustom
 Name: "clap"; Description: "CLAP plugins (REAPER, Bitwig, Studio One)"; Types: full clap custom; Flags: fixed
 ; VST3 is a wrapper that loads the CLAP at runtime → depends on clap.
 Name: "vst3"; Description: "VST3 plugins (Cubase, Ableton, FL, DaVinci) — also installs CLAP"; Types: full custom
+; Same as the macOS .pkg: on by default, registers only in agent apps the user already has.
+Name: "agent"; Description: "Agent tools (MCP for Claude, Cursor, Codex)"; Types: full clap custom
 
 [Tasks]
 Name: "piano"; Description: "Piano samples (downloads ~715 MB)"; Flags: unchecked checkedonce
@@ -59,14 +62,21 @@ Source: "{#SourcePath}send-stats.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourcePath}..\..\dist\clap\*.clap"; DestDir: "{commoncf}\CLAP"; Components: clap; Flags: ignoreversion
 ; --- VST3: bundle folders (Name.vst3\Contents\x86_64-win\Name.vst3) ---
 Source: "{#SourcePath}..\..\dist\vst3\*";      DestDir: "{commoncf}\VST3"; Components: vst3; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourcePath}..\..\dist\agent\*";     DestDir: "{app}"; Components: agent; Flags: ignoreversion recursesubdirs createallsubdirs
 ; VST3 loads the .clap at runtime → make sure CLAP lands too even in a VST3-only pick.
 Source: "{#SourcePath}..\..\dist\clap\*.clap"; DestDir: "{commoncf}\CLAP"; Components: vst3; Flags: ignoreversion
 
 [Run]
 ; The downloader stays quiet here: install_completed below already says whether piano was taken.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""$env:SDSP_NO_STATS='1'; & '{app}\get-piano-pack.ps1'"""; Tasks: piano; Flags: runasoriginaluser; StatusMsg: "Downloading Salamander Grand Piano V3..."
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\send-stats.ps1"" -Version ""{#MyAppVersion}"" -Formats {code:StatsFormats} -Piano {code:StatsPiano}"; Tasks: stats; Flags: runhidden
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\send-stats.ps1"" -Version ""{#MyAppVersion}"" -Formats {code:StatsFormats} -Piano {code:StatsPiano} -Agent {code:StatsAgent}"; Tasks: stats; Flags: runhidden
+; Undo: sdsp-bus setup --uninstall (the uninstaller runs it too).
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""{code:QuietSetup}& '{app}\bin\sdsp-bus.exe' setup"""; Components: agent; Flags: runasoriginaluser runhidden; StatusMsg: "Registering the MCP server in your agent apps..."
 Filename: "https://github.com/fortunto2/superduper-dsp"; Description: "Open project page"; Flags: postinstall shellexec skipifsilent unchecked
+
+[UninstallRun]
+; Runs elevated: with another account's admin password it cleans that account, not the user's.
+Filename: "{app}\bin\sdsp-bus.exe"; Parameters: "setup --uninstall"; Components: agent; RunOnceId: "sdspbus"; Flags: runhidden
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{commoncf}\CLAP\SuperDuper*.clap"
@@ -77,6 +87,17 @@ function StatsFormats(Param: String): String;
 begin
   Result := 'clap';
   if WizardIsComponentSelected('vst3') then Result := 'clap+vst3';
+end;
+
+function StatsAgent(Param: String): String;
+begin
+  if WizardIsComponentSelected('agent') then Result := 'yes' else Result := 'no';
+end;
+
+{ The count box covers setup's own request too. }
+function QuietSetup(Param: String): String;
+begin
+  if WizardIsTaskSelected('stats') then Result := '' else Result := '$env:SDSP_NO_STATS=''1''; ';
 end;
 
 function StatsPiano(Param: String): String;

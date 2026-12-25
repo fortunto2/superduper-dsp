@@ -1,7 +1,9 @@
 # SuperDuper DSP
 
-Open-source CLAP plugin suite — 37 focused effects and synths written in
-Rust. Full vocal chain (de-esser + plosive + hum + de-click + Sub-Mode
+37 free, open-source audio plugins (CLAP, VST3, AU) written in Rust. Play them
+by hand, or let an AI agent mix with them: over MCP it hears which tracks fight,
+turns the actual knobs in your DAW, and measures again
+([how](#mix-with-an-ai-agent)). Full vocal chain (de-esser + plosive + hum + de-click + Sub-Mode
 for 2-band setups), four original synths (wavetable bass, jaw-harp
 physical model, drum machine, polyphonic sampler), Mobius-style live
 looper, BS.1770 LUFS meter, linear-phase mastering EQ, dynamic
@@ -21,6 +23,38 @@ curl -fsSL https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/insta
 
 [All downloads](https://github.com/fortunto2/superduper-dsp/releases/latest)
 · [Install instructions](INSTALL.md) · [Project notes](CLAUDE.md)
+
+## Mix with an AI agent
+
+Every plugin publishes its track's level and a 32-band spectrum while the song plays, and lets every parameter be read and
+set by name. `sdsp-bus` serves that as a local MCP server (`superduper-bus`), so an agent works from measurements.
+
+1. Install with **Agent tools** ticked (the default). It registers the server in Claude Code, Claude Desktop, Cursor, Windsurf and
+   Codex, whichever you have. The macOS installer has it now; Windows and Linux get it in the release after 0.21.2.
+2. Put a SuperDuper plugin on each track the agent should hear. Spectrum is enough to measure; to fix something it needs a plugin
+   that can, such as EQ, Compressor or Soothe (`duck_under` drives Soothe). Restart the agent app and press play.
+3. Ask: *"Which tracks mask each other? Make room for the vocal, then check it helped."* In Claude Code the same methods are
+   prompts: `mix-check`, `make-room-for-vocal`, `duck-under`, `fix-mud`, `master-to-target`.
+
+| The agent can | Tool |
+|---|---|
+| find track pairs that clash, in which band, and what is buried | `mix_masking`, then `mix_compare` for before and after |
+| find bands where parts cancel when summed | `mix_phase` |
+| read levels, peaks and spectra | `bus_list`, `track_spectrum` |
+| read and set any knob; your DAW sees the change | `plugin_params`, `plugin_set_params` |
+| duck one track under another only in the bands where they fight | `duck_under` |
+
+**Questions people ask**
+
+- **Can I see all this and adjust it myself?** Yes. They are normal plugins with their own windows, and the agent is optional. The
+  same mix map (every track as a curve) opens in any plugin window, full size in Spectrum.
+- **Isn't it just sidechaining the bass to the kick?** That is one of the moves, and the Compressor has the sidechain port for it.
+  The agent first measures which bands clash, so the fix can also be a narrow cut or a duck in those bands only.
+- **Can I combine it with a DAW's own MCP server, such as Ableton's or REAPER's?** Yes, register both. A DAW server moves clips, tracks
+  and faders; this one hears the mix and sets our plugins. We work this way with REAPER; the Ableton pairing we have not tested.
+- **I only have an mp3, no stems.** The `track-teardown` skill splits it with demucs on your machine and measures the parts.
+- **Does my audio leave the computer?** The gateway is local and sends no audio. What the agent reads (levels, spectra, parameter
+  values, track names) goes to whichever model you run it with.
 
 **Agent skills.** Eleven skills for Claude Code that write music and game audio, mix and master by measurement, build songs in REAPER on these instruments,
 render plugin chains headlessly, turn audio into MIDI, and more. They install as a plugin:
@@ -195,7 +229,7 @@ people install and which parts they use:
 
 | Sent by | Event | What it carries |
 |---|---|---|
-| macOS `.pkg`, Windows `Setup.exe`, Linux `install.sh` | `install_completed` | OS, version, chosen formats (CLAP/VST3/AU), piano samples yes/no, agent tools yes/no (macOS) |
+| macOS `.pkg`, Windows `Setup.exe`, Linux `install.sh` | `install_completed` | OS, version, chosen formats (CLAP/VST3/AU), piano samples yes/no, agent tools yes/no |
 | `get-piano-pack.sh` / `.ps1` | `pack_downloaded` | OS, pack name, ok / already present / failed |
 | `sdsp-bus setup` | `mcp_registered` | OS, version, which agent apps got the MCP server (e.g. `cursor,codex`) |
 

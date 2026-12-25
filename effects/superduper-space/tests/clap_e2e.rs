@@ -40,6 +40,11 @@ fn render(params: &[(usize, f64)], blocks: usize) -> [f32; OUT] {
 }
 
 fn render_ports<const N: usize>(params: &[(usize, f64)], blocks: usize) -> [f32; N] {
+    render_first(params, blocks, None)
+}
+
+/// [`render_ports`], with the very first input sample replaced by `first`.
+fn render_first<const N: usize>(params: &[(usize, f64)], blocks: usize, first: Option<f32>) -> [f32; N] {
     use clack_extensions::audio_ports_config::PluginAudioPortsConfig;
     use clack_extensions::audio_ports::{PluginAudioPorts, AudioPortInfoBuffer};
     let entry = PluginEntry::load_from_clack::<SinglePluginEntry<SuperDuperSpace>>(c"/in/process/test/superduper-space").expect("entry");
@@ -76,6 +81,7 @@ fn render_ports<const N: usize>(params: &[(usize, f64)], blocks: usize) -> [f32;
                 let mut outputs = OutputEvents::from_buffer(&mut out_evs);
                 let mut inp = vec![0.0f32; BLOCK as usize];
                 for x in inp.iter_mut() { *x = 0.5 * phase.sin(); phase += 2.0 * core::f32::consts::PI * 440.0 / SR as f32; }
+                if let (0, Some(x)) = (block, first) { inp[0] = x; }
                 let (mut inl, mut inr) = (inp.clone(), inp.clone());
                 let mut outs: Vec<Vec<f32>> = (0..N).map(|_| vec![0.0f32; BLOCK as usize]).collect();
                 let input_audio = in_ports.with_input_buffers([AudioPortBuffer {
@@ -134,6 +140,16 @@ fn default_stereo_folds_the_centre_speaker_to_both_channels() {
     let stereo = render_ports::<2>(&[(P_WIDTH, 0.0)], 40);
     assert!(db(stereo[0]) > -20.0);
     assert_eq!(stereo, render(&[(P_WIDTH, 0.0), (P_MONITOR, 1.0)], 40)[..2]);
+}
+
+#[test]
+fn one_non_finite_sample_does_not_silence_the_speakers() {
+    let clean = render(&[(P_WIDTH, 0.0)], 40)[2];
+    for bad in [f32::NAN, f32::INFINITY] {
+        let e = render_first::<OUT>(&[(P_WIDTH, 0.0)], 40, Some(bad));
+        assert!(e.iter().all(|v| v.is_finite()), "{bad} latched: {e:?}");
+        assert!((db(e[2]) - db(clean)).abs() < 0.1, "after {bad} the centre plays on: {e:?}");
+    }
 }
 
 #[test]

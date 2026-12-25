@@ -15,6 +15,7 @@
 //! and 3-tap frequency smoothing against musical noise.
 
 use crate::stft::{BinGains, SpectralRunner};
+use superduper_dsp_core::finite_or_zero;
 
 /// Minimum-statistics sub-windows.
 const MS_SUBWINDOWS: usize = 8;
@@ -228,6 +229,8 @@ impl Denoiser {
     }
 
     pub fn process(&mut self, channels: &mut [&mut [f32]]) {
+        // A NaN would stay in the smoothed power (every bin gated for good) and in a learned profile.
+        channels.iter_mut().flat_map(|c| c.iter_mut()).for_each(|v| *v = finite_or_zero(*v));
         self.runner.process(channels, &mut self.noise, &self.params);
     }
 }

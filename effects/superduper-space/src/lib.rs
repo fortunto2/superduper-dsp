@@ -36,6 +36,7 @@ use std::sync::atomic::Ordering;
 use superduper_dsp_sdk::clap_helpers::ParamDef;
 use superduper_dsp_sdk::{build_date, build_num, plugin_display_name, version_string};
 use superduper_synth_core::dsp_blocks::SmoothedParam;
+use superduper_synth_core::formant_fx::finite_or_zero;
 
 use dsp::{Layout, MAX_OUT};
 
@@ -221,8 +222,8 @@ impl<'a> PluginAudioProcessor<'a> {
             let lvl = self.level.step(p.level, sr);
             let lfe = self.lfe.step(p.lfe, sr);
             // air: one pole, state per input channel
-            self.air[0] += (1.0 - self.air_coef) * (self.in_l[i] - self.air[0]);
-            self.air[1] += (1.0 - self.air_coef) * (self.in_r[i] - self.air[1]);
+            self.air[0] += (1.0 - self.air_coef) * (finite_or_zero(self.in_l[i]) - self.air[0]);
+            self.air[1] += (1.0 - self.air_coef) * (finite_or_zero(self.in_r[i]) - self.air[1]);
             let (xl, xr) = (self.air[0] * lvl, self.air[1] * lvl);
             mix.fill(0.0);
             for c in 0..active {

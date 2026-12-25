@@ -38,6 +38,8 @@ use crate::dsp_blocks::tanh_drive;
 use crate::formant::Formant;
 use crate::formant_track::FormantTracker;
 use crate::kubyz::trajectory::MouthShape;
+/// Re-exported so the effect crates, which see only synth-core, share the one input guard.
+pub use superduper_dsp_core::finite_or_zero;
 
 /// Articulation source.
 pub const MODE_MANUAL: u32 = 0;
@@ -249,15 +251,15 @@ impl FormantFx {
         const GAINS: [f32; 3] = [1.0, 1.0, 1.0];
 
         for i in 0..n {
-            let dry_l = read_l[i];
-            let dry_r = if i < read_r.len() { read_r[i] } else { dry_l };
+            let dry_l = finite_or_zero(read_l[i]);
+            let dry_r = if i < read_r.len() { finite_or_zero(read_r[i]) } else { dry_l };
 
             // ---- Tracker (Follow mode only — don't burn FFTs otherwise) ----
             if p.mode == MODE_FOLLOW {
                 let key = if i < sc_l.len() && i < sc_r.len() {
-                    (sc_l[i] + sc_r[i]) * 0.5
+                    (finite_or_zero(sc_l[i]) + finite_or_zero(sc_r[i])) * 0.5
                 } else if i < sc_l.len() {
-                    sc_l[i]
+                    finite_or_zero(sc_l[i])
                 } else {
                     0.0
                 };

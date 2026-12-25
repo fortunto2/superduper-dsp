@@ -17,6 +17,7 @@ use crate::dsp_blocks::LatencyDelay;
 use crate::psola::PitchParams;
 use crate::spectral::{smooth_proportional, StftProcessor};
 use realfft::num_complex::Complex;
+use superduper_dsp_core::finite_or_zero;
 
 /// FFT window. 2048 @ 48 kHz = 23 Hz/bin — enough resolution for bass in a mix.
 pub const N: usize = 2048;
@@ -378,8 +379,8 @@ impl PhaseVocoder {
         let (expct, freq_per_bin, osamp) = (*expct, *freq_per_bin, *osamp);
 
         for i in 0..n {
-            let xl = in_l[i];
-            let xr = *in_r.get(i).unwrap_or(&xl);
+            let xl = finite_or_zero(in_l[i]);
+            let xr = finite_or_zero(*in_r.get(i).unwrap_or(&xl));
 
             let mut wet_l = stft[0].process_sample(&[xl], |ana, syn| {
                 pitch_frame(ana[0], syn, &mut st[0], sc, alpha, beta, expct, freq_per_bin, osamp)

@@ -33,6 +33,7 @@ use crate::dsp_blocks::Biquad;
 use realfft::num_complex::Complex;
 use realfft::{RealFftPlanner, RealToComplex};
 use std::sync::Arc;
+use superduper_dsp_core::finite_or_zero;
 
 /// Weights exported from the reference ONNX (`swiftf0-coreml/cnn.onnx`),
 /// flat little-endian f32 in a fixed order — see `OFFSETS`.
@@ -191,7 +192,7 @@ impl SwiftF0Tracker {
     /// resampled audio).
     #[inline]
     pub fn push(&mut self, x: f32) -> bool {
-        let mut xf = x;
+        let mut xf = finite_or_zero(x);
         if self.use_lp {
             xf = self.lp2.process(self.lp1.process(xf));
         }

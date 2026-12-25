@@ -219,7 +219,33 @@ fn write_with_backup(file: &Path, text: &str) -> std::io::Result<()> {
         fs::set_permissions(&tmp, old.permissions())?;
     }
     fs::write(&tmp, text)?;
+    replace(&tmp, file)
+}
+
+#[cfg(unix)]
+fn replace(tmp: &Path, file: &Path) -> std::io::Result<()> {
     fs::rename(tmp, file)
+}
+/// A plain rename would drop the old file's access list; ReplaceFileW carries it over.
+#[cfg(windows)]
+fn replace(tmp: &Path, file: &Path) -> std::io::Result<()> {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::{null, null_mut};
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn ReplaceFileW(to: *const u16, from: *const u16, backup: *const u16, flags: u32, a: *mut c_void, b: *mut c_void) -> i32;
+    }
+    if !file.exists() {
+        return fs::rename(tmp, file);
+    }
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (to, from) = (wide(file), wide(tmp));
+    // SAFETY: both strings end in NUL and outlive the call; every other pointer may be null.
+    match unsafe { ReplaceFileW(to.as_ptr(), from.as_ptr(), null(), 0, null_mut(), null_mut()) } {
+        0 => Err(std::io::Error::last_os_error()),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(unix)]

@@ -309,7 +309,7 @@ impl<'a> clack_plugin::plugin::PluginMainThread<'a, PluginShared> for PluginMain
     /// Also where a kit asked for by param events lands before an offline
     /// render's first block (sdsp-chain calls this after its setup block).
     fn on_main_thread(&mut self) {
-        if pads::needs_load(&self.shared.inner) { pads::loader_step(&self.shared.inner); }
+        pads::finish_loading(&self.shared.inner);
     }
 }
 
@@ -350,20 +350,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         shared.scope.set_sample_rate(audio_config.sample_rate as f32);
         init_logging();
         slog!("activate sr={}", audio_config.sample_rate);
-        shared.pads.activated.store(true, Ordering::Relaxed);
-        // A re-activation starts with empty pads: ask for every loaded
-        // sample again (the decode is cheap, one-shots are small).
-        for pad in 0..pads::PADS {
-            if shared.pads.pending[pad].lock().is_none() {
-                if let Some(p) = shared.pads.loaded_path[pad].lock().take() {
-                    *shared.pads.requested_path[pad].lock() = Some(p);
-                }
-            }
-        }
-        // An offline render (sdsp-chain, a DAW's render) starts processing
-        // right after activate: the 20 ms loader would miss it and the kit
-        // would play its synth voices. Load what the params ask for now.
-        if pads::needs_load(&shared.inner) { pads::loader_step(&shared.inner); }
+        pads::prepare_activation(&shared.inner);
         Ok(Self {
             shared,
             host,
@@ -859,7 +846,7 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
                     let names: Vec<String> = if pid == P_KIT_PACK {
                         // A host may ask before the loader's first scan
                         // (sdsp-chain resolves "kshmr" right after instantiate).
-                        if !self.shared.pads.scanned.load(Ordering::Relaxed) { pads::rescan(&self.shared.inner); }
+                        pads::ensure_scanned(&self.shared.inner);
                         pads::packs(&self.shared.inner)
                     } else {
                         pads::kit_files(&pads::kits_dir()).iter().filter_map(|f| f.file_stem().map(|s| s.to_string_lossy().into_owned())).collect()
@@ -914,7 +901,11 @@ impl PluginStateImpl for PluginMainThread<'_> {
             bypass: self.shared.bypass.load(Ordering::Relaxed),
             active_preset: self.shared.active_preset.load(Ordering::Relaxed),
             pad_samples: (0..pads::PADS)
-                .map(|i| pads.requested_path[i].lock().clone().or_else(|| pads.loaded_path[i].lock().clone()))
+                .map(|i| {
+                    // One lock at a time: a scan takes these two in the other order.
+                    let asked = pads.requested_path[i].lock().clone();
+                    asked.or_else(|| pads.loaded_path[i].lock().clone())
+                })
                 .collect(),
         };
         serde_json::to_writer(output, &state).map_err(|_| PluginError::Message("state JSON write error"))

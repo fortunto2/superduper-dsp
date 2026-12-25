@@ -11,7 +11,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use superduper_sampler::{maybe_load_pending_sample, refresh_library, PluginShared, P_SAMPLE};
+use superduper_sampler::{bank::PackedSample, maybe_load_pending_sample, pick_sample, refresh_library, PluginShared, P_SAMPLE};
 
 /// Write a minimal 16-bit PCM mono WAV (a short sine) the sampler can decode.
 fn write_tone_wav(path: &Path, hz: f32, secs: f32, sr: u32) {
@@ -87,5 +87,92 @@ fn headless_param_change_loads_the_sample() {
         "out-of-range index should clamp to the only sample (0)"
     );
 
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn unreadable_wav_is_read_again_only_when_the_slot_or_the_file_changes() {
+    let root = unique_tmp().with_extension("unreadable");
+    let pack = root.join("testpack");
+    std::fs::create_dir_all(&pack).unwrap();
+    let (bad, good) = (pack.join("a_bad.wav"), pack.join("b_good.wav"));
+    write_tone_wav(&good, 220.0, 0.1, 44_100);
+    let tone = std::fs::read(&good).unwrap();
+    // A file of the same length, so only its time can tell it changed. The
+    // tone goes in behind the loader's back: a second read would load it.
+    let t0 = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let write_at = |bytes: &[u8], secs: u64| {
+        std::fs::write(&bad, bytes).unwrap();
+        let f = std::fs::File::options().write(true).open(&bad).unwrap();
+        f.set_modified(t0 + std::time::Duration::from_secs(secs)).unwrap();
+    };
+    let junk = vec![0u8; tone.len()];
+    write_at(&junk, 0);
+
+    let shared = PluginShared::new();
+    *shared.inner.sample_roots.lock() = vec![root.clone()];
+    assert_eq!(refresh_library(&shared.inner), 2);
+    let step = |slot: f32| {
+        shared.inner.params[P_SAMPLE].store(slot, Ordering::Relaxed);
+        maybe_load_pending_sample(&shared.inner);
+        shared.inner.current_index.load(Ordering::Relaxed)
+    };
+
+    assert_eq!(step(0.0), -1, "junk does not load");
+    write_at(&tone, 0);
+    assert_eq!(step(0.0), -1, "the unreadable file was read again on the next tick");
+    write_at(&tone, 5);
+    assert_eq!(step(0.0), 0, "a changed file is tried again");
+
+    // The slot moving away and back is a new try too.
+    write_at(&junk, 10);
+    assert_eq!(step(1.0), 1);
+    assert_eq!(step(0.0), 1, "junk does not load");
+    write_at(&tone, 10);
+    assert_eq!(step(0.0), 1);
+    assert_eq!(step(1.0), 1);
+    assert_eq!(step(0.0), 0, "a slot picked again is tried again");
+
+    // So is one left for another sample that loaded in between.
+    write_at(&junk, 15);
+    assert_eq!(step(1.0), 1);
+    assert_eq!(step(0.0), 1, "junk does not load");
+    write_at(&tone, 15);
+    pick_sample(&shared.inner, 1).unwrap();
+    assert_eq!(step(0.0), 0, "the old failure outlived a load that worked");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The loader thread is still decoding the previous slot when activate() loads
+/// the current one: it must not swap its late sample in afterwards. A named
+/// pipe is the slow file, it decodes when the test feeds it.
+#[cfg(unix)]
+#[test]
+fn a_late_load_does_not_replace_the_current_sample() {
+    let root = unique_tmp().with_extension("late");
+    std::fs::create_dir_all(&root).unwrap();
+    let (slow, good) = (root.join("a_slow.wav"), root.join("b_good.wav"));
+    write_tone_wav(&good, 220.0, 0.1, 44_100);
+    assert!(std::process::Command::new("mkfifo").arg(&slow).status().unwrap().success());
+
+    let shared = PluginShared::new().shared_handle();
+    *shared.library.lock() = [&slow, &good].map(|p| PackedSample { pack: "p".into(), path: p.clone() }).to_vec();
+    shared.params[P_SAMPLE].store(0.0, Ordering::Relaxed);
+    let s = shared.clone();
+    let loader = std::thread::spawn(move || maybe_load_pending_sample(&s));
+    // Opening the write end returns once the loader has the pipe open.
+    let mut feed = std::fs::File::options().write(true).open(&slow).unwrap();
+
+    shared.params[P_SAMPLE].store(1.0, Ordering::Relaxed);
+    let s = shared.clone();
+    let activate = std::thread::spawn(move || maybe_load_pending_sample(&s));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    feed.write_all(&std::fs::read(&good).unwrap()).unwrap();
+    drop(feed);
+    loader.join().unwrap();
+    activate.join().unwrap();
+
+    assert_eq!(shared.active_sample.lock().source_path, good, "the late load of the old slot won");
+    assert_eq!(shared.current_index.load(Ordering::Relaxed), 1);
     let _ = std::fs::remove_dir_all(&root);
 }

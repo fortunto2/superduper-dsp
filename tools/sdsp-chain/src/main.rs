@@ -548,7 +548,7 @@ fn render_instrument(
     let told = |d: &ParamDef, blk: usize| if is_pack(d) { (blk + 1).min(n_blocks.saturating_sub(1)) } else { blk };
     let curves = |blk: usize| motion.curves.iter().map(move |(d, points)| (d.id, value(d, points, told(d, blk))));
     // The pack that plays in a block.
-    let pack = |blk: usize| motion.curves.iter().find(|(d, _)| is_pack(d)).map(|(d, points)| value(d, points, blk).round());
+    let pack = |blk: usize| motion.curves.iter().find(|(d, _)| is_pack(d)).map(|(d, points)| piano::index(value(d, points, blk)));
 
     // The preset first, so explicit params win.
     recall_preset(&mut plugin, id, motion, motion.index(0.0))?;
@@ -1128,6 +1128,9 @@ fn automation(label: &str, table: &toml::Table,
     let mut auto = AutoSet::new();
     for (key, val) in table.iter() {
         let id = resolve(key)?;
+        if auto.iter().any(|curve| curve.0 == id) {
+            return Err(format!("{label}.automate.{key}: this parameter already has a curve (names ignore case)"));
+        }
         let list = val
             .as_array()
             .ok_or_else(|| format!("{}.automate.{key}: expected [[seconds, value], …]", label))?;

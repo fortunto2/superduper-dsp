@@ -24,6 +24,12 @@ pub(crate) fn packs() -> Vec<&'static str> {
         .collect()
 }
 
+/// The pack a value of `Instrument` means. The plugin keeps it as f32, where
+/// 0.49999999 is already 0.5.
+pub(crate) fn index(value: f64) -> f64 {
+    f64::from((value as f32).round())
+}
+
 /// Ask a new Piano for the pack the config names, if it names one, and check every
 /// pack the render plays (`played`: one index per block). As a parameter index 0
 /// says nothing: it is the default, and a new Piano opens on Salamander wherever
@@ -33,7 +39,7 @@ pub(crate) fn packs() -> Vec<&'static str> {
 /// until the plugin has it saves the second decode.
 pub(crate) fn open(plugin: &mut Plugin, opening: &ParamSet, played: impl Iterator<Item = f64>) -> Result<Instrument, String> {
     let library = scan_packs(&root());
-    let named = opening.iter().rev().find(|p| p.0 == INSTRUMENT).map(|p| p.1.round());
+    let named = opening.iter().rev().find(|p| p.0 == INSTRUMENT).map(|p| index(p.1));
     let Some(first) = named.or_else(|| superduper_piano::preferred_default(&library).map(|i| i as f64)) else {
         return Err(format!("piano: no SFZ pack under {}, so it would render silence", root().display()));
     };

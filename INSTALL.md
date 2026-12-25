@@ -137,6 +137,7 @@ put() {
   mkdir -p "$2"
   find . -maxdepth 1 -name "SuperDuper*.$1" | while read -r b; do
     b="$2/${b#./}"
+    rm -rf "$b.new"
     mv "${b##*/}" "$b.new" && rm -rf "$b" && mv "$b.new" "$b"
   done
 }

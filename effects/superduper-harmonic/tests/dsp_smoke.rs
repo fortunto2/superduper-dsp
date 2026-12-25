@@ -139,3 +139,26 @@ fn mono_and_empty_out_r_is_safe() {
     assert!(out_l.iter().all(|v| v.is_finite()));
     assert!(rms(&out_l[3000..]) > 1e-4);
 }
+
+/// A NaN kept in the envelopes reads as silence, so the comb would switch off for good while the
+/// audio plays on uncleaned: the depth has to come back, not only the sound.
+#[test]
+fn one_non_finite_sample_does_not_switch_the_comb_off() {
+    let n = 48_000usize;
+    let clean = drone(n, 90.0, 0.05);
+    let p = HarmonicParams::default();
+    let mut c = HarmonicCleaner::new(SR);
+    let level = rms(&run(&mut c, &clean, &p)[n / 2..]);
+    let depth = c.reduction();
+    assert!(depth > 0.1, "the clean run does not comb: {depth}");
+    for bad in [f32::NAN, f32::INFINITY] {
+        let mut x = clean.clone();
+        x[n / 4] = bad;
+        let mut c = HarmonicCleaner::new(SR);
+        let out = run(&mut c, &x, &p);
+        assert!((c.reduction() - depth).abs() < 0.05, "after {bad}: depth {}, clean run {depth}", c.reduction());
+        assert!(out.iter().all(|v| v.is_finite()), "{bad} reached the output");
+        let after = rms(&out[n / 2..]);
+        assert!((after / level - 1.0).abs() < 0.05, "after {bad}: rms {after}, clean run {level}");
+    }
+}

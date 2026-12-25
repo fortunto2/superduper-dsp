@@ -60,6 +60,7 @@
 use superduper_synth_core::dsp_blocks::{
     median_small, DelayLine, EnvelopeDetector, SlewLimiter2Pole, SmoothedParam,
 };
+use superduper_synth_core::formant_fx::finite_or_zero;
 use superduper_synth_core::pitch::YinPitchTracker;
 
 /// Fewest / most period taps in the average. `K_MIN = 2` is the gentlest comb
@@ -262,8 +263,8 @@ impl HarmonicCleaner {
         let mut red_acc = 0.0f32;
 
         for i in 0..n {
-            let xl = in_l[i];
-            let xr = *in_r.get(i).unwrap_or(&xl);
+            let xl = finite_or_zero(in_l[i]);
+            let xr = finite_or_zero(*in_r.get(i).unwrap_or(&xl));
             let m = (xl + xr) * 0.5;
 
             // ---- Pitch → glided period ------------------------------------

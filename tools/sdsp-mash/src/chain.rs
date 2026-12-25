@@ -83,7 +83,7 @@ macro_rules! impl_stage {
             // and sizes its delay lines (LinEq rendered flat without this).
             let mut init_events = EventBuffer::new();
             for (key, val) in params_cfg.iter() {
-                if let (Ok(id), Some(v)) = (key.parse::<u32>(), val.as_float()) {
+                if let (Ok(id), Some(v)) = (key.parse::<u32>(), val.as_float().or_else(|| val.as_integer().map(|i| i as f64))) {
                     let ev = ParamValueEvent::new(
                         0,
                         ClapId::new(id),
@@ -230,10 +230,12 @@ mod tests {
     fn a_master_stage_plays_its_settings() {
         let tone: Vec<f32> = (0..48_128).map(|i| 0.5 * (i as f32 * 1000.0 * std::f32::consts::TAU / 48_000.0).sin()).collect();
         let output = superduper_lineq::PARAMS.iter().find(|d| d.name == b"Output").unwrap().id;
-        let stage = MasterStage { plugin: "lineq".into(), params: toml::from_str(&format!("{output} = -12.0")).unwrap() };
-        let (l, _) = run_master(&[stage], tone.clone(), tone.clone(), 48_000, &mut |_, _, _| {});
-        let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
-        let moved = 20.0 * (rms(&l[12_000..36_000]) / rms(&tone[12_000..36_000])).log10();
-        assert!((moved + 12.0).abs() < 0.3, "Output -12 moved the tone {moved:.2} dB");
+        for written in ["-12.0", "-12"] {
+            let stage = MasterStage { plugin: "lineq".into(), params: toml::from_str(&format!("{output} = {written}")).unwrap() };
+            let (l, _) = run_master(&[stage], tone.clone(), tone.clone(), 48_000, &mut |_, _, _| {});
+            let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+            let moved = 20.0 * (rms(&l[12_000..36_000]) / rms(&tone[12_000..36_000])).log10();
+            assert!((moved + 12.0).abs() < 0.3, "Output {written} moved the tone {moved:.2} dB");
+        }
     }
 }

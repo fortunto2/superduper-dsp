@@ -166,6 +166,9 @@ pub const P_PRESET: usize = 21;
 
 pub type SharedParams = std::sync::Arc<SharedParamsInner>;
 
+/// Modification time and length; `None` = no such file.
+type FileStamp = Option<(std::time::SystemTime, u64)>;
+
 pub struct SharedParamsInner {
     pub params: [AtomicF32; PARAMS.len()],
     pub bypass: AtomicBool,
@@ -194,6 +197,12 @@ pub struct SharedParamsInner {
     pub sample_roots: Mutex<Vec<PathBuf>>,
     /// Currently-loaded library index. -1 = no sample yet.
     pub current_index: std::sync::atomic::AtomicI32,
+    /// Held for a whole load, so the loader thread, activate() and the GUI never
+    /// swap samples past each other. Never taken by the audio thread.
+    pub load_lock: Mutex<()>,
+    /// The last file that would not decode, as it was then: not read again
+    /// until the slot or the file changes.
+    failed: Mutex<Option<(PathBuf, FileStamp)>>,
     /// Plugin sample rate, captured at activate() so the GUI can show
     /// it in the status line.
     pub host_sr: AtomicF32,
@@ -223,6 +232,8 @@ impl PluginShared {
                 library: Mutex::new(Vec::new()),
                 sample_roots: Mutex::new(bank::load_folders_config()),
                 current_index: std::sync::atomic::AtomicI32::new(-1),
+                load_lock: Mutex::new(()),
+                failed: Mutex::new(None),
                 host_sr: AtomicF32::new(48000.0),
                 audition_request: std::sync::atomic::AtomicI32::new(-1),
             }),
@@ -262,14 +273,15 @@ pub fn apply_preset(shared: &SharedParamsInner, preset_idx: usize) {
 /// and point the `Sample` param at it. Called by the GUI when the user
 /// clicks a dropdown entry.
 pub fn pick_sample(shared: &SharedParamsInner, idx: usize) -> Result<String, String> {
+    let _serial = shared.load_lock.lock();
     let label = load_sample_index(shared, idx)?;
     shared.params[P_SAMPLE].store(idx as f32, Ordering::Relaxed);
     shared.dirty_params[P_SAMPLE].store(true, Ordering::Relaxed);
     Ok(label)
 }
 
-/// Decode library entry `idx` and make it the active sample. The `Sample`
-/// param is left alone: when the host set it, writing a clamped index back
+/// Decode library entry `idx` and make it the active sample; the caller holds
+/// `load_lock`. The `Sample` param is left alone: when the host set it, writing a clamped index back
 /// made the value depend on which path (flush or process) delivered it —
 /// clap-validator param-set-events, flaky with the library size (2026-10-21).
 fn load_sample_index(shared: &SharedParamsInner, idx: usize) -> Result<String, String> {
@@ -303,21 +315,28 @@ pub fn maybe_load_pending_sample(shared: &SharedParamsInner) {
     let freed = std::mem::take(&mut *shared.retired.lock());
     drop(freed);
     shared.retired.lock().reserve(RETIRE_CAPACITY);
+    let _serial = shared.load_lock.lock();
     let want = shared.params[P_SAMPLE].load(Ordering::Relaxed).round() as i32;
-    if want < 0 {
-        return;
-    }
-    let lib_len = shared.library.lock().len();
-    if lib_len == 0 {
-        return;
-    }
-    let idx = (want as usize).min(lib_len - 1);
+    if want < 0 { return; }
+    let (idx, path) = {
+        let lib = shared.library.lock();
+        let Some(last) = lib.len().checked_sub(1) else { return };
+        let idx = (want as usize).min(last);
+        (idx, lib[idx].path.clone())
+    };
     if idx as i32 == shared.current_index.load(Ordering::Relaxed) {
+        *shared.failed.lock() = None;
         return;
     }
+    let stamp = std::fs::metadata(&path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    let attempt = Some((path, stamp));
+    if *shared.failed.lock() == attempt { return; }
     match load_sample_index(shared, idx) {
         Ok(name) => slog!("headless sample load: idx {} -> {}", idx, name),
-        Err(e) => slog!("headless sample load idx {} failed: {}", idx, e),
+        Err(e) => {
+            slog!("headless sample load idx {} failed: {}", idx, e);
+            *shared.failed.lock() = attempt;
+        }
     }
 }
 
@@ -486,7 +505,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         }
 
         let bypassed = self.shared.bypass.load(Ordering::Relaxed);
-        let sr = self.sample_rate;
 
         // GUI audition — fire one NoteOn for whichever key the GUI
         // requested (waveform click or Play button), then schedule a
@@ -510,27 +528,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         }
 
         // Audio render.
-        let load = |i: usize| self.shared.params[i].load(Ordering::Relaxed);
-        let params = VoiceParams {
-            host_sr: sr,
-            root_key: load(P_ROOT),
-            tune_st: load(P_TUNE),
-            fine_cents: load(P_FINE),
-            loop_on: load(P_LOOP) >= 0.5,
-            loop_start_frac: load(P_LOOP_START),
-            loop_end_frac: load(P_LOOP_END),
-            trim_start_frac: load(P_TRIM_START),
-            trim_end_frac: load(P_TRIM_END),
-            env: AdsrParams::adsr(sr, load(P_ATTACK), load(P_DECAY), load(P_SUSTAIN), load(P_RELEASE)),
-            output_lin: 10f32.powf(load(P_OUTPUT) / 20.0),
-            reverse: load(P_REVERSE) >= 0.5,
-            filter_mode: filter_mode_from_param(load(P_FILTER_TYPE)),
-            cutoff_hz: cutoff_units_to_hz(load(P_CUTOFF)),
-            resonance: load(P_RESO),
-            env_to_cutoff_st: load(P_ENV_CUTOFF),
-            vel_to_amp: load(P_VEL_AMP),
-            vel_to_cutoff_st: load(P_VEL_CUTOFF),
-        };
+        let params = self.voice_params();
 
         // Pick up a new active sample without ever blocking on the lock.
         if let Some(g) = self.shared.active_sample.try_lock() {
@@ -591,12 +589,9 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 }
 
 impl<'a> PluginAudioProcessor<'a> {
-    fn trigger(&mut self, key: u8, velocity: f32, note_id: i32) {
-        self.next_age = self.next_age.wrapping_add(1);
-        let stamp = self.next_age;
-        // Find an idle voice or steal the oldest.
+    fn voice_params(&self) -> VoiceParams {
         let load = |i: usize| self.shared.params[i].load(Ordering::Relaxed);
-        let params = VoiceParams {
+        VoiceParams {
             host_sr: self.sample_rate,
             root_key: load(P_ROOT),
             tune_st: load(P_TUNE),
@@ -615,7 +610,14 @@ impl<'a> PluginAudioProcessor<'a> {
             env_to_cutoff_st: load(P_ENV_CUTOFF),
             vel_to_amp: load(P_VEL_AMP),
             vel_to_cutoff_st: load(P_VEL_CUTOFF),
-        };
+        }
+    }
+
+    fn trigger(&mut self, key: u8, velocity: f32, note_id: i32) {
+        self.next_age = self.next_age.wrapping_add(1);
+        let stamp = self.next_age;
+        // Find an idle voice or steal the oldest.
+        let params = self.voice_params();
         let note = PendingNote { key, velocity, note_id, age_stamp: stamp, sample: Arc::clone(&self.current) };
         let slot_idx = pick_steal_slot(&self.voices);
         let fade = (self.sample_rate * voice::STEAL_FADE_SECONDS) as u32;

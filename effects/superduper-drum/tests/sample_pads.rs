@@ -196,6 +196,47 @@ fn agent_builds_a_kit_with_params_only() {
     assert_eq!(shared.params[P_SRC0].load(Ordering::Relaxed), 1.0, "a new dice value does rebuild");
 }
 
+/// The loader thread is inside a slow decode when the main thread needs the
+/// kit: whichever door it comes through, it may only return once every pad has
+/// its sample. A named pipe is the slow file, it decodes when the test feeds it.
+#[cfg(unix)]
+#[test]
+fn main_thread_waits_for_a_load_already_running() {
+    use superduper_drum::P_KIT_PACK;
+    let _serial = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("SUPERDUPER_DRUM_ROOT", fixture());
+    let wav = std::fs::read(fixture().join("Fixture Kit").join("Kick_A.wav")).expect("read");
+    let doors: [(&str, fn(&superduper_drum::SharedParamsInner)); 3] =
+        [("loader_step", pads::loader_step), ("on_main_thread", pads::finish_loading), ("activate", pads::prepare_activation)];
+    for (name, door) in doors {
+        let pipe = std::env::temp_dir().join(format!("sdsp-drum-slow-{}-{name}.wav", std::process::id()));
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().expect("mkfifo").success());
+        let shared = superduper_drum::PluginShared::new().shared_handle();
+        shared.pads.activated.store(true, Ordering::Relaxed);
+        shared.params[P_KIT_PACK].store(1.0, Ordering::Relaxed);
+        *shared.pads.requested_path[0].lock() = Some(pipe.clone());
+
+        let s = shared.clone();
+        let loader = std::thread::spawn(move || pads::loader_step(&s));
+        let t0 = std::time::Instant::now();
+        while shared.pads.requested_path[0].lock().is_some() {
+            assert!(t0.elapsed().as_secs() < 20, "the loader never took the request");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let s = shared.clone();
+        let main = std::thread::spawn(move || {
+            door(&s);
+            // Kick, closed hat and open hat: what the fixture pack has.
+            [0, 2, 3].map(|pad| s.pads.pending[pad].lock().is_some())
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let _ = std::fs::write(&pipe, &wav);
+        let loaded = main.join().expect("main");
+        loader.join().expect("loader");
+        let _ = std::fs::remove_file(&pipe);
+        assert_eq!(loaded, [true; 3], "{name} returned before the running load was done");
+    }
+}
 
 #[test]
 fn nothing_sounds_before_a_note() {

@@ -48,6 +48,11 @@ pub struct PadBank {
     pub lists: Mutex<[Vec<usize>; PADS]>,
     pub scanned: AtomicBool,
     pub activated: AtomicBool,
+    /// Held for a whole loader pass or scan. A pass claims a pad or a kit
+    /// before its samples are decoded, so only the holder of this lock may
+    /// tell whether the pads are complete. Taken before every other lock here,
+    /// never by the audio thread.
+    pub load_lock: Mutex<()>,
     pub status: Mutex<String>,
     /// Pad-list index currently loaded (−1 none).
     pub loaded_idx: [AtomicI32; PADS],
@@ -77,6 +82,7 @@ impl Default for PadBank {
             lists: Mutex::new(Default::default()),
             scanned: AtomicBool::new(false),
             activated: AtomicBool::new(false),
+            load_lock: Mutex::new(()),
             status: Mutex::new(String::new()),
             loaded_idx: std::array::from_fn(|_| AtomicI32::new(-1)),
             loaded_path: std::array::from_fn(|_| Mutex::new(None)),
@@ -102,7 +108,20 @@ fn roots() -> Vec<PathBuf> {
     }
 }
 
+/// Scan the sample folders again. Waits for a running loader pass.
 pub fn rescan(shared: &SharedParamsInner) {
+    let _serial = shared.pads.load_lock.lock();
+    scan(shared);
+}
+
+/// Scan the sample folders unless that is done (or being done) already.
+pub fn ensure_scanned(shared: &SharedParamsInner) {
+    let _serial = shared.pads.load_lock.lock();
+    if !shared.pads.scanned.load(Ordering::Relaxed) { scan(shared); }
+}
+
+/// The scan itself; the caller holds `load_lock`.
+fn scan(shared: &SharedParamsInner) {
     let t0 = std::time::Instant::now();
     *shared.pads.status.lock() = "scanning sample folders…".into();
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
@@ -136,11 +155,19 @@ pub fn pad_len(shared: &SharedParamsInner, pad: usize) -> usize {
     shared.pads.lists.lock().get(pad).map_or(0, Vec::len)
 }
 
-/// One loader pass. Blocking; loader thread (and tests).
+/// One loader pass. Blocking; loader thread and main thread. Waits for a pass
+/// already running, so every pad asked for before the call is loaded (or has
+/// failed) when it returns.
 pub fn loader_step(shared: &SharedParamsInner) {
     shared.pads.retired.lock().retain(|a| Arc::strong_count(a) > 1);
     if !shared.pads.activated.load(Ordering::Relaxed) { return; }
-    if !shared.pads.scanned.load(Ordering::Relaxed) { rescan(shared); }
+    let _serial = shared.pads.load_lock.lock();
+    load_wanted(shared);
+}
+
+/// The pass itself; the caller holds `load_lock`.
+fn load_wanted(shared: &SharedParamsInner) {
+    if !shared.pads.scanned.load(Ordering::Relaxed) { scan(shared); }
     apply_kit_params(shared);
     // About once a second (loader ticks every 20 ms), and on the very first pass.
     if shared.pads.key_tick.fetch_add(1, Ordering::Relaxed) % 50 == 0 { refresh_song_key(shared); }
@@ -205,21 +232,40 @@ pub fn mark_kit_applied(shared: &SharedParamsInner) {
     for i in 0..3 { shared.pads.applied_kit[i].store(kit_param(shared, i), Ordering::Relaxed); }
 }
 
-/// True when the params ask for samples the pads do not hold yet: a kit
-/// request not acted on, a pad on Sample/Layer, or a path to reload.
-/// `activate()` then runs one loader pass itself (main thread).
-pub fn needs_load(shared: &SharedParamsInner) -> bool {
-    let kit = (0..3).any(|i| {
-        let now = kit_param(shared, i);
-        now != shared.pads.applied_kit[i].load(Ordering::Relaxed) && (i == 1 || now > 0)
-    });
-    let pads = (0..PADS).any(|pad| {
-        shared.pads.requested_path[pad].lock().is_some()
-            || (shared.params[P_SRC0 + pad].load(Ordering::Relaxed).round() as u8 != src::SYNTH
-                && shared.pads.pending[pad].lock().is_none()
-                && shared.pads.loaded_idx[pad].load(Ordering::Relaxed) < 0)
-    });
-    kit || pads
+/// True when this kit has to do with samples at all: a kit param, a pad on
+/// Sample/Layer, a path to load or one on a pad. Says nothing about how far
+/// the loader got: that is known only under `load_lock`.
+fn wants_samples(shared: &SharedParamsInner) -> bool {
+    kit_param(shared, 0) > 0 || kit_param(shared, 2) > 0 || (0..PADS).any(|pad| {
+        shared.params[P_SRC0 + pad].load(Ordering::Relaxed).round() as u8 != src::SYNTH
+            || shared.pads.requested_path[pad].lock().is_some()
+            || shared.pads.loaded_path[pad].lock().is_some()
+    })
+}
+
+/// Main thread: return once every sample the params ask for is on its pad.
+/// A kit on its synth voices returns at once and waits for no folder scan.
+pub fn finish_loading(shared: &SharedParamsInner) {
+    if wants_samples(shared) { loader_step(shared); }
+}
+
+/// Main-thread half of `activate()`. An offline render (sdsp-chain, a DAW's
+/// render) starts processing right after it, so the samples load here instead
+/// of on the loader's next 20 ms tick, where the kit would play synth voices.
+pub fn prepare_activation(shared: &SharedParamsInner) {
+    let wanted = wants_samples(shared);
+    let _serial = wanted.then(|| shared.pads.load_lock.lock());
+    shared.pads.activated.store(true, Ordering::Relaxed);
+    // A re-activation starts with empty pads: ask for every loaded sample
+    // again (the decode is cheap, one-shots are small).
+    for pad in 0..PADS {
+        if shared.pads.pending[pad].lock().is_none() {
+            if let Some(p) = shared.pads.loaded_path[pad].lock().take() {
+                *shared.pads.requested_path[pad].lock() = Some(p);
+            }
+        }
+    }
+    if wanted { load_wanted(shared); }
 }
 
 /// Act on Kit Pack / Kit Dice / Kit File when they changed. Loader thread.

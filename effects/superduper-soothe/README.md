@@ -10,10 +10,13 @@ FFT.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Effect (audio-in → audio-out) |
 | Stereo | yes (mid-summed envelope, per-channel cuts) |
 | Sidechain | Bus key only, no audio sidechain port |
 | Latency | 0 samples |
+
+To hear what the de-esser removes, use Ess Listen in [Vocal](../superduper-vocal/README.md).
 
 ## What it does
 

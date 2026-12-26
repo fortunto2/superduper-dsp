@@ -2,15 +2,18 @@
 
 ![SuperDuper Kubyz](../../docs/screenshots/kubyz.png)
 
-Jaw harp / khomus. 16-harmonic additive engine shaped
-by a formant filter with 1–6 bands, driven by an interactive IPA vowel pad
-with animated mouth trajectory.
+SuperDuper Kubyz lets you play a jaw harp from a MIDI keyboard and move between vowels as the note rings.
+The khomus uses a 16-harmonic additive engine, a formant filter with 1–6 bands
+and an interactive IPA vowel pad with an animated mouth trajectory.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Instrument (MIDI-in → audio-out) |
 | Stereo | yes (mouth trajectory pans) |
 | Latency | 0 samples |
+
+To shape vowels on a recorded instrument, use [Formant](../superduper-formant/README.md).
 
 ## Engine
 

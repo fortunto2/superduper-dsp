@@ -2,12 +2,17 @@
 
 ![SuperDuper Morph](../../docs/screenshots/morph.png)
 
-Real-time timbre morph. The main input (a voice, any monophonic line) keeps its
-performance: pitch, timing, dynamics, consonants. Its timbre moves toward a
-target as **Morph** goes 0 → 1. Spectral modelling, no neural net.
+SuperDuper Morph moves the tone of a solo line toward another sound while following the original notes and rhythm.
+Real-time spectral modelling moves the main input (a voice or other monophonic line) toward the target timbre
+while keeping the performance’s pitch, timing, dynamics and consonants, without a neural net.
 
-CLAP id `co.superduperai.morph`, AU `aufx sdMo`, latency **2048 samples**
-(42.7 ms at 48 kHz, reported to the host). ~1 % of one Apple-silicon core.
+| | |
+|---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
+| CLAP id | `co.superduperai.morph` |
+| AU id | `aufx sdMo` |
+| Latency | 2048 samples (42.7 ms at 48 kHz), reported to the host |
+| CPU | ~1% of one Apple silicon core |
 
 ## Targets (`Source`)
 
@@ -68,7 +73,7 @@ plugin_get(track, "Morph", "target")          # model, captured, live f0 + harmo
 
 ## Vocoder vs Morph
 
-SuperDuper Vocoder's Spectral mode is cross-synthesis: the voice's smoothed
+[SuperDuper Vocoder](../superduper-vocoder/README.md)'s Spectral mode is cross-synthesis: the voice's smoothed
 envelope on the carrier's fine structure, **at the carrier's pitch**. Its
 "Voice → kubyz morph" recipe automates Mix, which is a crossfade between two
 sounds. Morph is the continuous version of the same idea with the roles kept:

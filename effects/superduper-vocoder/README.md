@@ -2,22 +2,22 @@
 
 ![SuperDuper Vocoder](../../docs/screenshots/vocoder.png)
 
-A classic **multi-band channel vocoder** tuned for a robot-voice character —
-Daft Punk / Kraftwerk / talkbox, plus a full family of jaw-harp (kubyz)
-patches. Sing or talk into it and your voice drives a synthesized carrier
-through a matched analysis/synthesis filter bank; the result is the timbre of
-the carrier articulated by the words of your voice.
+SuperDuper Vocoder uses the rhythm and articulation of a voice to shape a synth or another incoming sound.
+Sing or talk into the multi-band channel vocoder’s matched analysis/synthesis filter bank to shape a synthesized carrier’s timbre
+with your words, from Daft Punk and Kraftwerk robot-voice sounds to talkbox effects and jaw-harp (kubyz) patches.
 
-Ships as CLAP and VST3 on macOS arm64, Windows x64 and Linux x64, plus AU on macOS.
 Part of the [SuperDuper DSP](../../README.md) suite.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Effect (audio-in → audio-out), MIDI note-in for carrier pitch |
 | CLAP id | `co.superduperai.vocoder` |
 | Inputs | Main stereo (modulator) + `Carrier` sidechain stereo (port 1) |
 | Latency | **2048 samples** (42.7 ms at 48 kHz) — one STFT window, reported the same in Classic and Spectral so switching Mode never re-triggers the host's delay compensation; the dry path is delayed by exactly that (pinned by `tests/latency_align.rs`) |
 | Params | 15 (see below) · 20 factory presets |
+
+To keep the pitch of the original voice, try [Morph](../superduper-morph/README.md).
 
 ---
 

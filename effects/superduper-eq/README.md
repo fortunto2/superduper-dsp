@@ -2,11 +2,13 @@
 
 ![SuperDuper EQ](../../docs/screenshots/eq.png)
 
-3-band parametric EQ — low shelf + mid peaking + high shelf + HP/LP +
-output trim. Classic RBJ biquad cookbook math.
+SuperDuper EQ shapes bass, mids and treble and can pull back the mids only when a frequency gets loud.
+The 3-band parametric EQ uses RBJ biquad cookbook math for the low shelf,
+mid peaking band, high shelf and HP/LP filters, followed by output trim.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Effect (audio-in → audio-out) |
 | Stereo | yes (independent per-channel biquads) |
 | Sidechain | no |

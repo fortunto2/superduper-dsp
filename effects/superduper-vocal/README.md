@@ -2,16 +2,19 @@
 
 ![SuperDuper Vocal](../../docs/screenshots/vocal.png)
 
-Vocal cleanup chain — de-esser + plosive killer + hum remover +
-de-clicker + body cut, with frequency-tracking sibilance detection
-and a Sub Mode for a second instance in a two-band setup.
+SuperDuper Vocal lets you reduce esses, plosives, hum and mouth clicks on a vocal track.
+The vocal cleanup chain combines a de-esser with frequency-tracking sibilance detection,
+a plosive killer, hum remover, de-clicker and body cut, with Sub Mode for a second instance in a two-band setup.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Effect (audio-in → audio-out) |
 | Stereo | yes |
 | Sidechain | yes (Ext Key input on port 1) |
 | Latency | 0 samples |
+
+For constant hiss between phrases, try Spectral mode in [Denoise](../superduper-denoise/README.md).
 
 ## What it does
 

@@ -2,16 +2,19 @@
 
 ![SuperDuper Compressor](../../docs/screenshots/compressor.png)
 
-Soft-knee feed-forward compressor with three character curves
-(Clean / Pump / Smooth), lookahead, sidechain HPF, external sidechain
-input, M/S mode, and an oversampled ceiling clipper.
+SuperDuper Compressor controls peaks on a track or turns down the bass each time the kick hits.
+The soft-knee feed-forward compressor has three character curves (Clean, Pump, Smooth),
+lookahead, a sidechain HPF, an external sidechain input, M/S mode and an oversampled ceiling clipper.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Effect (audio-in → audio-out) |
 | Stereo | yes |
 | Sidechain | yes (external port + internal SC HPF) |
 | Latency | Lookahead plus oversampled ceiling delay, reported via CLAP |
+
+To compress the bass and treble separately, use [Multiband](../superduper-multiband/README.md).
 
 ## Curves
 

@@ -2,14 +2,18 @@
 
 ![SuperDuper Chorus](../../docs/screenshots/chorus.png)
 
-Stereo chorus with one modulated delay tap per channel and eight presets.
+SuperDuper Chorus thickens a guitar or synth by blending in a copy that drifts in pitch across the stereo field.
+This stereo chorus has one modulated delay tap per channel and eight presets.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Effect (audio-in → audio-out) |
 | Stereo | yes |
 | Sidechain | no |
 | Latency | 0 samples |
+
+For separate vocal doubles with timing and pitch controls, try [Double](../superduper-double/README.md).
 
 ## Parameters
 

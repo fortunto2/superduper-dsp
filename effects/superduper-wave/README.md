@@ -2,15 +2,18 @@
 
 ![SuperDuper Wave](../../docs/screenshots/wave.png)
 
-Wavetable bass/lead synth with mouse-editable curve, multi-frame
-storage (1..16 frames), 11 wavetable transforms, smart WAV import,
-and Serum-compatible export.
+SuperDuper Wave lets you draw or import waveforms and blend between them as you play a MIDI keyboard.
+This wavetable bass/lead synth has a mouse-editable curve, multi-frame storage
+(1..16 frames), 11 wavetable transforms, smart WAV import and Serum-compatible export.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Instrument (MIDI-in → audio-out) |
 | Stereo | yes (unison detune-spread) |
 | Latency | 0 samples |
+
+To play the whole WAV file as a sample, use [Sampler](../superduper-sampler/README.md).
 
 ## Engine
 

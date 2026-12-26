@@ -2,7 +2,16 @@
 
 ![SuperDuper Pitch](../../docs/screenshots/pitch.png)
 
-A pitch and formant shifter with two engines and three modes.
+SuperDuper Pitch changes the key of a mix or shifts the pitch and vowel sound of a solo voice separately.
+The pitch and formant shifter has two engines and three modes.
+
+| | |
+|---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
+
+For automatic correction to a scale, use [Tune](../superduper-tune/README.md).
+
+## Modes
 
 - **Voice** — TD-PSOLA, best on a solo monophonic voice, with fully independent
   formant ("manual auto-tune"): shift up (Masyanya / chipmunk) or down (bass /

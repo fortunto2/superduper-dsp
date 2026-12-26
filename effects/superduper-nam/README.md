@@ -8,10 +8,13 @@ through a pure-Rust inference port of [Steven Atkinson's NeuralAmpModelerCore](h
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Effect (audio-in → audio-out) |
 | Stereo | Stereo dry path, mono wet path |
 | Sidechain | no |
 | Latency | 0 samples (causal inference) |
+
+For a plate tail after the amp, add [Reverb](../superduper-reverb/README.md).
 
 ## What it does
 

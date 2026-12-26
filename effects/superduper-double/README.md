@@ -2,9 +2,15 @@
 
 ![SuperDuper Double](../../docs/screenshots/double.png)
 
-A vocal doubler that behaves like a second take, not like a chorus: each
-double drifts slowly and independently in time and in pitch, with the
-formants kept, so it never turns into a static micro-shift or a flanger.
+SuperDuper Double builds up to four backing voices from one take with small changes in timing and pitch.
+The vocal doubler mimics a second take with slow, independent drift in time and pitch,
+keeping the formants intact without a static micro-shift, chorus or flanger.
+
+| | |
+|---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
+
+To correct the lead to a MIDI note before doubling, use [Tune](../superduper-tune/README.md).
 
 ## How
 

@@ -8,6 +8,7 @@ distortion** after delay compensation. Sharp cuts can cause pre-ringing.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Effect (audio-in → audio-out) |
 | Stereo | yes |
 | Sidechain | no |

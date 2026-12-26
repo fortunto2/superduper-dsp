@@ -5,6 +5,12 @@
 Compress or expand 2–4 bands. Each band can react to another track
 on the SuperDuper bus without sidechain routing in the DAW.
 
+| | |
+|---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
+
+For one gain curve across the whole track, use [Compressor](../superduper-compressor/README.md).
+
 ## How it is transparent
 
 The audio never passes through a crossover. Band gains are applied as a

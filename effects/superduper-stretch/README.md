@@ -2,8 +2,12 @@
 
 ![SuperDuper Stretch](../../docs/screenshots/stretch.png)
 
-Extreme time-stretch — PaulStretch, running live in your DAW. Four seconds of
-singing becomes a minute of weather.
+SuperDuper Stretch stretches incoming audio into sustained textures and lets you freeze a passage as it plays.
+PaulStretch runs live in your DAW for extreme time-stretch, turning four seconds of singing into a minute of sound.
+
+| | |
+|---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 
 ## The trick
 
@@ -58,10 +62,10 @@ send/return or on its own track.
 
 ## Chain tips
 
-- **Stretch → Formant** is the "voice becomes kubyz" pair: this builds the
+- Stretch → [Formant](../superduper-formant/README.md) is the "voice becomes kubyz" pair: this builds the
   endless bed out of your voice, Formant makes the bed pronounce vowels.
 - Stretch → **Supermass** for infinite ambient.
-- **Granular** after Stretch adds motion on top of the wash; before it, you're
+- [Granular](../superduper-granular/README.md) after Stretch adds motion on top of the wash; before it, you're
   stretching a cloud.
 
 ## Tests

@@ -7,9 +7,12 @@ matched sfizz within 0.3 dB after accounting for a 7.35 dB level offset.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Instrument (MIDI-in → audio-out) |
 | Stereo | yes |
 | Samples | not bundled: see below |
+
+To play a single WAV without an SFZ pack, use [Sampler](../superduper-sampler/README.md).
 
 ## Packs
 

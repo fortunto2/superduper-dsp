@@ -7,6 +7,12 @@ Removes broadband noise or room reverb. A thin CLAP wrapper over
 plugin stack (pure Rust, builds for wasm), so video tools run the same algorithms offline
 (`superduper_restore::process_offline`).
 
+| | |
+|---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
+
+For mouth clicks and plosives, use [Vocal](../superduper-vocal/README.md).
+
 ## Modes
 
 **Mix** (all modes) blends the latency-aligned dry signal back in: 100 % is fully restored.

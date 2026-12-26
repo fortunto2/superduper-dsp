@@ -8,10 +8,13 @@ decay, MIDI CC control for hands-free hardware triggering.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Effect (audio-in → audio-out) |
 | Stereo | yes (4 stereo tracks) |
 | Sidechain | no |
 | Latency | 0 samples |
+
+For a loop you can play from a MIDI keyboard, use [Sampler](../superduper-sampler/README.md).
 
 ## Tracks
 

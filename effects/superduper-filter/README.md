@@ -2,16 +2,19 @@
 
 ![SuperDuper Filter](../../docs/screenshots/filter.png)
 
-Multi-mode resonant filter with Drive (Tanh/Tape/Tube), LFO (free +
-tempo sync) and Envelope Follower. Designed for Daft-Punk-style
-filter sweeps on the master bus.
+SuperDuper Filter sweeps a filter in time with the beat or opens it on each drum hit.
+For Daft-Punk-style filter sweeps on the master bus, the multi-mode resonant
+filter offers Drive (Tanh/Tape/Tube), an LFO with free rate or tempo sync and an envelope follower.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Effect (audio-in → audio-out) |
 | Stereo | yes |
 | Sidechain | no |
 | Latency | 0 samples |
+
+For a midrange cut with adjustable Q, use [EQ](../superduper-eq/README.md).
 
 ## Modes
 

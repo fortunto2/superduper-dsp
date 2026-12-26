@@ -2,15 +2,18 @@
 
 ![SuperDuper Spectrum](../../docs/screenshots/spectrum.png)
 
-Pass-through analyzer + BS.1770 LUFS meter + dBTP true-peak monitor.
-The mastering tool: see what's actually happening on the bus.
+SuperDuper Spectrum shows which frequencies are loud now and how they change over the course of a song.
+This pass-through analyzer is a mastering tool with a BS.1770 LUFS meter and a dBTP true-peak monitor for the mix bus.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Effect (audio-in → audio-out, identity) |
 | Stereo | yes |
 | Sidechain | no |
 | Latency | 0 samples |
+
+To cut a frequency you spot in the spectrum, use [EQ](../superduper-eq/README.md).
 
 ## Views
 

@@ -2,16 +2,19 @@
 
 ![SuperDuper Reverb](../../docs/screenshots/reverb.png)
 
-Dattorro figure-of-eight plate reverb with modulated allpasses,
-sidechain ducking, and Lagrange-3 fractional taps for click-free
-SIZE sweeps.
+SuperDuper Reverb puts a track in a simulated space and can lower the reverb during vocal phrases.
+The Dattorro plate reverb uses a figure-of-eight tank with modulated allpasses,
+sidechain ducking and Lagrange-3 fractional taps for click-free Size sweeps.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Effect (audio-in → audio-out) |
 | Stereo | yes (genuine cross-coupled stereo) |
 | Sidechain | yes (Ducker) |
 | Latency | 0 samples |
+
+For two reverbs with chorus between them, try [Supermass](../superduper-supermass/README.md).
 
 ## What it does
 

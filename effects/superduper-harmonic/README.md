@@ -2,13 +2,18 @@
 
 ![SuperDuper Harmonic Clean](../../docs/screenshots/harmonic.png)
 
-A **pitch-locked harmonic comb denoiser**, built to clean a **piezo / electric
-kubyz** (jaw-harp, khomus). A contact pickup on a metal reed grabs the musical
-harmonics *and* a layer of inharmonic micro-rustle — finger/contact noise, reed
-buzz, pickup hiss — that sits between the harmonics. This plugin keeps the
-harmonics **and the plucks**, and rejects the noise between them.
+SuperDuper Harmonic Clean reduces noise between the harmonics of a single note while letting the initial pluck through.
+This pitch-locked harmonic comb denoiser keeps the musical harmonics and plucks of a piezo or electric kubyz (jaw harp, khomus)
+while reducing a layer of inharmonic micro-rustle from the metal reed and contact pickup
+(finger contact noise, reed buzz and pickup hiss).
 
-Put it first in the chain, right after the pickup.
+| | |
+|---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
+
+For steady hiss on a recording with chords, try Spectral mode in [Denoise](../superduper-denoise/README.md).
+
+Put Harmonic Clean first in the chain, right after the pickup.
 
 ## How it works
 

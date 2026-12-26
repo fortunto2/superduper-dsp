@@ -2,21 +2,23 @@
 
 ![SuperDuper Supermass](../../docs/screenshots/supermass.png)
 
-Valhalla Supermassive-style cascade — reverb (35 m / 15 s) → stereo
-chorus → reverb (50 m / 28 s). Massive, modulated, dreamy tails.
+SuperDuper Supermass feeds one reverb into another through a chorus to turn short notes into long, moving tails.
+The Valhalla Supermassive-style cascade puts stereo chorus between two reverbs
+(35 m / 15 s and 50 m / 28 s) for modulated tails.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Effect (audio-in → audio-out) |
 | Stereo | yes |
 | Sidechain | yes (Ducker on wet) |
 | Latency | 0 samples |
 
+For a single plate with a pre-delay control, use [Reverb](../superduper-reverb/README.md).
+
 ## What it does
 
-Long-tail texture reverb. Two large reverbs in series with a stereo
-chorus between them. The second reverb is set to 28 s. The combined
-tail can last longer. Use for pad atmospherics, vocal washes and drones.
+The combined tail can last longer than 28 s. Use for pad atmospherics, vocal washes and drones.
 
 ## Parameters
 

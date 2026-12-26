@@ -2,17 +2,19 @@
 
 ![SuperDuper Wind](../../docs/screenshots/wind.png)
 
-Breath/wind instrument — kurai / nay / low Bashkir flute, **or actual
-howling wind**. Built on Spectral Modeling Synthesis (SMS): a deterministic
-additive tone plus a stochastic noise "wind bed" that cross-fades between a
-gentle formant-shaped breath layer and a procedural howling-wind engine.
+SuperDuper Wind plays flute tones from MIDI notes or layers wind sounds over a track.
+For kurai (low Bashkir flute), nay and howling wind, this breath/wind instrument uses Spectral Modeling Synthesis (SMS)
+to blend a deterministic additive tone with a stochastic noise “wind bed” that cross-fades between a formant-shaped breath layer and a procedural howling-wind engine.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Instrument + Effect hybrid (note-in AND audio-in → audio-out) |
 | Stereo | yes (decorrelated L/R noise) |
 | Latency | 0 samples |
 | Voices | 8 (Instrument mode) |
+
+For a sustained chord under the wind, add [Ambient](../superduper-ambient/README.md).
 
 ## Engine
 

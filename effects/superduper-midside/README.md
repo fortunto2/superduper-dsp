@@ -2,15 +2,19 @@
 
 ![SuperDuper MidSide](../../docs/screenshots/midside.png)
 
-Stereo width + Mid/Side per-channel gain via L-R sum/difference
-matrix. Three modes: in-place Width, Encode →, ← Decode.
+SuperDuper MidSide adjusts the centre and sides of a stereo mix separately and can bring the bass into mono.
+The Mid/Side L-R sum/difference matrix controls stereo width and per-channel gain
+in three modes (in-place Width, Encode and Decode).
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Effect (audio-in → audio-out) |
 | Stereo | yes |
 | Sidechain | no |
 | Latency | 0 samples |
+
+To place a track in a surround mix, use [Space](../superduper-space/README.md).
 
 ## Modes
 

@@ -2,12 +2,18 @@
 
 ![SuperDuper Space](../../docs/screenshots/space.png)
 
-A track's place in the room. Stereo (or mono) in, up to 12 channels out —
-`L R C LFE Ls Rs Lb Rb Tfl Tfr Tbl Tbr`, the order REAPER, Logic and the ITU
-tables share — and a map you drag the source around on. Not a Dolby Atmos
-renderer: an Apple Spatial delivery still needs an ADM BWF master from
-Dolby's tools; this is the placement that feeds such a bus, or a 5.1 / 7.1
-mix, or (with Monitor on) a wide stereo panner.
+SuperDuper Space pans a track across stereo or surround speakers and places sounds overhead in a 7.1.4 mix.
+Drag a mono or stereo source on the room map to place it on a 5.1 or 7.1 bus, use Monitor as a wide stereo panner,
+or feed up to 12 channels (same order as REAPER, Logic and the ITU tables) to a Dolby Atmos renderer
+for Apple Spatial delivery (ADM BWF master via Dolby’s tools).
+
+| | |
+|---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
+| Channel order | `L R C LFE Ls Rs Lb Rb Tfl Tfr Tbl Tbr` |
+| Output | Speaker placement only, no Atmos rendering |
+
+To adjust stereo width or put the bass in mono, use [MidSide](../superduper-midside/README.md).
 
 ## How
 

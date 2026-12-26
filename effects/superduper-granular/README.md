@@ -2,9 +2,12 @@
 
 ![SuperDuper Granular](../../docs/screenshots/granular.png)
 
-A live granular cloud. The input is chopped into hundreds of short windowed
-fragments and reassembled into a texture — and with one button that texture stops
-needing the input at all.
+SuperDuper Granular breaks audio into tiny pieces you can scatter, reverse or freeze into a texture.
+The Freeze button sustains a live granular cloud of short windowed fragments without further input.
+
+| | |
+|---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 
 ## Freeze is the plugin
 
@@ -68,7 +71,7 @@ Position this becomes a tempo-locked beat-repeat.
 ## Chain tips
 
 - Granular → **Supermass** or **Reverb** is the classic ambient move.
-- **Stretch** → Granular → **Formant**: Stretch makes the endless bed, Granular
+- [Stretch](../superduper-stretch/README.md) → Granular → [Formant](../superduper-formant/README.md): Stretch makes the endless bed, Granular
   adds motion to it, Formant makes it pronounce vowels.
 - Kubyz through Granular with `Pitch −12` gives a sub layer that breathes.
 - The grain pool is 96 voices. When it's full the scheduler **skips** a spawn

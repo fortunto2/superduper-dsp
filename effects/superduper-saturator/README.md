@@ -2,15 +2,19 @@
 
 ![SuperDuper Saturator](../../docs/screenshots/saturator.png)
 
-Analog-style warmth — Tape / Tube / Soft-tanh saturation with Tone
-tilt and 2×/4× polyphase oversampling.
+SuperDuper Saturator adds harmonics to a track and rounds off peaks with a choice of four drive curves.
+For analog-style warmth, it combines Tape, Tube, Soft (tanh) or Inflate saturation
+with Tone tilt and 2×/4× polyphase oversampling.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Effect (audio-in → audio-out) |
 | Stereo | yes (independent per-channel state) |
 | Sidechain | yes (port, currently unused — placeholder for future dynamic drive) |
 | Latency | 41 samples at every OS setting |
+
+To set a peak ceiling after saturation, add [Limiter](../superduper-limiter/README.md).
 
 ## Signal chain (per sample, per channel)
 

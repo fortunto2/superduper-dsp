@@ -2,15 +2,19 @@
 
 ![SuperDuper Limiter](../../docs/screenshots/limiter.png)
 
-Lookahead brickwall limiter with 4× true-peak detection, dithering,
-and live GR meter. Final stage of a mastering chain.
+SuperDuper Limiter catches peaks on a mix and can check for peaks between samples.
+For the final stage of a mastering chain, this lookahead brickwall limiter offers
+4× true-peak detection, dithering and a live GR meter.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Effect (audio-in → audio-out) |
 | Stereo | yes (linked detector) |
 | Sidechain | no |
 | Latency | 74 samples (1.54 ms at 48 kHz), reported via CLAP |
+
+Check loudness and true peak after limiting with [Spectrum](../superduper-spectrum/README.md).
 
 ## What it does
 

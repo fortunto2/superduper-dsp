@@ -2,8 +2,12 @@
 
 ![SuperDuper Formant](../../docs/screenshots/formant.png)
 
-A **mouth** for any sound. Three band-pass vocal-tract resonances — F1, F2, F3 —
-imposed on whatever goes in, articulated by hand, by a voice, or by itself.
+SuperDuper Formant makes a synth or instrument sound out vowels that you can shape by hand or with a voice.
+Three band-pass vocal-tract resonances (F1, F2, F3) model the mouth on any sound and can move automatically.
+
+| | |
+|---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 
 ## Why it exists
 
@@ -20,7 +24,7 @@ out. Started singing, ended as kubyz.
 
 ## Not a vocoder
 
-`SuperDuper Vocoder` copies a modulator's entire spectral envelope onto a
+[SuperDuper Vocoder](../superduper-vocoder/README.md) copies a modulator's entire spectral envelope onto a
 carrier: intelligible, robotic, and it needs the voice sounding at every instant.
 This models the mechanism instead — three resonances that glide. Consequences:
 

@@ -2,15 +2,19 @@
 
 ![SuperDuper Delay](../../docs/screenshots/delay.png)
 
-3rd-order Lagrange-interpolated delay with tape-style feedback
-saturation, Stereo / Ping-Pong / Slap modes, and sidechain ducking.
+SuperDuper Delay adds echoes that can bounce between speakers or duck under a vocal.
+The 3rd-order Lagrange-interpolated delay offers Stereo, Ping-Pong and Slap modes,
+tape-style feedback saturation and sidechain ducking.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Effect (audio-in → audio-out) |
 | Stereo | yes |
 | Sidechain | yes (Ducker on wet) |
 | Latency | 0 samples |
+
+For a plate tail between phrases, try [Reverb](../superduper-reverb/README.md).
 
 ## Modes
 

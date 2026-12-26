@@ -2,15 +2,18 @@
 
 ![SuperDuper Sampler](../../docs/screenshots/sampler.png)
 
-Polyphonic WAV player with YIN pitch tuner, multi-mode SVF filter,
-reverse playback, loop region, velocity mapping, and pack discovery
-from your music folders.
+SuperDuper Sampler maps a WAV file across your MIDI keyboard so you can tune it, loop it or play it backwards.
+This polyphonic WAV player includes a YIN pitch tuner, multi-mode SVF filter,
+reverse playback, a loop region, velocity mapping and pack discovery in your music folders.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Instrument (MIDI-in → audio-out) |
 | Stereo | yes |
 | Latency | 0 samples |
+
+For SFZ packs with velocity layers, use [Piano](../superduper-piano/README.md).
 
 ## Sample folders
 

@@ -2,15 +2,17 @@
 
 ![SuperDuper Ambient](../../docs/screenshots/ambient.png)
 
-Autonomous chord-drone generator — no MIDI input required. Drop on a
-track and it plays a slow evolving pad on its own. Great for ambient
-beds, soundtrack underlays, idle-state DAW background.
+Autonomous chord-drone generator — no MIDI input required.
+Drop it on a track for a slow, evolving pad, ambient beds, soundtrack underlays or an idle-state DAW background.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Instrument (no MIDI input, audio-out only) |
 | Stereo | yes |
 | Latency | 0 samples |
+
+To play your own chord changes over MIDI, use [Pad](../superduper-pad/README.md).
 
 ## What it does
 

@@ -7,6 +7,7 @@ voice steal, soft-fade choke, MIDI CC + pitch-bend.
 
 | | |
 |---|---|
+| Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 | Category | Instrument (MIDI-in → audio-out) |
 | Stereo | yes |
 | Latency | 0 samples |

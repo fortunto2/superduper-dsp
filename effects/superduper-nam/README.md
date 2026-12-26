@@ -106,10 +106,13 @@ code non-zero on failure so CI can gate on it.
 
 If a saved capture cannot load, Warm Tube plays instead. The window
 distinguishes a missing file from an unsupported capture. Saving again
-keeps the path so the project can find the file later. A project without
-a capture path recalls Warm Tube. Restoring the same loaded file preserves
-its history if its size and modification time are unchanged. Library scans
-skip warm-up. A picker selection loads on a worker while the current amp plays.
+keeps the path so the project can find the file later. States without a
+`model_path` field still try `~/.superduper-dsp/nam/wavenet_a1_standard.nam`
+on activation. An explicit null selects Warm Tube even during playback.
+Restoring the same loaded file preserves its history if its size and
+modification time are unchanged. Library scans skip warm-up. Choosing a
+capture loads and warms it on the window thread, which can pause the
+window. A non-finite result after warm-up rejects the capture.
 
 ## Sample rate
 

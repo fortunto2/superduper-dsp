@@ -405,3 +405,26 @@ fn nonfinite_samples_are_silent_in_dry_and_capture() {
         assert!(y.iter().all(|v|*v==0.));
     }
 }
+
+#[test]
+fn incomplete_freeze_clears_on_seek() {
+    use clack_common::events::{event_types::ParamValueEvent, Pckn};
+    use clack_common::utils::{ClapId, Cookie};
+    struct Target;
+    impl sdsp_test_kit::PluginUnderTest for Target {
+        type Plugin = superduper_stretch::SuperDuperStretch;
+        const ID: &'static std::ffi::CStr = c"co.superduperai.stretch";
+    }
+    let mut x = sine(330., 96000, 0.25);
+    x.resize(192000,0.);
+    let (l,_) = sdsp_test_kit::host::render_layout::<Target>(
+        48000.,128,&x,None,Some(96000),|pos,buf| {
+            if pos == 0 {
+                for (id,v) in [(5,1.),(6,6.)] {
+                    buf.push(&ParamValueEvent::new(0,ClapId::new(id),Pckn::match_all(),v,Cookie::empty()));
+                }
+            }
+        });
+    assert!(rms(&l[..96000]) > 0.01);
+    assert_eq!(rms(&l[96000..]), 0., "live audio survived seek");
+}

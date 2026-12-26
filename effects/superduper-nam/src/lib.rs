@@ -178,8 +178,7 @@ pub struct SharedParamsInner {
     /// project and reloaded by `activate`, so a reopened project, a sample-rate change
     /// or an offline render keeps the model instead of reverting to the default.
     pub current_model_path: parking_lot::Mutex<Option<std::path::PathBuf>>,
-    // GUI and state callbacks only. A restore supersedes older picker jobs.
-    selection: parking_lot::Mutex<u64>,
+    use_library: std::sync::atomic::AtomicBool,
     loaded_stamp: parking_lot::Mutex<Option<(u64, std::time::SystemTime)>>,
     /// Rate the current model was trained at, and the host's, for the mismatch warning.
     pub model_sr: AtomicF32,
@@ -193,14 +192,31 @@ fn stamp(path: &std::path::Path) -> Option<(u64, std::time::SystemTime)> {
 
 const BUILTIN_NAME: &str = "Warm Tube (built-in)";
 
-/// Plugin state: the common block plus the chosen model's file. Projects saved before
-/// the field existed load with `None` and recall the built-in preamp.
+/// No key predates model recall. JSON null is an explicit choice of Warm Tube.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum ModelChoice {
+    Saved(Option<std::path::PathBuf>),
+    #[default]
+    #[serde(skip)]
+    Legacy,
+}
+
+fn library_default() -> Option<std::path::PathBuf> {
+    if std::env::var_os("SUPERDUPER_NAM_FACTORY").is_some() {
+        return None;
+    }
+    let path = superduper_synth_core::home_dir()
+        .join(".superduper-dsp/nam/wavenet_a1_standard.nam");
+    path.exists().then_some(path)
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NamState {
     #[serde(flatten)]
     base: superduper_dsp_sdk::clap_helpers::SimpleState,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    model_path: Option<std::path::PathBuf>,
+    #[serde(default)]
+    model_path: ModelChoice,
 }
 
 fn fallback_name(path: &std::path::Path) -> String {
@@ -225,7 +241,6 @@ impl SharedParamsInner {
     /// load, else the saved file, else the library default, else the built-in preamp.
     /// The GUI name always matches what is returned.
     pub fn startup_model(&self) -> NamModel {
-        let selection = self.selection.lock();
         if let Some(net) = self.pending_net.lock().take() {
             return net;
         }
@@ -250,10 +265,7 @@ impl SharedParamsInner {
         // `SUPERDUPER_NAM_FACTORY=1` skips the library so the plugin always boots on
         // the built-in preamp. Tests set it: a snapshot recorded with a model from one
         // machine's ~/.superduper-dsp fails on every machine without it.
-        let factory_only = std::env::var_os("SUPERDUPER_NAM_FACTORY").is_some();
-        let lib = superduper_synth_core::home_dir()
-            .join(".superduper-dsp/nam/wavenet_a1_standard.nam");
-        if *selection == 0 && !factory_only && lib.exists() {
+        if let Some(lib) = library_default().filter(|_| self.use_library.load(Ordering::Relaxed)) {
             if let Ok((net, name, rate)) = try_load_nam(&lib) {
                 slog!("activate: loaded {} ({} params)", name, net.param_count());
                 *self.current_model_name.lock() = name;
@@ -280,7 +292,7 @@ impl SharedParamsInner {
                 self.active_preset.load(Ordering::Relaxed),
                 &self.scope.key_track.lock(),
             ),
-            model_path: self.current_model_path.lock().clone(),
+            model_path: ModelChoice::Saved(self.current_model_path.lock().clone()),
         };
         serde_json::to_string(&state).unwrap_or_default()
     }
@@ -293,9 +305,15 @@ impl SharedParamsInner {
         self.bypass.store(state.base.bypass, Ordering::Relaxed);
         self.active_preset.store(state.base.active_preset, Ordering::Relaxed);
         *self.scope.key_track.lock() = state.base.key_track;
-        let mut selection = self.selection.lock();
-        *selection += 1;
-        let Some(path) = state.model_path else {
+        self.use_library.store(matches!(state.model_path, ModelChoice::Legacy), Ordering::Relaxed);
+        let path = match state.model_path {
+            ModelChoice::Saved(path) => path,
+            // Activation chooses the library for an old project. Replace a live
+            // or queued capture now if activation has already happened.
+            ModelChoice::Legacy if self.current_model_path.lock().is_some() => library_default(),
+            ModelChoice::Legacy => None,
+        };
+        let Some(path) = path else {
             // Replace a pending capture too, even if the audio thread hasn't taken it.
             if self.current_model_path.lock().is_some() {
                 self.queue_model(make_default_net(), BUILTIN_NAME.into(), None, DEFAULT_MODEL_RATE);
@@ -369,7 +387,7 @@ impl PluginShared {
                 pending_net: parking_lot::Mutex::new(None),
                 retired_net: parking_lot::Mutex::new(None),
                 current_model_path: parking_lot::Mutex::new(None),
-                selection: parking_lot::Mutex::new(0),
+                use_library: std::sync::atomic::AtomicBool::new(true),
                 loaded_stamp: parking_lot::Mutex::new(None),
                 model_sr: AtomicF32::new(DEFAULT_MODEL_RATE),
                 host_sr: AtomicF32::new(DEFAULT_MODEL_RATE),
@@ -1004,13 +1022,69 @@ mod tests {
     }
 
     #[test]
+    fn legacy_state_uses_the_library_but_explicit_builtin_does_not() {
+        // Use a private home without changing the environment of other tests.
+        if std::env::var_os("SDSP_TEST_LEGACY_CHILD").is_none() {
+            let dir = std::env::temp_dir().join(format!("sdsp-legacy-{}", std::process::id()));
+            let root = dir.join(".superduper-dsp/nam");
+            std::fs::create_dir_all(&root).unwrap();
+            let run = || std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("legacy_state_uses_the_library_but_explicit_builtin_does_not")
+                .env("SDSP_TEST_LEGACY_CHILD", "1").env_remove("SUPERDUPER_NAM_FACTORY")
+                .env("HOME", &dir).env("USERPROFILE", &dir).status().unwrap().success();
+            let absent = run();
+            std::fs::rename(linear_nam(&root), root.join("wavenet_a1_standard.nam")).unwrap();
+            let present = run();
+            let _ = std::fs::remove_dir_all(dir);
+            assert!(absent && present);
+            return;
+        }
+        let s = PluginShared::new();
+        let builtin = s.save_state_json();
+        let mut old: serde_json::Value = serde_json::from_str(&builtin).unwrap();
+        old.as_object_mut().unwrap().remove("model_path");
+        s.load_state_json(&old.to_string()).unwrap();
+        let present = superduper_synth_core::home_dir()
+            .join(".superduper-dsp/nam/wavenet_a1_standard.nam").exists();
+        let tube = make_default_net().param_count();
+        let mut live = s.startup_model();
+        assert_eq!(live.param_count(), if present { 2 } else { tube });
+        s.load_state_json(&builtin).unwrap();
+        swap_pending_model(&s, &mut live, &mut None);
+        assert_eq!(live.param_count(), tube);
+        assert_eq!(s.startup_model().param_count(), tube);
+    }
+
+    #[test]
+    fn nonfinite_settled_output_is_not_supported() {
+        let path = std::env::temp_dir().join(format!("sdsp-overflow-{}.nam", std::process::id()));
+        // Finite weights, but the head overflows on the settled hidden state.
+        let mut weights = vec![1.0f32; 16];
+        weights[14] = f32::MAX;
+        weights[15] = f32::MAX;
+        let file = serde_json::json!({"architecture":"LSTM","version":"0.5.0",
+            "config":{"input_size":1,"hidden_size":1,"num_layers":1},"weights":weights});
+        std::fs::write(&path, file.to_string()).unwrap();
+        let s = PluginShared::new();
+        let mut state: serde_json::Value = serde_json::from_str(&s.save_state_json()).unwrap();
+        state["model_path"] = serde_json::json!(path);
+        s.load_state_json(&state.to_string()).unwrap();
+        let _ = std::fs::remove_file(path);
+        assert!(s.current_model_name.lock().contains("not supported"));
+        assert_eq!(s.startup_model().param_count(), make_default_net().param_count());
+    }
+
+    #[test]
     fn pathless_restore_replaces_live_and_pending_capture() {
         let dir = std::env::temp_dir().join(format!("sdsp-pathless-{}",std::process::id()));
         let p = linear_nam(&dir);
         let s = PluginShared::new();
         let (mut live,name,rate) = try_load_nam(&p).unwrap();
         s.queue_model(try_load_nam(&p).unwrap().0,name,Some(p),rate);
-        s.load_state_json(&PluginShared::new().save_state_json()).unwrap();
+        let builtin = PluginShared::new().save_state_json();
+        let json: serde_json::Value = serde_json::from_str(&builtin).unwrap();
+        assert_eq!(json.get("model_path"), Some(&serde_json::Value::Null));
+        s.load_state_json(&builtin).unwrap();
         swap_pending_model(&s, &mut live, &mut None);
         assert!(s.current_model_path.lock().is_none());
         assert_eq!(*s.current_model_name.lock(),BUILTIN_NAME);

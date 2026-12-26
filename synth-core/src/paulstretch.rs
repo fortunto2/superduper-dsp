@@ -206,6 +206,10 @@ impl PaulStretch {
         }
     }
 
+    pub fn is_frozen(&self) -> bool {
+        self.frozen
+    }
+
     pub fn reset(&mut self) {
         // Invalidate in constant time. Until the first wrap, only indices
         // below primed_samples are valid. The next frame replaces overlap.

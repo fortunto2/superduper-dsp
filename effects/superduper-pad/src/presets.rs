@@ -168,7 +168,7 @@ pub static PRESETS: &[Preset] = &[
     Preset::from_overrides("Boards of Canada (Lo-Fi)", &[
         (P_CUTOFF, 2200.0),
         (P_RESONANCE, 0.25),
-        (P_MODULATION, 3.0),
+        (P_MODULATION, 28.0),
         (P_DRIVE, 0.45),
         (P_WIDTH, 6.0),
         (P_ATTACK, 0.3),

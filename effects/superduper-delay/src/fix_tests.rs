@@ -112,14 +112,22 @@ fn haas_keeps_left_direct_and_delays_only_right() {
 
 #[test]
 fn slap_ducks_only_the_echo() {
-    let shared = PluginShared::new();
-    shared.params[P_MODE].store(2., Ordering::Relaxed);
-    shared.params[P_DUCK_AMOUNT].store(24., Ordering::Relaxed);
-    let mut p = PluginAudioProcessor::new(&shared, SR, 512);
-    let (x, mut l, mut r) = ([0.8; 512], [0.; 512], [0.; 512]);
-    stereo_process(&mut p, &x, &mut l, Some((&x, &mut r)), SR, 2,
-        24000., 24000., 0., 12000., 0., 0.5, false, 24., 1., 200.);
-    assert!((l[511] - x[511]).abs() < 1e-6, "left was {}", l[511]);
+    let first_echo = |amount| {
+        let shared = PluginShared::new();
+        shared.params[P_MODE].store(2., Ordering::Relaxed);
+        shared.params[P_DUCK_AMOUNT].store(amount, Ordering::Relaxed);
+        shared.params[P_MIX].store(1., Ordering::Relaxed);
+        let mut p = PluginAudioProcessor::new(&shared, SR, 2048);
+        let (x, mut l, mut r) = ([0.8; 2048], [0.; 2048], [0.; 2048]);
+        stereo_process(&mut p, &x, &mut l, Some((&x, &mut r)), SR, 2,
+            24000., 24000., 0., 12000., 0., 1., false, amount, 1., 200.);
+        assert_eq!(l, x);
+        assert!(r[..1200].iter().all(|v| v.abs() < 1e-6));
+        r[1200].abs()
+    };
+    let full = first_echo(0.);
+    let ducked = first_echo(24.);
+    assert!(full > 0.05 && ducked > 0. && ducked < full * 0.5, "{full} -> {ducked}");
 }
 
 #[test]

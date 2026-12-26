@@ -28,7 +28,7 @@ pub struct Audio {
     pub l: Vec<f64>,
     pub r: Vec<f64>,
     pub sr: f64,
-    mono: bool,
+    pub(super) mono: bool,
 }
 
 pub fn load(path: &Path, start: Option<f64>, end: Option<f64>) -> Result<Audio, String> {
@@ -129,7 +129,7 @@ pub fn lufs(l: &[f64], r: &[f64], sr: f64) -> (f64, f64) {
     file_lufs(l, r, sr, false)
 }
 
-fn file_lufs(l: &[f64], r: &[f64], sr: f64, mono: bool) -> (f64, f64) {
+pub(super) fn file_lufs(l: &[f64], r: &[f64], sr: f64, mono: bool) -> (f64, f64) {
     // load duplicates mono for stereo analysis. Count its power only once, before gating.
     let (kl, kr) = (k_weight(l, sr), k_weight(r, sr));
     let sq: Vec<f64> = kl.iter().zip(&kr).map(|(x, y)| if mono { x * x } else { x * x + y * y }).collect();

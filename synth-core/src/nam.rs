@@ -1140,6 +1140,9 @@ impl WaveNet {
             stack.head_rechannel.prime_on_next_frame();
         }
         net.idle = net.process(0.0);
+        if !net.idle.is_finite() {
+            return Err(NamError::Unsupported("non-finite warm-up output, model not supported"));
+        }
         Ok(net)
     }
 
@@ -1498,10 +1501,13 @@ impl Lstm {
             });
         }
         if !warm { return Ok(me); }
-        // Core LSTM::PrewarmSamples, once on the loader thread. Bound work on bad rates.
+        // Core LSTM::PrewarmSamples, once when loading. Bound work on bad rates.
         let frames = (0.5 * file.training_rate().unwrap_or(48_000.0).min(384_000.0)) as usize;
         for _ in 0..frames {
             me.idle = me.process(0.0);
+        }
+        if !me.idle.is_finite() {
+            return Err(NamError::Unsupported("non-finite warm-up output, model not supported"));
         }
         for layer in &mut me.layers {
             let (h, c) = layer.rest.split_at_mut(layer.hidden_size);

@@ -77,7 +77,6 @@ macro_rules! impl_stage {
             .expect("instantiate");
             let n = in_l.len().min(in_r.len());
             let block = BLOCK as usize;
-            let n_blocks = n / block;
 
             // Settings go in before activate(), where a plugin designs its FIR
             // and sizes its delay lines (LinEq rendered flat without this).
@@ -118,8 +117,15 @@ macro_rules! impl_stage {
                 plugin.call_on_main_thread_callback();
             }
 
-            let mut out_l = vec![0.0f32; n];
-            let mut out_r = vec![0.0f32; n];
+            let latency = {
+                let mut handle = plugin.plugin_handle();
+                handle.get_extension::<clack_extensions::latency::PluginLatency>()
+                    .map_or(0, |ext| ext.get(&mut handle) as usize)
+            };
+            // Flush the delayed end, rounding up for hosts with fixed blocks.
+            let n_blocks = (n + latency).div_ceil(block);
+            let mut out_l = vec![0.0f32; n_blocks * block];
+            let mut out_r = vec![0.0f32; n_blocks * block];
 
             let in_l_ref = in_l;
             let in_r_ref = in_r;
@@ -133,8 +139,11 @@ macro_rules! impl_stage {
                     for blk in 0..n_blocks {
                         let start = blk * block;
                         let end = start + block;
-                        let mut chunk_l = in_l_ref[start..end].to_vec();
-                        let mut chunk_r = in_r_ref[start..end].to_vec();
+                        let range = start.min(n)..end.min(n);
+                        let mut chunk_l = [0.; BLOCK as usize];
+                        let mut chunk_r = [0.; BLOCK as usize];
+                        chunk_l[..range.len()].copy_from_slice(&in_l_ref[range.clone()]);
+                        chunk_r[..range.len()].copy_from_slice(&in_r_ref[range]);
                         let in_chans = [
                             InputChannel::variable(chunk_l.as_mut_slice()),
                             InputChannel::variable(chunk_r.as_mut_slice()),
@@ -171,6 +180,10 @@ macro_rules! impl_stage {
                 .expect("audio thread")
             });
             plugin.deactivate(stopped_back);
+            for out in [&mut out_l, &mut out_r] {
+                out.copy_within(latency..latency + n, 0);
+                out.truncate(n);
+            }
             (out_l, out_r)
         }
     };
@@ -224,6 +237,29 @@ pub fn run_master(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_block_keeps_the_last_stereo_frame() {
+        for n in [1, 255, 256, 257, 511] {
+            let mut x = vec![0.; n];
+            x[n - 1] = 0.5;
+            let (l, r) = stage_eq(&toml::Table::new(), &x, &x, 48000.);
+            assert_eq!((l.len(), r.len()), (n, n));
+            assert!(l[n - 1] > 0.4 && r[n - 1] > 0.4, "lost frame {n}");
+        }
+    }
+
+    #[test]
+    fn lineq_keeps_both_edges_in_place() {
+        let mut x = vec![0.; 4097];
+        x[0] = 0.5;
+        x[4096] = -0.5;
+        let (l, r) = stage_lineq(&toml::Table::new(), &x, &x, 48000.);
+        assert_eq!((l.len(), r.len()), (4097, 4097));
+        for y in [l, r] {
+            assert!(y[0] > 0.4 && y[4096] < -0.4, "edges {}, {}", y[0], y[4096]);
+        }
+    }
 
     /// LinEq designs its FIR in activate(): a setting sent later never sounds.
     #[test]

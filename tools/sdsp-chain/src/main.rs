@@ -143,21 +143,16 @@ impl SharedHandler<'_> for TS {
         self.0.callback.store(true, Ordering::Release);
     }
 }
-impl HostLogImpl for TS {
-    fn log(&self, severity: LogSeverity, msg: &str) {
-        // Plugin-side warnings are worth seeing in a render log.
-        if matches!(severity, LogSeverity::Error | LogSeverity::Warning) {
-            eprintln!("  [plugin {severity}] {msg}");
-        }
-    }
-}
+mod track;
+use track::TrackName;
 struct TH;
 impl HostHandlers for TH {
     type Shared<'a> = TS;
-    type MainThread<'a> = ();
+    type MainThread<'a> = TrackName;
     type AudioProcessor<'a> = ();
     fn declare_extensions(b: &mut HostExtensions<Self>, _: &Self::Shared<'_>) {
         b.register::<HostLog>();
+        b.register::<clack_extensions::track_info::HostTrackInfo>();
     }
 }
 
@@ -232,6 +227,7 @@ type ParamSet = Vec<(u32, f64)>;
 type AutoSet = Vec<(u32, Vec<(f32, f64)>)>;
 
 struct StageIo<'a> {
+    track: &'a str,
     input: &'a Audio,
     sidechain: Option<&'a Audio>,
     bpm: Option<f64>,
@@ -272,11 +268,12 @@ struct PluginSpec {
 type Plugin = PluginInstance<TH>;
 
 /// A plugin and what it asks of its host.
-fn instantiate(entry: &PluginEntry, id: &CStr) -> Result<(Plugin, Arc<Asked>), String> {
+fn instantiate(entry: &PluginEntry, id: &CStr, track: &str) -> Result<(Plugin, Arc<Asked>), String> {
     let host_info = HostInfo::new("sdsp-chain", "SuperDuperAI", "https://superduperai.co", "0.1").unwrap();
     let asked = Arc::new(Asked::default());
     let shared = TS(Arc::clone(&asked));
-    let plugin = Plugin::new(move |_| shared, |_| (), entry, id, &host_info)
+    let name = TrackName(track.to_owned());
+    let plugin = Plugin::new(move |_| shared, move |_| name, entry, id, &host_info)
         .map_err(|e| format!("{id:?}: instantiate: {e}"))?;
     Ok((plugin, asked))
 }
@@ -294,7 +291,7 @@ fn instantiate_instrument(
     let kubyz = id.to_bytes() == b"co.superduperai.kubyz";
     let switch = kubyz && !motion.preset.is_empty() && std::env::var_os(FACTORY).is_none();
     if switch { std::env::set_var(FACTORY, "1"); }
-    let opened = instantiate(entry, id);
+    let opened = instantiate(entry, id, &motion.track);
     if switch { std::env::remove_var(FACTORY); }
     opened
 }
@@ -430,7 +427,7 @@ fn stereo_ports() -> (AudioPorts, AudioPorts) {
 fn render_effect(
     entry: &PluginEntry, id: &CStr, defs: &[ParamDef], params: &ParamSet, auto: &AutoSet, io: StageIo<'_>,
 ) -> Result<Audio, String> {
-    let (mut plugin, asked) = instantiate(entry, id)?;
+    let (mut plugin, asked) = instantiate(entry, id, io.track)?;
     let moving = |t: f32| auto.iter().map(move |(id, points)| (*id, clamped(defs, *id, interp_at(points, t))));
     let mut opening = params.clone();
     opening.extend(moving(0.0));
@@ -701,7 +698,7 @@ macro_rules! effect {
             open: || {
                 let entry = PluginEntry::load_from_clack::<SinglePluginEntry<$krate::$ty>>(concat_cstr!("/sdsp-chain/" $key))
                     .expect("plugin entry");
-                instantiate(&entry, concat_cstr!("co.superduperai." $key)).unwrap().0
+                instantiate(&entry, concat_cstr!("co.superduperai." $key), "").unwrap().0
             },
         }
     };
@@ -769,6 +766,7 @@ impl InstrumentSpec {
 
 #[derive(Default)]
 struct InstrumentMotion {
+    track: String,
     preset: Vec<(f32, f64)>,
     last_index: usize,
     ambient: bool,
@@ -795,6 +793,7 @@ impl InstrumentMotion {
             preset = curves.remove(i).1;
         }
         Ok(Self {
+            track: String::new(),
             last_index: if preset.is_empty() { 0 } else { (spec.presets)().len().saturating_sub(1) },
             ambient: spec.key == "ambient",
             bpm: None,
@@ -1208,7 +1207,7 @@ pub fn levels(a: &Audio) -> (f32, f32) {
         meter.process_stereo(*l, *r);
         tp.process_stereo(*l, *r);
     }
-    (meter.integrated_lufs(), tp.dbtp())
+    (meter.integrated_lufs(), tp.finish())
 }
 
 fn measure(label: &str, a: &Audio) {

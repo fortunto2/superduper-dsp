@@ -32,6 +32,10 @@ pub struct Audio {
 }
 
 pub fn load(path: &Path, start: Option<f64>, end: Option<f64>) -> Result<Audio, String> {
+    read(path, start, end, false).map(|(a, _)| a)
+}
+
+fn read(path: &Path, start: Option<f64>, end: Option<f64>, measure: bool) -> Result<(Audio, f64), String> {
     let w = parse_wav_file(path).map_err(|e| format!("{}: {e:?}", path.display()))?;
     let ch = w.channels as usize;
     let n = w.samples.len() / ch.max(1);
@@ -52,7 +56,10 @@ pub fn load(path: &Path, start: Option<f64>, end: Option<f64>) -> Result<Audio, 
             n as f64 / sr
         ));
     }
-    Ok(Audio { mono: ch == 1, l: l[i0..i1].to_vec(), r: r[i0..i1].to_vec(), sr })
+    let tp = if measure {
+        superduper_synth_core::loudness::TruePeakDetector::section(&l, &r, i0, i1) as f64
+    } else { f64::NEG_INFINITY };
+    Ok((Audio { mono: ch == 1, l: l[i0..i1].to_vec(), r: r[i0..i1].to_vec(), sr }, tp))
 }
 
 fn db(x: f64) -> f64 {
@@ -278,7 +285,11 @@ pub fn load_profiles(paths: &[String]) -> Result<Vec<Vec<f64>>, String> {
 
 /// Every number the report prints, as JSON (`--json`).
 pub fn profile(path: &Path, start: Option<f64>, end: Option<f64>) -> Result<Value, String> {
-    let a = load(path, start, end)?;
+    let (a, tp) = read(path, start, end, true)?;
+    Ok(audio_profile(path, start, end, &a, tp))
+}
+
+fn audio_profile(path: &Path, start: Option<f64>, end: Option<f64>, a: &Audio, tp: f64) -> Value {
     let n = a.l.len().min(a.r.len());
     let (l, r) = (&a.l[..n], &a.r[..n]);
     let mono = mono_of(l, r);
@@ -295,13 +306,13 @@ pub fn profile(path: &Path, start: Option<f64>, end: Option<f64>) -> Result<Valu
     for (k, v) in loss {
         lm.insert(k.to_string(), json!(v));
     }
-    Ok(json!({
+    json!({
         "file": path.display().to_string(), "start": start, "end": end, "seconds": n as f64 / a.sr, "sr": a.sr,
-        "peak_db": db(peak), "rms_db": db(rms(&mono)), "crest_db": db(peak) - db(rms(&mono)),
+        "peak_db": db(peak), "true_peak_dbtp": finite(tp), "rms_db": db(rms(&mono)), "crest_db": db(peak) - db(rms(&mono)),
         "correlation": correlation(l, r), "bands_db": bm,
         "lufs_integrated": finite(li), "lufs_short_max": finite(ls),
         "mono_loss_db": lm, "side_mid_low_db": width.map(finite).unwrap_or(Value::Null),
-    }))
+    })
 }
 
 pub struct Opts {
@@ -354,7 +365,29 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let o = parse_args(args)?;
     let mix = Path::new(&o.mix);
     if o.json {
-        let mut p = profile(mix, o.span.0, o.span.1)?;
+        let (a, tp) = read(mix, o.span.0, o.span.1, true)?;
+        let mut p = audio_profile(mix, o.span.0, o.span.1, &a, tp);
+        if let Some(rf) = &o.reference {
+            let (ri, bands) = reference(rf, o.ref_span)?;
+            let mut levels = Map::new();
+            let mut delta = Map::new();
+            for ((_, _, name), level) in BANDS.iter().zip(bands) {
+                levels.insert(name.to_string(), json!(level));
+                delta.insert(name.to_string(), json!(p["bands_db"][*name].as_f64().map(|x| x - level)));
+            }
+            p["reference"] = json!({
+                "file": rf, "start": o.ref_span.0, "end": o.ref_span.1,
+                "lufs_integrated": ri, "delta_lu": p["lufs_integrated"].as_f64().map(|x| x - ri),
+                "bands_db": levels, "delta_db": delta,
+            });
+        }
+        if let (Some(bpm), Some(bars)) = (o.bpm, &o.bars) {
+            p["bpm"] = json!(bpm);
+            p["bars"] = json!(arc(&mono_of(&a.l, &a.r), a.sr, bpm, bars).iter()
+                .map(|(start, end, d, change)| json!({
+                    "start_bar": start, "end_bar": end, "rms_db": d, "delta_db": change
+                })).collect::<Vec<_>>());
+        }
         if !o.target.is_empty() {
             let refs = load_profiles(&o.target)?;
             let cor = target_corridor(&refs)?;
@@ -373,8 +406,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
     report(&o)
 }
 
+fn reference(path: &str, span: (Option<f64>, Option<f64>)) -> Result<(f64, Vec<f64>), String> {
+    let b = load(Path::new(path), span.0, span.1)?;
+    let (ri, _) = file_lufs(&b.l, &b.r, b.sr, b.mono);
+    Ok((ri, band_energy(&mono_of(&b.l, &b.r), b.sr)))
+}
+
 fn report(o: &Opts) -> Result<(), String> {
-    let a = load(Path::new(&o.mix), o.span.0, o.span.1)?;
+    let (a, tp) = read(Path::new(&o.mix), o.span.0, o.span.1, true)?;
     let n = a.l.len().min(a.r.len());
     let (l, r) = (&a.l[..n], &a.r[..n]);
     let mono = mono_of(l, r);
@@ -383,7 +422,7 @@ fn report(o: &Opts) -> Result<(), String> {
     let name = Path::new(&o.mix).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     println!("\n── {name}   {:.1} s @ {:.0} Hz", n as f64 / a.sr, a.sr);
     let note = if crest < 8.0 { "   ← squashed; the chain is flattening the performance" } else if crest > 14.0 { "   ← very open; fine, unless it feels quiet next to the reference" } else { "" };
-    println!("   peak {:+6.2} dBFS    rms {:+6.2} dB    crest {:5.1} dB{note}", db(peak), db(rms(&mono)), crest);
+    println!("   peak {:+6.2} dBFS    true peak {:+6.2} dBTP    rms {:+6.2} dB    crest {:5.1} dB{note}", db(peak), tp, db(rms(&mono)), crest);
     let (integrated, short_max) = file_lufs(l, r, a.sr, a.mono);
     println!("   loudness {integrated:6.1} LUFS integrated    {short_max:6.1} LUFS loudest 3 s");
     let corr = correlation(l, r);
@@ -392,12 +431,10 @@ fn report(o: &Opts) -> Result<(), String> {
     let mine = band_energy(&mono, a.sr);
     let theirs = match &o.reference {
         Some(rf) => {
-            let b = load(Path::new(rf), o.ref_span.0, o.ref_span.1)?;
-            let rn = b.l.len().min(b.r.len());
-            let (ri, _) = file_lufs(&b.l[..rn], &b.r[..rn], b.sr, b.mono);
+            let (ri, bands) = reference(rf, o.ref_span)?;
             let d = integrated - ri;
             println!("   reference {ri:6.1} LUFS — this mix is {d:+.1} LU{}", if d.abs() > 1.0 { "   ← gain-match before comparing by ear" } else { "" });
-            Some(band_energy(&mono_of(&b.l[..rn], &b.r[..rn]), b.sr))
+            Some(bands)
         }
         None => None,
     };
@@ -450,19 +487,32 @@ fn print_target(mine: &[f64], cor: &[(f64, f64)], n_refs: usize) {
     println!("   (move EQ / Multiband only where a band is outside; inside the corridor is taste)");
 }
 
-fn print_arc(mono: &[f64], sr: f64, bpm: f64, bars: &[usize]) {
+fn arc(mono: &[f64], sr: f64, bpm: f64, bars: &[usize]) -> Vec<(usize, usize, Option<f64>, Option<f64>)> {
     let bar_s = 60.0 / bpm * 4.0;
+    let mut rows = Vec::new();
+    let (mut start, mut prev) = (0, None);
+    for &end in bars {
+        let i0 = (start as f64 * bar_s * sr) as usize;
+        let i1 = ((end as f64 * bar_s * sr) as usize).min(mono.len());
+        let d = (i0 < i1).then(|| db(rms(&mono[i0..i1])));
+        rows.push((start, end, d, d.zip(prev).map(|(d, p)| d - p)));
+        (start, prev) = (end, d);
+    }
+    rows
+}
+
+fn print_arc(mono: &[f64], sr: f64, bpm: f64, bars: &[usize]) {
     println!("\n   section arc @ {bpm:.0} BPM");
-    let mut edges = vec![0usize];
-    edges.extend(bars);
-    let mut prev: Option<(String, f64)> = None;
-    for w in edges.windows(2) {
-        let (i0, i1) = ((w[0] as f64 * bar_s * sr) as usize, ((w[1] as f64 * bar_s * sr) as usize).min(mono.len()));
-        let d = db(rms(&mono[i0.min(i1)..i1]));
-        let name = format!("bars {}-{}", w[0], w[1]);
-        let arrow = prev.as_ref().map(|(pn, pd)| format!("   {:+5.1} dB vs {pn}", d - pd)).unwrap_or_default();
-        println!("   {name:12} bars {:3}-{:<3} {d:6.1} dB {}{arrow}", w[0], w[1], "█".repeat((62.0 + d).max(0.0) as usize));
-        prev = Some((name, d));
+    let mut prev = String::new();
+    for (start, end, d, delta) in arc(mono, sr, bpm, bars) {
+        let name = format!("bars {start}-{end}");
+        let Some(d) = d else {
+            println!("   {name:12} no audio in this range");
+            continue;
+        };
+        let arrow = delta.map(|x| format!("   {x:+5.1} dB vs {prev}")).unwrap_or_default();
+        println!("   {name:12} bars {start:3}-{end:<3} {d:6.1} dB {}{arrow}", "█".repeat((62.0 + d).max(0.0) as usize));
+        prev = name;
     }
 }
 

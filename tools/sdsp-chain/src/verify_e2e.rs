@@ -117,6 +117,8 @@ fn verify_controls_and_table() {
     assert_eq!(res["verdict"], "UNKNOWN");
     assert!(res["reasons"][0].as_str().unwrap().contains("mix_phase"));
 
+    assert!(res["reasons"].to_string().contains("sdsp-chain check"));
+
     // The table form prints both instruments and the verdict; the JSON thresholds are the documented ones.
     let (code, _, text) = verify(&d, "before.toml", "after.toml", &["--labels", "before,after"]);
     assert_eq!(code, 0);
@@ -145,4 +147,69 @@ fn a_stem_is_one_part_however_the_tracks_are_written() {
     let (heard, muted) = rms("muted.toml", "chord");
     assert!(heard > -40.0 && muted < -100.0, "chord {heard} dB, muted {muted} dB");
     let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn check_inter_sample_peak() {
+    let d = fixture("peak");
+    let wav = d.join("phase.wav");
+    write_wav(&wav, &[0.5, 0.5, -0.5, -0.5].repeat(SR as usize / 4));
+    let out = Command::new(chain_bin()).arg("check").arg(&wav).arg("--json").output().unwrap();
+    let p: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!((p["peak_db"].as_f64().unwrap() + 6.02).abs() < 0.01);
+    let tp = p["true_peak_dbtp"].as_f64().expect("missing true peak");
+    assert!((tp + 3.01).abs() < 0.5, "{tp}");
+    let text = Command::new(chain_bin()).arg("check").arg(wav).output().unwrap();
+    assert!(String::from_utf8_lossy(&text.stdout).contains(&format!("{tp:+6.2} dBTP")));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn check_reference_and_bars() {
+    let d = fixture("bars");
+    let mut x = tones(&[(1000.0, 0.2)]);
+    for v in &mut x[(2 * SR) as usize..] { *v *= 0.5; }
+    write_wav(&d.join("step.wav"), &x);
+    let mut cmd = Command::new(chain_bin());
+    cmd.current_dir(&d).args(["check", "step.wav", "--ref", "step.wav", "--ref-start", "2",
+                              "--ref-end", "4", "--bpm", "120", "--bars", "1,2"]);
+    let text = String::from_utf8(cmd.output().unwrap().stdout).unwrap();
+    let out = cmd.arg("--json").output().unwrap();
+    let p: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let r = &p["reference"];
+    let delta = r["delta_lu"].as_f64().expect("missing reference");
+    assert!((delta - 3.98).abs() < 0.2 && text.contains(&format!("{delta:+.1} LU")));
+    assert_eq!(r["delta_db"].as_object().unwrap().len(), 8);
+    assert_eq!(p["bars"][0]["start_bar"], 0);
+    assert!(p["bars"][0]["delta_db"].is_null());
+    assert_eq!(p["bars"][1]["end_bar"], 2);
+    let change = p["bars"][1]["delta_db"].as_f64().unwrap();
+    assert!((change + 6.02).abs() < 0.01 && text.contains(&format!("{change:+.1} dB vs bars 0-1")));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn finite_file_edges_and_empty_bars() {
+    let d = fixture("edges");
+    let wav = d.join("edges.wav");
+    let mut x = tones(&[(100., 0.5)]);
+    x.rotate_left(120); // 1 s and 2 s are crests
+    let n = x.len();
+    x[n-4800..].fill(0.);
+    x[n-2..].fill(0.9);
+    write_wav(&wav, &x);
+    let mut cmd = Command::new(chain_bin());
+    cmd.arg("check").arg(&wav).args(["--bpm", "120", "--bars", "2,3"]);
+    let text = String::from_utf8(cmd.output().unwrap().stdout).unwrap();
+    let report = |extra: &[&str]| -> Value {
+        let out = Command::new(chain_bin()).arg("check").arg(&wav).arg("--json").args(extra).output().unwrap();
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let p = report(&["--bpm", "120", "--bars", "2,3"]);
+    assert!((p["true_peak_dbtp"].as_f64().unwrap() - 1.08).abs() < 0.03);
+    let cut = report(&["--start", "1", "--end", "2"]);
+    assert!((cut["true_peak_dbtp"].as_f64().unwrap() + 6.02).abs() < 0.02);
+    let last = &p["bars"][1];
+    assert!(last["rms_db"].is_null() && last["delta_db"].is_null() && text.contains("no audio"));
+    std::fs::remove_dir_all(d).unwrap();
 }

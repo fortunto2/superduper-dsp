@@ -59,6 +59,7 @@ impl SidechainCache {
 
 pub(crate) fn run_chain(
     label: &str,
+    track: &str,
     mut cur: Audio,
     stages: &[ResolvedStage],
     default_sc: Option<&str>,
@@ -97,7 +98,7 @@ pub(crate) fn run_chain(
         if st.spec.key == "morph" {
             check_morph_target(st, sc.is_some(), &cur)?;
         }
-        let io = StageIo { input: &cur, sidechain: sc.as_ref(), bpm };
+        let io = StageIo { track, input: &cur, sidechain: sc.as_ref(), bpm };
         cur = (st.spec.render)(&st.params, &st.auto, io)?;
         check_finite(&format!("stage {} ({})", i + 1, st.spec.key), &cur)?;
         let mut tag = format!("{label}{}. {}", i + 1, st.spec.key);
@@ -310,6 +311,7 @@ pub(crate) fn render(cfg: &Config, cli_input: Option<PathBuf>, capture: Option<&
     }
     run_chain(
         "  ",
+        "",
         master,
         &master_stages,
         cfg.sidechain.as_deref().filter(|p| !p.is_empty()),
@@ -495,7 +497,8 @@ pub(crate) fn instrument_job(t: &TrackCfg, tname: &str, ikey: &String) -> Result
         let id = ispec.param(key)?;
         params.push((id, in_range(ikey, ispec.params, id, v)?));
     }
-    let motion = InstrumentMotion::resolve(&ispec, t.preset, &mut params, &t.automate)?;
+    let mut motion = InstrumentMotion::resolve(&ispec, t.preset, &mut params, &t.automate)?;
+    motion.track = tname.to_owned();
     if ["wave", "kubyz"].contains(&ikey.as_str()) && motion.preset.is_empty() {
         eprintln!("  note: {ikey} without a preset uses ~/.superduper-dsp/{ikey}/last.json");
     }
@@ -650,6 +653,7 @@ fn mix_tracks(
         let default_sc = t.sidechain.as_deref().or(cfg.sidechain.as_deref());
         let rendered = run_chain(
             "  ",
+            &t.name,
             t.audio,
             &t.stages,
             default_sc.filter(|p| !p.is_empty()),

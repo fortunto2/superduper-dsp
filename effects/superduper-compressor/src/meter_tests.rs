@@ -42,9 +42,17 @@ fn reduction_beyond_bar_range() {
 
 #[test]
 fn meter_decay_follows_elapsed_time() {
-    for block in [64, 512] {
-        let (_, held) = driven(block, 0);
-        let (_, released) = driven(block, 49152);
-        assert!(held < -25. && released.abs() < 1., "block {block}: {held} to {released}");
+    // First frame of a block. Read while the meter is still falling.
+    let mut x = vec![0.; 16384];
+    x[8192..8256].fill(2.);
+    let meters = [64, 512, 4096].map(|block| {
+        let (_, s) = render(&x, block, false, None, true);
+        s.gain_reduction_db.load(Ordering::Relaxed)
+    });
+    println!("after burst: {meters:?}");
+    for v in meters {
+        assert!(v < -2. && (v - meters[0]).abs() < 0.1, "{meters:?}");
     }
+    let (_, released) = driven(512, 49152);
+    assert!(released.abs() < 1.);
 }

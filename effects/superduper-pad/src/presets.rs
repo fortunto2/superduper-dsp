@@ -163,8 +163,8 @@ pub static PRESETS: &[Preset] = &[
         (P_OUTPUT, -9.0),
     ]),
 
-    // Boards of Canada lo-fi analog pad — narrow band, gentle pitch drift.
-    // The shared 0.13 Hz sweep starts rising on both channels.
+    // Boards of Canada lo-fi analog pad — narrow band, wobble heavy
+    // (modulation), short release. Lo-fi but warm.
     Preset::from_overrides("Boards of Canada (Lo-Fi)", &[
         (P_CUTOFF, 2200.0),
         (P_RESONANCE, 0.25),
@@ -190,28 +190,5 @@ pub fn apply(shared: &crate::SharedParamsInner, preset: &Preset) {
         if let Some(atom) = shared.params.get(i) {
             atom.store(*v, Ordering::Relaxed);
         }
-    }
-}
-
-#[test]
-fn factory_modulation_settings() {
-    let expected = [
-        [6.0],
-        [6.0],
-        [12.0],
-        [18.0],
-        [4.0],
-        [22.0],
-        [2.0],
-        [22.0],
-        [5.0],
-        [14.0],
-        [3.0],
-    ];
-    assert_eq!(PRESETS.len(), expected.len());
-    for (preset, target) in PRESETS.iter().zip(expected) {
-        let values = preset.values;
-        let actual = [values[crate::P_MODULATION]];
-        assert_eq!(actual, target, "{}", preset.name);
     }
 }

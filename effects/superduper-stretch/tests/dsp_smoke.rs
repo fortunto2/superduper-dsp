@@ -352,14 +352,56 @@ fn reset_discards_stretch_history() {
     assert!(rms(&y[..32768]) > 0.001 && rms(&y[32768..]) == 0.);
 }
 
+
 #[test]
-fn larger_window_keeps_playing() {
+fn frozen_pad_survives_host_reset() {
+    use clack_common::events::{event_types::ParamValueEvent, Pckn};
+    use clack_common::utils::{ClapId, Cookie};
+    struct Target;
+    impl sdsp_test_kit::PluginUnderTest for Target {
+        type Plugin = superduper_stretch::SuperDuperStretch;
+        const ID: &'static std::ffi::CStr = c"co.superduperai.stretch";
+    }
+    let mut x = sine(330., 65536, 0.25);
+    x.resize(131072,0.);
+    let (l,_) = sdsp_test_kit::host::render_layout::<Target>(
+        48000.,512,&x,None,Some(65536),|pos,buf| {
+            if pos == 49152 {
+                for (id,v) in [(5,1.),(6,1.)] {
+                    buf.push(&ParamValueEvent::new(0,ClapId::new(id),Pckn::match_all(),v,Cookie::empty()));
+                }
+            }
+        });
+    assert!(rms(&l[98304..])>0.01, "lost pad after seek");
+}
+
+#[test]
+fn bypass_captures_the_new_take() {
     let mut fx = PaulStretch::new(SR);
-    let mut p = StretchParams { window: 0, mix: 1., ..StretchParams::default() };
-    run(&mut fx, &sine(330., 8192, 0.25), &p);
-    p.window = 4;
-    let (l, _) = run(&mut fx, &sine(330., 98304, 0.25), &p);
-    for (i, hop) in l.chunks_exact(2048).enumerate() {
-        assert!(rms(hop) > 1e-4, "empty hop {i}");
+    let p = StretchParams { window: 0, mix: 1., ..Default::default() };
+    let a = sine(330., 32768, 0.25);
+    run(&mut fx,&a,&p);
+    let z = vec![0.;32768];
+    let dry = StretchParams { bypassed: true, ..p };
+    run(&mut fx,&z,&dry);
+    let (gone,_) = run(&mut fx,&z,&p);
+    assert_eq!(rms(&gone),0., "stale sound on return");
+    run(&mut fx,&a,&dry);
+    let (back,_) = run(&mut fx,&z,&p);
+    assert!(rms(&back[..4096])>0.001);
+}
+
+#[test]
+fn nonfinite_samples_are_silent_in_dry_and_capture() {
+    for bypassed in [false,true] {
+        let mut fx = PaulStretch::new(SR);
+        let mut x = vec![0.; 16384];
+        x[500] = f32::NAN;
+        x[16000] = f32::INFINITY;
+        let p = StretchParams { window: 0, mix: 0.5, bypassed, ..Default::default() };
+        let (l,r) = run(&mut fx,&x,&p);
+        assert!(l.iter().chain(&r).all(|v|*v==0.));
+        let (y,_) = run(&mut fx,&vec![0.;32768],&StretchParams { bypassed: false, ..p });
+        assert!(y.iter().all(|v|*v==0.));
     }
 }

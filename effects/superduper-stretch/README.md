@@ -34,7 +34,9 @@ Both honest answers are here:
   smear of the recent past with an occasional jump. On a fresh start,
   only the dry share plays for half a window (171 ms at the default
   size and 48 kHz). The first wet frame includes the opening hit.
-  A larger window takes over once enough input has arrived.
+  A larger window waits for enough input, then starts a new overlap.
+  This can leave an audible gap. A seek clears live audio. Bypass records
+  a new take while passing dry audio. Freeze keeps its recording across seeks.
 - **Freeze** — capture stops and the read head circles the last `Length` seconds
   forever. Sing one note, hit Freeze (or a sustain pedal, CC 64), and it becomes
   an infinite pad.

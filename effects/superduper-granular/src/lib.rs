@@ -72,7 +72,7 @@ pub const PARAMS: &[ParamDef] = &[
     ParamDef { id: 11, name: b"Sync",     min: 0.0,   max: 1.0,   default: 0.0,   unit: ""     },
     ParamDef { id: 12, name: b"Div",      min: 0.0,   max: 11.0,  default: 10.0,  unit: ""     },
     ParamDef { id: 13, name: b"Mix",      min: 0.0,   max: 1.0,   default: 1.0,   unit: ""     },
-    ParamDef { id: 14, name: b"Output",   min: -24.0, max: 24.0,  default: 6.9,   unit: "dB"   },
+    ParamDef { id: 14, name: b"Output",   min: -24.0, max: 24.0,  default: 0.0,   unit: "dB"   },
     ParamDef { id: 15, name: b"Preset",   min: 0.0,   max: (PRESET_COUNT - 1) as f64, default: 0.0, unit: "" },
 ];
 

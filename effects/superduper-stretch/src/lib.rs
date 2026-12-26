@@ -286,6 +286,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
     }
 
     fn reset(&mut self) {
+        if self.shared.params[P_FREEZE].load(Ordering::Relaxed) >= 0.5 { return; }
         self.stretch.reset();
         self.shared.read_phase.store(0., Ordering::Relaxed);
         self.shared.write_phase.store(0., Ordering::Relaxed);

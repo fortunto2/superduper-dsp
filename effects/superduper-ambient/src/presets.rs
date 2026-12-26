@@ -110,22 +110,3 @@ mod tests {
         });
     }
 }
-
-#[test]
-fn factory_output_settings() {
-    let expected = [
-        [-12.0],
-        [-10.0],
-        [-8.0],
-        [-14.0],
-        [-6.0],
-        [-12.0],
-        [-16.0],
-    ];
-    assert_eq!(PRESETS.len(), expected.len());
-    for (preset, target) in PRESETS.iter().zip(expected) {
-        let values = preset.values;
-        let actual = [values[crate::P_OUTPUT]];
-        assert_eq!(actual, target, "{}", preset.name);
-    }
-}

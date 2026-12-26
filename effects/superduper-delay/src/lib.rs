@@ -90,7 +90,7 @@ pub const PARAMS: &[ParamDef] = &[
     ParamDef { id: 3, name: b"Tone",     min: 200.0,  max: 20000.0, default: 6500.0, unit: "Hz" },
     // Drive applies tape-style saturation IN the feedback path — each repeat is degraded.
     ParamDef { id: 4, name: b"Drive",    min: 0.0,    max: 12.0,   default: 1.0,   unit: "dB" },
-    ParamDef { id: 5, name: b"Mix",      min: 0.0,    max: 1.0,    default: 0.155,  unit: ""   },
+    ParamDef { id: 5, name: b"Mix",      min: 0.0,    max: 1.0,    default: 0.35,  unit: ""   },
     // 0 = Stereo, 1 = Ping-Pong, 2 = Slap (Haas)
     ParamDef { id: 6, name: b"Mode",     min: 0.0,    max: 2.0,    default: 0.0,   unit: ""   },
     // Ducking — sidechain port if routed, else dry input as key.
@@ -215,6 +215,7 @@ pub struct PluginAudioProcessor<'a> {
     fb_l: f32,
     fb_r: f32,
     /// 2-pole slew on the Time parameter — produces tape doppler on sweep.
+    first_audio: bool,
     slew_time_l: SlewLimiter2Pole,
     slew_time_r: SlewLimiter2Pole,
     smooth_feedback: SmoothedParam,
@@ -288,6 +289,7 @@ impl<'a> PluginAudioProcessor<'a> {
             tone_r: OnePoleLp::default(),
             fb_l: 0.0,
             fb_r: 0.0,
+            first_audio: true,
             slew_time_l: SlewLimiter2Pole::new(time_l),
             slew_time_r: SlewLimiter2Pole::new(time_r),
             smooth_feedback: SmoothedParam::new(load(P_FEEDBACK)),
@@ -321,6 +323,7 @@ impl PluginAudioProcessor<'_> {
         let sr = self.sample_rate;
         let load = |i: usize| self.shared.params[i].load(Ordering::Relaxed);
         let (l, r) = Self::initial_times(self.shared, sr);
+        self.first_audio = true;
         self.slew_time_l = SlewLimiter2Pole::new(l);
         self.slew_time_r = SlewLimiter2Pole::new(r);
         self.smooth_feedback = SmoothedParam::new(load(P_FEEDBACK));
@@ -440,6 +443,12 @@ fn stereo_process(
     // Slap mode: short fixed delay (~25 ms) on one side, no feedback.
     let slap_mode = mode == 2;
     let pingpong_mode = mode == 1;
+    // Automation can arrive after activate/reset, before the first sound.
+    if p.first_audio && !l_read.is_empty() {
+        p.first_audio = false;
+        p.slew_time_l = SlewLimiter2Pole::new(if slap_mode { 0.025 * sr } else { target_l });
+        p.slew_time_r = SlewLimiter2Pole::new(if slap_mode { 0.025 * sr } else { target_r });
+    }
 
     let Some((r_read, r_write)) = r else {
         // Mono fallback.

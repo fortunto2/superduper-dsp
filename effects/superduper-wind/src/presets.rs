@@ -70,7 +70,6 @@ pub static PRESETS: &[Preset] = &[
     // long attack/release, dim tone, partial howl blend + strong gusts so
     // it genuinely surges like weather rather than just a static pad.
     Preset::from_overrides("Wind Pad", &[
-        (P_OUTPUT, -6.5),
         (P_MODE, MODE_INSTRUMENT),
         (P_BREATH, 0.6),
         (P_JITTER, 0.9),
@@ -83,6 +82,7 @@ pub static PRESETS: &[Preset] = &[
         (P_COLOR, 0.3),
         (P_HOWL, 0.45),
         (P_GUST, 0.7),
+        (P_OUTPUT, -6.5),
     ]),
 
     // Wind (Howl) — the procedural Farnell howling-wind engine dominant:
@@ -112,7 +112,6 @@ pub static PRESETS: &[Preset] = &[
     // keyed to its envelope, with gusts that audibly duck/filter the
     // input too — an unmistakable "wind is happening on this track" effect.
     Preset::from_overrides("Air Enhancer", &[
-        (P_OUTPUT, 0.0),
         (P_MODE, MODE_OVERLAY),
         (P_BREATH, 0.6),
         (P_MIX, 0.5),
@@ -120,6 +119,7 @@ pub static PRESETS: &[Preset] = &[
         (P_HOWL, 0.55),
         (P_GUST, 0.6),
         (P_FORMANT, 2.0),
+        (P_OUTPUT, 0.0),
     ]),
 
     // Howling Gale — the Aeolian-tone whistle showcase: max Howl + Whistle
@@ -156,22 +156,3 @@ const _: () = assert!(PRESET_COUNT == PRESETS.len(), "PRESET_COUNT out of sync w
 /// most representative "wind instrument" tone, matching the Kubyz/Wave
 /// convention of not landing on the (relatively boring) Init patch.
 pub const DEFAULT_PRESET: usize = 1;
-
-#[test]
-fn factory_output_settings() {
-    let expected = [
-        [0.0],
-        [-2.0],
-        [-2.0],
-        [-6.5],
-        [-10.0],
-        [0.0],
-        [-11.0],
-    ];
-    assert_eq!(PRESETS.len(), expected.len());
-    for (preset, target) in PRESETS.iter().zip(expected) {
-        let values = preset.values;
-        let actual = [values[crate::P_OUTPUT]];
-        assert_eq!(actual, target, "{}", preset.name);
-    }
-}

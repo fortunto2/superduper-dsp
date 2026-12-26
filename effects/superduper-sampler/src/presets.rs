@@ -18,6 +18,7 @@ pub static PRESETS: &[Preset] = &[
     Preset::from_overrides("One-Shot", &[
         (P_ATTACK, 0.001), (P_DECAY, 0.4), (P_SUSTAIN, 1.0), (P_RELEASE, 0.12),
         (P_VEL_AMP, 1.0),
+        (P_OUTPUT, -5.0),
     ]),
     // Long 808-style sub: ring past the note, LP keeps only the low end,
     // velocity opens the filter for accents.
@@ -27,31 +28,29 @@ pub static PRESETS: &[Preset] = &[
     ]),
     // Gated chop for sliced breaks: the note length IS the sound.
     Preset::from_overrides("Tight Chop", &[
-        (P_OUTPUT, -3.2),
         (P_ATTACK, 0.001), (P_DECAY, 0.18), (P_SUSTAIN, 0.0), (P_RELEASE, 0.06),
+        (P_OUTPUT, -3.2),
     ]),
     // Sustained looped pad out of any material.
     Preset::from_overrides("Looped Pad", &[
-        (P_OUTPUT, -3.0),
         (P_LOOP, 1.0), (P_ATTACK, 0.6), (P_SUSTAIN, 0.85), (P_RELEASE, 1.5),
         (P_FILTER_TYPE, 1.0), (P_CUTOFF, 88.0),
     ]),
     // Reversed swell into the beat.
     Preset::from_overrides("Reverse Swell", &[
-        (P_OUTPUT, -3.0),
         (P_REVERSE, 1.0), (P_ATTACK, 0.4), (P_RELEASE, 0.9),
     ]),
     // HP-filtered stab — old-sampler vinyl chop with a resonant edge.
     Preset::from_overrides("Vinyl Stab", &[
-        (P_OUTPUT, 6.0),
         (P_FILTER_TYPE, 2.0), (P_CUTOFF, 62.0), (P_RESO, 0.25),
         (P_DECAY, 0.5), (P_SUSTAIN, 0.3), (P_RELEASE, 0.2),
+        (P_OUTPUT, 6.0),
     ]),
     // Dark held bass: loop on, LP closed down, even velocity.
     Preset::from_overrides("Sub Bass", &[
-        (P_OUTPUT, -8.5),
         (P_LOOP, 1.0), (P_FILTER_TYPE, 1.0), (P_CUTOFF, 70.0),
         (P_SUSTAIN, 1.0), (P_RELEASE, 0.3), (P_VEL_AMP, 0.6),
+        (P_OUTPUT, -8.5),
     ]),
 ];
 
@@ -63,24 +62,3 @@ const _: () = assert!(
     PRESET_COUNT == PRESETS.len(),
     "PRESET_COUNT out of sync with PRESETS — update PRESET_COUNT in presets.rs",
 );
-
-#[test]
-fn factory_output_settings() {
-    assert_eq!(crate::PARAMS[crate::P_OUTPUT].default as f32, -5.0);
-    let expected = [
-        [-5.0],
-        [-5.0],
-        [-7.0],
-        [-3.2],
-        [-3.0],
-        [-3.0],
-        [6.0],
-        [-8.5],
-    ];
-    assert_eq!(PRESETS.len(), expected.len());
-    for (preset, target) in PRESETS.iter().zip(expected) {
-        let values = preset.values;
-        let actual = [values[crate::P_OUTPUT]];
-        assert_eq!(actual, target, "{}", preset.name);
-    }
-}

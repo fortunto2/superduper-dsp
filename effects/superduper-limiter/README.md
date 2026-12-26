@@ -36,6 +36,10 @@ quantisation level. A final clamp keeps dithered samples within the ceiling.
 Use when bouncing to 16-bit WAV — kills truncation
 distortion on quiet tails.
 
+Bypass blends to and from the unprocessed signal over 5 ms. Both paths
+have the same delay. Seeking clears the audio delay and keeps the loudness
+readings and peak hold until you reset the meters.
+
 ## Parameters
 
 | Param | Range | Default |

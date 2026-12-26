@@ -56,7 +56,7 @@ pub const PARAMS: &[ParamDef] = &[
     ParamDef { id: 5, name: b"Distance", min: 0.0,   max: 1.0,  default: 0.0,  unit: ""   },
     ParamDef { id: 6, name: b"Width",    min: 0.0,   max: 2.0,  default: 1.0,  unit: ""   }, // stereo input: ±15° per unit
     ParamDef { id: 7, name: b"LFE",      min: -60.0, max: 0.0,  default: -60.0, unit: "dB" },
-    ParamDef { id: 8, name: b"Output",   min: -24.0, max: 12.0, default: -3.43,  unit: "dB" },
+    ParamDef { id: 8, name: b"Output",   min: -24.0, max: 12.0, default: 0.0,  unit: "dB" },
     ParamDef { id: 9, name: b"Monitor",  min: 0.0,   max: 1.0,  default: 0.0,  unit: ""   }, // Off / Stereo fold
 ];
 const STEPPED_PARAMS: &[u32] = &[0, 9];

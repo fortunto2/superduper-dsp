@@ -178,15 +178,23 @@ pub struct SharedParamsInner {
     /// project and reloaded by `activate`, so a reopened project, a sample-rate change
     /// or an offline render keeps the model instead of reverting to the default.
     pub current_model_path: parking_lot::Mutex<Option<std::path::PathBuf>>,
+    // GUI and state callbacks only. A restore supersedes older picker jobs.
+    selection: parking_lot::Mutex<u64>,
+    loaded_stamp: parking_lot::Mutex<Option<(u64, std::time::SystemTime)>>,
     /// Rate the current model was trained at, and the host's, for the mismatch warning.
     pub model_sr: AtomicF32,
     pub host_sr: AtomicF32,
 }
 
+fn stamp(path: &std::path::Path) -> Option<(u64, std::time::SystemTime)> {
+    let m = path.metadata().ok()?;
+    Some((m.len(), m.modified().ok()?))
+}
+
 const BUILTIN_NAME: &str = "Warm Tube (built-in)";
 
 /// Plugin state: the common block plus the chosen model's file. Projects saved before
-/// the field existed load with `None` and keep today's default behaviour.
+/// the field existed load with `None` and recall the built-in preamp.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NamState {
     #[serde(flatten)]
@@ -205,6 +213,7 @@ impl SharedParamsInner {
     /// Hand a freshly parsed model to the audio thread (main/GUI thread only). The model
     /// the previous swap retired is freed here, off the audio thread.
     pub fn queue_model(&self, net: NamModel, name: String, path: Option<std::path::PathBuf>, rate: f32) {
+        *self.loaded_stamp.lock() = path.as_deref().and_then(stamp);
         self.model_sr.store(rate, Ordering::Relaxed);
         drop(self.retired_net.lock().take());
         *self.pending_net.lock() = Some(net);
@@ -216,13 +225,16 @@ impl SharedParamsInner {
     /// load, else the saved file, else the library default, else the built-in preamp.
     /// The GUI name always matches what is returned.
     pub fn startup_model(&self) -> NamModel {
+        let selection = self.selection.lock();
         if let Some(net) = self.pending_net.lock().take() {
             return net;
         }
         let chosen = self.current_model_path.lock().clone();
         if let Some(path) = chosen {
+            *self.loaded_stamp.lock() = None;
             match try_load_nam(&path) {
                 Ok((net, name, rate)) => {
+                    *self.loaded_stamp.lock() = stamp(&path);
                     *self.current_model_name.lock() = name;
                     self.model_sr.store(rate, Ordering::Relaxed);
                     return net;
@@ -241,13 +253,14 @@ impl SharedParamsInner {
         let factory_only = std::env::var_os("SUPERDUPER_NAM_FACTORY").is_some();
         let lib = superduper_synth_core::home_dir()
             .join(".superduper-dsp/nam/wavenet_a1_standard.nam");
-        if !factory_only && lib.exists() {
+        if *selection == 0 && !factory_only && lib.exists() {
             if let Ok((net, name, rate)) = try_load_nam(&lib) {
                 slog!("activate: loaded {} ({} params)", name, net.param_count());
                 *self.current_model_name.lock() = name;
                 self.model_sr.store(rate, Ordering::Relaxed);
                 // Remember it, so the project recalls this file and not whatever the
                 // library default is on the machine that reopens it.
+                *self.loaded_stamp.lock() = stamp(&lib);
                 *self.current_model_path.lock() = Some(lib);
                 return net;
             }
@@ -280,13 +293,30 @@ impl SharedParamsInner {
         self.bypass.store(state.base.bypass, Ordering::Relaxed);
         self.active_preset.store(state.base.active_preset, Ordering::Relaxed);
         *self.scope.key_track.lock() = state.base.key_track;
-        let Some(path) = state.model_path else { return Ok(()) };
+        let mut selection = self.selection.lock();
+        *selection += 1;
+        let Some(path) = state.model_path else {
+            // Replace a pending capture too, even if the audio thread hasn't taken it.
+            if self.current_model_path.lock().is_some() {
+                self.queue_model(make_default_net(), BUILTIN_NAME.into(), None, DEFAULT_MODEL_RATE);
+            }
+            return Ok(());
+        };
+        let before = stamp(&path);
+        if before.is_some() && before == *self.loaded_stamp.lock()
+            && self.current_model_path.lock().as_ref() == Some(&path) {
+            return Ok(());
+        }
         match try_load_nam(&path) {
-            Ok((net, name, rate)) => self.queue_model(net, name, Some(path), rate),
+            Ok((net, name, rate)) => {
+                self.queue_model(net, name, Some(path), rate);
+                *self.loaded_stamp.lock() = before;
+            }
             Err(e) => {
                 // Keep the path, so saving again on this machine does not lose it.
                 slog!("state: model {:?} failed: {}", path, e);
                 self.queue_model(make_default_net(), fallback_name(&path), Some(path), DEFAULT_MODEL_RATE);
+                *self.loaded_stamp.lock() = None;
             }
         }
         Ok(())
@@ -339,6 +369,8 @@ impl PluginShared {
                 pending_net: parking_lot::Mutex::new(None),
                 retired_net: parking_lot::Mutex::new(None),
                 current_model_path: parking_lot::Mutex::new(None),
+                selection: parking_lot::Mutex::new(0),
+                loaded_stamp: parking_lot::Mutex::new(None),
                 model_sr: AtomicF32::new(DEFAULT_MODEL_RATE),
                 host_sr: AtomicF32::new(DEFAULT_MODEL_RATE),
             }),
@@ -968,6 +1000,43 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         t.load_state_json(&json).unwrap();
         assert!(t.current_model_name.lock().contains("not found"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn pathless_restore_replaces_live_and_pending_capture() {
+        let dir = std::env::temp_dir().join(format!("sdsp-pathless-{}",std::process::id()));
+        let p = linear_nam(&dir);
+        let s = PluginShared::new();
+        let (mut live,name,rate) = try_load_nam(&p).unwrap();
+        s.queue_model(try_load_nam(&p).unwrap().0,name,Some(p),rate);
+        s.load_state_json(&PluginShared::new().save_state_json()).unwrap();
+        swap_pending_model(&s, &mut live, &mut None);
+        assert!(s.current_model_path.lock().is_none());
+        assert_eq!(*s.current_model_name.lock(),BUILTIN_NAME);
+        assert_eq!(live.param_count(),make_default_net().param_count());
+        assert!(s.pending_net.lock().is_none());
+        assert_eq!(s.startup_model().param_count(),live.param_count());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unchanged_running_file_keeps_history_but_a_rewrite_reloads() {
+        let dir = std::env::temp_dir().join(format!("sdsp-unchanged-{}",std::process::id()));
+        let p = linear_nam(&dir);
+        let s = PluginShared::new();
+        let (net,name,rate) = try_load_nam(&p).unwrap();
+        s.queue_model(net,name,Some(p.clone()),rate);
+        let json = s.save_state_json();
+        let mut live = s.startup_model();
+        live.process(1.);
+        s.load_state_json(&json).unwrap();
+        assert!(s.pending_net.lock().is_none(),"same file requeued");
+        assert!(live.process(0.).abs() > 0.1);
+        let text = std::fs::read_to_string(&p).unwrap();
+        std::fs::write(&p,format!("{text} ")).unwrap();
+        s.load_state_json(&json).unwrap();
+        assert!(s.pending_net.lock().is_some());
         let _ = std::fs::remove_dir_all(dir);
     }
 

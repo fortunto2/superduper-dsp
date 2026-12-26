@@ -572,8 +572,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             self.host.request_restart();
         }
 
-        let mut max_gr_db: f32 = 0.0;
-
         // ---- Snapshot the sidechain port (index 1) before touching main ----
         // AI-NOTE: keying, latch persistence and release-on-silent-key are
         // pinned by tests/sidechain_e2e.rs (two-port clack-host e2e).
@@ -588,8 +586,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // Bypass runs the whole DSP and outputs the dry tap it delayed: the
         // plugin keeps its reported latency (PDC does not move on A/B) and
         // the delay lines / detector stay warm for un-bypass.
-        let mut bypass_gr_db: f32 = 0.0;
-        let max_gr = if bypassed { &mut bypass_gr_db } else { &mut max_gr_db };
         superduper_synth_core::effect::run_main_port_with(&**shared, &mut audio, |_bypassed, l_read, l_write, r| {
             if let Some((r_read, r_write)) = r {
                 process_stereo_block(
@@ -600,7 +596,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                     os_mode, curve, range_target, hold_target,
                     sc_hpf_freq, sc_present, auto_rel,
                     ms_mode, dual, bypassed,
-                    max_gr,
                 );
             } else if let (Some(mut r_in), Some(mut r_out)) = (self.mono_r_in.take(), self.mono_r_out.take()) {
                 let n = l_read.len().min(r_in.len());
@@ -613,21 +608,12 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                     os_mode, curve, range_target, hold_target,
                     sc_hpf_freq, sc_present, auto_rel,
                     ms_mode, dual, bypassed,
-                    max_gr,
                 );
                 self.mono_r_in = Some(r_in);
                 self.mono_r_out = Some(r_out);
             }
         })?;
 
-        // Push the strongest GR seen this block out for the GUI meter.
-        // Peak-hold w/ slow release so the bar reads ~max recent value.
-        let release_coef = (-(audio.frames_count() as f32) / (0.15 * sr)).exp(); // 150 ms decay
-        if max_gr_db < self.meter_smooth {
-            self.meter_smooth = max_gr_db;
-        } else {
-            self.meter_smooth = max_gr_db + (self.meter_smooth - max_gr_db) * release_coef;
-        }
         self.shared
             .gain_reduction_db
             .store(self.meter_smooth, Ordering::Relaxed);
@@ -686,9 +672,10 @@ fn process_stereo_block(
     ms_mode: bool,
     d: DualBlock,
     bypassed: bool,
-    max_gr_db: &mut f32,
 ) {
     let n = l_read.len().min(r_read.len());
+    // Decay from the actual transient, including the rest of its block.
+    let meter_decay = (-1.0 / (0.15 * sr)).exp();
     let look_max_samples = sr * 0.001 * MAX_LOOKAHEAD_MS;
     // The target sets the hard bound and switches delay paths immediately.
     // Only the tanh colour follows the smoothed parameter.
@@ -737,7 +724,7 @@ fn process_stereo_block(
         p.blk_gr_rms = p.blk_gr_rms.min(det.rms_gr_db);
         p.blk_gr_peak = p.blk_gr_peak.min(det.peak_gr_db);
         let gr_db = det.gr_db;
-        if gr_db < *max_gr_db { *max_gr_db = gr_db; }
+        if !bypassed { p.meter_smooth = gr_db.min(p.meter_smooth * meter_decay); }
 
         let gain_lin = 10f32.powf((gr_db + makeup) / 20.0);
 

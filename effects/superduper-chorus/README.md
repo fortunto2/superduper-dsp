@@ -25,7 +25,7 @@ For separate vocal doubles with timing and pitch controls, try [Double](../super
 | Spread | 0..1 (L/R phase offset) | 1 |
 | Width | 0..1 (stereo) | 1 |
 | Feedback | 0..0.9 | 0 |
-| Mix | 0..1 | 0.15 |
+| Mix | 0..1 | 0.5 |
 
 ## Presets
 

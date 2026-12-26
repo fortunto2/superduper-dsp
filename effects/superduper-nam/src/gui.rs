@@ -63,7 +63,7 @@ fn preflight(path: &std::path::Path) -> (String, Option<String>) {
         return ("?".into(), Some("invalid JSON".into()));
     };
     let arch = file.architecture.clone();
-    match superduper_synth_core::nam::NamModel::from_nam_file(&file) {
+    match superduper_synth_core::nam::NamModel::validate(&file) {
         Ok(_) => (arch, None),
         Err(e) => (arch, Some(e.to_string())),
     }
@@ -196,6 +196,7 @@ struct GuiState {
     preset_names: Vec<&'static str>,
     bar: Option<superduper_synth_core::preset_bar::PresetBar>,
     library: Vec<LibraryEntry>,
+    picker: Picker,
     last_load_error: Option<String>,
     pending_delete: Option<std::path::PathBuf>,
     url_input: String,
@@ -230,6 +231,7 @@ pub fn open_window<P: HasRawWindowHandle>(
         bar: None,
         preset_names: PRESETS.iter().map(|p| p.name).collect(),
         library: scan_library(),
+        picker: Picker::default(),
         last_load_error: None,
         pending_delete: None,
         url_input: String::new(),
@@ -272,6 +274,7 @@ impl Headless {
             bar: None,
             preset_names: PRESETS.iter().map(|p| p.name).collect(),
             library: Vec::new(),
+            picker: Picker::default(),
             last_load_error: None,
             pending_delete: None,
             url_input: String::new(),
@@ -299,6 +302,48 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
     });
 }
 
+// At most one worker and one waiting selection per window. Never detach
+// a loader that could execute plugin code after the library is unloaded.
+#[derive(Default)]
+struct Picker {
+    next: Option<(u64, std::path::PathBuf)>,
+    worker: Option<std::thread::JoinHandle<Result<(), String>>>,
+}
+
+impl Drop for Picker {
+    fn drop(&mut self) {
+        if let Some(worker) = self.worker.take() { let _ = worker.join(); }
+    }
+}
+
+impl GuiState {
+    fn choose(&mut self, path: std::path::PathBuf) {
+        let mut id = self.shared.selection.lock();
+        *id += 1;
+        self.picker.next = Some((*id, path));
+        self.last_load_error = None;
+    }
+
+    fn poll_picker(&mut self) {
+        if self.picker.worker.as_ref().is_some_and(|h| !h.is_finished()) { return; }
+        if let Some(h) = self.picker.worker.take() {
+            self.last_load_error = h.join().unwrap_or_else(|_| Err("model loader failed".into())).err();
+        }
+        let Some((id,path)) = self.picker.next.take() else { return };
+        let shared = self.shared.clone();
+        self.picker.worker = Some(std::thread::spawn(move || {
+            let before = crate::stamp(&path);
+            let result = try_load_nam(&path);
+            let selection = shared.selection.lock();
+            if id != *selection { return Ok(()); }
+            let (net,name,rate) = result.map_err(|e| format!("{}: {e}", path.display()))?;
+            shared.queue_model(net,name,Some(path),rate);
+            *shared.loaded_stamp.lock() = before;
+            Ok(())
+        }));
+    }
+}
+
 fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
     egui::ScrollArea::vertical().show(ui, |ui| {
         // ============= File-drop accept zone ==============
@@ -313,13 +358,7 @@ fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
                         state.library = scan_library();
                         // Auto-load whatever the user dropped — most users
                         // want immediate audio feedback.
-                        match try_load_nam(&dest) {
-                            Ok((net, name, rate)) => {
-                                state.shared.queue_model(net, name, Some(dest.clone()), rate);
-                                state.last_load_error = None;
-                            }
-                            Err(e) => state.last_load_error = Some(e.to_string()),
-                        }
+                        state.choose(dest);
                     }
                     Err(e) => state.last_load_error = Some(format!("import: {e}")),
                 }
@@ -342,10 +381,7 @@ fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
             match result {
                 Ok(path) => {
                     state.library = scan_library();
-                    if let Ok((net, name, rate)) = try_load_nam(&path) {
-                        state.shared.queue_model(net, name, Some(path.clone()), rate);
-                    }
-                    state.last_load_error = None;
+                    state.choose(path);
                 }
                 Err(e) => state.last_load_error = Some(e),
             }
@@ -407,16 +443,7 @@ fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
         // Load helper closure — invoked by arrow buttons + list clicks.
         let load_by_lib_index = |state: &mut GuiState, lib_idx: usize| {
             if let Some(entry) = state.library.get(lib_idx).cloned() {
-                match try_load_nam(&entry.path) {
-                    Ok((net, name, rate)) => {
-                        state.shared.queue_model(net, name, Some(entry.path.clone()), rate);
-                        state.last_load_error = None;
-                    }
-                    Err(e) => {
-                        state.last_load_error =
-                            Some(format!("{}: {}", entry.path.display(), e));
-                    }
-                }
+                state.choose(entry.path);
             }
         };
 
@@ -642,16 +669,7 @@ fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
                                     .small(),
                             );
                         } else if resp.clicked() {
-                            match try_load_nam(&entry.path) {
-                                Ok((net, name, rate)) => {
-                                    state.shared.queue_model(net, name, Some(entry.path.clone()), rate);
-                                    state.last_load_error = None;
-                                }
-                                Err(e) => {
-                                    state.last_load_error =
-                                        Some(format!("{}: {}", entry.path.display(), e));
-                                }
-                            }
+                            state.choose(entry.path.clone());
                         }
                         if ui
                             .selectable_label(
@@ -784,4 +802,28 @@ fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
             ],
         );
     });
+    state.poll_picker();
+    if state.picker.worker.is_some() {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(30));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn restore_beats_an_older_picker_job() {
+    let p = std::env::temp_dir().join(format!("sdsp-pick-{}.nam", std::process::id()));
+    std::fs::write(&p, r#"{"version":"0.5.0","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[0.5]}"#).unwrap();
+    let shared = crate::PluginShared::new().shared_handle();
+    let mut gui = Headless::new(shared.clone()).0;
+    let saved = shared.save_state_json();
+    gui.choose(p.clone());
+    shared.load_state_json(&saved).unwrap();
+    gui.poll_picker();
+    gui.picker.worker.take().unwrap().join().unwrap().unwrap();
+    assert!(shared.current_model_path.lock().is_none(), "stale load replaced restore");
+    gui.choose(p.clone());
+    gui.poll_picker();
+    gui.picker.worker.take().unwrap().join().unwrap().unwrap();
+    assert_eq!(shared.current_model_path.lock().as_ref(), Some(&p));
+    let _ = std::fs::remove_file(p);
 }

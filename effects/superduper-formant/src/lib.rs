@@ -88,8 +88,8 @@ pub const PARAMS: &[ParamDef] = &[
     ParamDef { id: 12, name: b"Depth",   min: 0.0,    max: 1.0,    default: 0.5,    unit: ""   },
     ParamDef { id: 13, name: b"Stereo",  min: 0.0,    max: 1.0,    default: 0.0,    unit: ""   },
     ParamDef { id: 14, name: b"Drive",   min: 0.0,    max: 1.0,    default: 0.0,    unit: ""   },
-    ParamDef { id: 15, name: b"Mix",     min: 0.0,    max: 1.0,    default: 0.4,    unit: ""   },
-    ParamDef { id: 16, name: b"Output",  min: -24.0,  max: 24.0,   default: 2.9,    unit: "dB" },
+    ParamDef { id: 15, name: b"Mix",     min: 0.0,    max: 1.0,    default: 1.0,    unit: ""   },
+    ParamDef { id: 16, name: b"Output",  min: -24.0,  max: 24.0,   default: 0.0,    unit: "dB" },
     // Stepped preset selector — lets a host / MCP agent recall a vowel or the
     // whole Follow patch without touching the GUI.
     ParamDef { id: 17, name: b"Preset",  min: 0.0,    max: (PRESET_COUNT - 1) as f64, default: 0.0, unit: "" },

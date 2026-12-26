@@ -80,7 +80,7 @@ pub const PARAMS: &[ParamDef] = &[
     // Capped at 0.9 — beyond that you get a self-oscillating chorus
     // that turns into a clean flanger / phaser.
     ParamDef { id: 5, name: b"Feedback", min: 0.0,  max: 0.9,   default: 0.0,  unit: ""   },
-    ParamDef { id: 6, name: b"Mix",      min: 0.0,  max: 1.0,   default: 0.15,  unit: ""   },
+    ParamDef { id: 6, name: b"Mix",      min: 0.0,  max: 1.0,   default: 0.5,  unit: ""   },
 ];
 
 pub const P_RATE: usize = 0;

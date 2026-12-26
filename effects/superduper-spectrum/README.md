@@ -32,7 +32,9 @@ To cut a frequency you spot in the spectrum, use [EQ](../superduper-eq/README.md
   -1 dBTP.
 
 Calibrated against a 1 kHz sine — readings within 0.1 LU of reference.
-Update rate ~10 Hz.
+The meters update after each 20 ms interval, at the end of the host block.
+Integrated loudness starts at 400 ms and updates every 100 ms. A long block
+can combine several updates.
 
 ## Parameters
 

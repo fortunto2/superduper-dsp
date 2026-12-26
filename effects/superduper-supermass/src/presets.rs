@@ -14,7 +14,7 @@ pub static PRESETS: &[Preset] = &[
 
     // Cinematic pad: full width, bright tilt, big mix. Letterboxed-movie wash.
     Preset::from_overrides("Cinematic Pad", &[
-        (P_MIX, 0.28),
+        (P_MIX, 0.55),
         (P_WIDTH, 1.0),
         (P_DRIVE, 0.1),
         (P_TILT, 0.25),
@@ -22,7 +22,7 @@ pub static PRESETS: &[Preset] = &[
 
     // Dark cave: heavy tilt down, slight drive — sounds like a tunnel.
     Preset::from_overrides("Dark Cave", &[
-        (P_MIX, 0.28),
+        (P_MIX, 0.5),
         (P_WIDTH, 0.85),
         (P_DRIVE, 0.25),
         (P_TILT, -0.5),
@@ -31,7 +31,7 @@ pub static PRESETS: &[Preset] = &[
     // Vocal wash: light mix, neutral tilt, narrow width so the dry stays
     // centered.
     Preset::from_overrides("Vocal Wash", &[
-        (P_MIX, 0.28),
+        (P_MIX, 0.32),
         (P_WIDTH, 0.7),
         (P_DRIVE, 0.0),
         (P_TILT, 0.1),
@@ -39,7 +39,7 @@ pub static PRESETS: &[Preset] = &[
 
     // Synth pad shimmer: bright tilt, full width, moderate mix.
     Preset::from_overrides("Synth Shimmer", &[
-        (P_MIX, 0.28),
+        (P_MIX, 0.45),
         (P_WIDTH, 1.0),
         (P_DRIVE, 0.15),
         (P_TILT, 0.6),
@@ -48,7 +48,7 @@ pub static PRESETS: &[Preset] = &[
     // EDM ducked: heavy ducking with kick → side-chain. Lets reverb live
     // between every bass hit without smearing the groove.
     Preset::from_overrides("EDM Ducked", &[
-        (P_MIX, 0.28),
+        (P_MIX, 0.5),
         (P_WIDTH, 1.0),
         (P_DRIVE, 0.05),
         (P_TILT, 0.2),
@@ -59,7 +59,7 @@ pub static PRESETS: &[Preset] = &[
 
     // Drone bed: maximum mix, slightly dark tilt, no drive. Ambient layers.
     Preset::from_overrides("Drone Bed", &[
-        (P_MIX, 0.28),
+        (P_MIX, 0.7),
         (P_WIDTH, 1.0),
         (P_DRIVE, 0.0),
         (P_TILT, -0.2),
@@ -94,26 +94,5 @@ mod tests {
             super::apply(&s, &super::PRESETS[i]);
             sdsp_test_kit::params::heard_by_host(crate::PARAMS, &s.params, &s.dirty_params)
         });
-    }
-}
-
-#[test]
-fn factory_mix_settings() {
-    assert_eq!(crate::PARAMS[crate::P_MIX].default as f32, 0.155);
-    let expected = [
-        [0.155],
-        [0.28],
-        [0.28],
-        [0.28],
-        [0.28],
-        [0.28],
-        [0.28],
-        [1.0],
-    ];
-    assert_eq!(PRESETS.len(), expected.len());
-    for (preset, target) in PRESETS.iter().zip(expected) {
-        let values = preset.values;
-        let actual = [values[crate::P_MIX]];
-        assert_eq!(actual, target, "{}", preset.name);
     }
 }

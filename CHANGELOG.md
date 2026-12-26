@@ -5,40 +5,100 @@ differently than before.
 
 ## Unreleased
 
-- Delay in Slap keeps the left channel dry even while ducking. The right echo
-  starts at 25 ms, including after a seek. Mono uses 25 ms too.
-  **Changes the sound of existing mixes** using Slap.
-- Stretch includes the first hit in the wet sound. At 48 kHz the default wet
-  start takes 171 ms. The dry share plays while it fills. Larger windows
-  keep the previous size playing until enough audio arrives.
-  **Changes the sound of existing mixes** at startup and during window changes.
+- Limiter keeps a separate dry delay and takes 5 ms to switch bypass in
+  either direction. Previously the next 74 samples could play with up to
+  24 dB of extra gain. Seeking clears the delay and keeps loudness and peak
+  readings. Non-finite input becomes silence. **Changes the sound of existing mixes**
+- Limiter checks four more positions between samples with True Peak on.
+  The worst test click went from 0.150 to 0.024 dB above Ceiling. Six dense
+  renders changed by less than 0.001 LU. **Changes the sound of existing mixes**
+- Delay in Slap keeps the left channel dry even while ducking. The right
+  echo starts at 25 ms, including on the first automated block and after a
+  seek. Mono uses the same delay. **Changes the sound of existing mixes**
+- Stretch includes the first hit. Only the dry share plays for the first half
+  window (171 ms at 48 kHz by default). Increasing Window can still leave a
+  gap as the new frame fades in. **Changes the sound of existing mixes**
+- Stretch records a new live take during bypass and clears live audio on
+  seek. Freeze keeps the recording. Non-finite input becomes silence.
+  **Changes the sound of existing mixes**
 - NAM adds the first stack's output before the next projection and reads the
-  final scale from the capture. Three Fender captures gained 3.60–4.73 LU on
-  a pluck. Peaks can rise too. WaveNet and LSTM start with a history of
-  silence. The wet path removes the settled offset.
-  **Changes the sound of existing mixes.**
-- Limiter checks four more positions between samples with True Peak on. The
-  worst test click went from 0.150 to 0.024 dB over Ceiling. Six dense renders
-  changed by less than 0.001 LU. **Changes the sound of existing mixes**
-  where those peaks set the gain.
-- New instances, omitted settings and factory recalls can change level. On a
-  drum test Delay gained 1.70 LU, Supermass 1.62, Chorus 2.38, Formant 4.96
-  and Granular 6.90. Space's stereo fold lost 3.44 LU. Peaks can rise too.
-  Compressor opens at 0 dB Makeup. Recalling its Default preset sets +4.2 dB.
-- Factory levels change on Sampler, Wave, Wind, Ambient and Drum. On one
-  phrase the Sampler 6 to 7 jump fell from 16.1 to 1.6 LU and the Wave
-  11 to 12 drop from 11.7 to 1.7 LU. Louder patches can raise peaks.
-  Pad 10 starts closer to pitch (C4 went from 19.6 cents sharp to 0.2 cents flat).
-- NAM reads the capture rate at the file root for its warning. It still runs
-  at the host rate. Captures needing an external conditioning model are
-  rejected. Missing or unsupported files recall Warm Tube and keep the path.
-- Stretch and Limiter clear old audio on a seek. Limiter treats non-finite input
-  as silence and counts one channel on its mono loudness display.
-- Spectrum and the sdsp-chain render report gate long pauses correctly. A
-  20-second gap had put the reading 3.08 LU high. The check command counts
-  mono once and checks overlapping short-term windows.
-- Compressor and Limiter show reductions past the end of the bar. The reading
-  falls back at the same rate at different host block sizes.
+  final scale from the capture. Three Fender captures gained 3.60–4.73 LU
+  on a pluck. Peaks can rise too. WaveNet and LSTM start with a history
+  of silence. The wet path removes the settled offset.
+  **Changes the sound of existing mixes**
+- NAM recalls Warm Tube for missing or unsupported captures, including
+  models requiring external conditioning. It keeps failed paths for retry.
+  Restoring a project without a path selects Warm Tube. Restoring the same
+  loaded capture with unchanged size and modification time preserves its
+  history. **Changes the sound of existing mixes**
+- Factory recalls and recipes using the presets below can get louder or
+  quieter. Louder patches can raise peaks. On one phrase the Sampler 6 to 7
+  jump fell from 16.1 to 1.6 LU and the Wave 11 to 12 drop from 11.7 to
+  1.7 LU. Pad 10 starts closer to pitch (C4 went from 19.6 cents sharp to
+  0.2 cents flat). **Changes the sound of existing mixes**
+
+Parameter defaults, Mix settings and preset zero stay as released.
+To restore a preset's previous sound, set its listed control to the old
+value after recalling it. Values are in dB except Pad modulation in cents.
+
+| Plugin | # | Preset | Control | Old | New |
+|---|---:|---|---|---:|---:|
+| Compressor | 4 | Bass Tame | Makeup | 2.5 | 4.4 |
+| Compressor | 7 | NY Parallel | Makeup | 8 | 15 |
+| Formant | 1 | Vowel A (open) | Output | 0 | 3.6 |
+| Formant | 2 | Vowel E | Output | 0 | 3 |
+| Formant | 3 | Vowel I (closed) | Output | 0 | 2.6 |
+| Formant | 4 | Vowel O | Output | 0 | 4 |
+| Formant | 5 | Vowel U (dark) | Output | 0 | 3 |
+| Formant | 6 | Bashkir Kubyz | Output | 0 | 2.85 |
+| Formant | 7 | Voice → Kubyz | Output | 0 | 4.2 |
+| Formant | 8 | Voice Colour | Output | 0 | 3 |
+| Formant | 9 | Talking Drone | Output | 0 | 4 |
+| Formant | 10 | Wah in Time | Output | 0 | 4.5 |
+| Formant | 11 | Wide Mouth | Output | 0 | 3.4 |
+| Formant | 12 | Growl | Output | -2 | 4 |
+| Granular | 2 | Voice Cloud | Output | 0 | 7.9 |
+| Granular | 3 | Shimmer +12 | Output | 0 | 4.7 |
+| Granular | 4 | Sub Drone −12 | Output | 0 | 7 |
+| Granular | 5 | Pointillist | Output | 0 | 4.7 |
+| Granular | 6 | Grid Stutter | Output | 0 | 5.8 |
+| Granular | 7 | Reverse Wash | Output | 0 | 7.5 |
+| Granular | 8 | Smear | Output | 0 | 8.6 |
+| Granular | 9 | Texture Bloom | Output | -3 | 7.9 |
+| Space | 1 | Front left | Output | 0 | -3.9 |
+| Space | 2 | Front right | Output | 0 | -3.9 |
+| Space | 3 | Behind | Output | 0 | -5.6 |
+| Space | 4 | Far corner | Output | 0 | 5.9 |
+| Space | 5 | Overhead (7.1.4) | Output | 0 | -5.2 |
+| Space | 7 | Sub to LFE | Output | 0 | -5.6 |
+| Space | 8 | Stereo pan (monitor) | Output | 0 | -4.8 |
+| Sampler | 1 | One-Shot | Output | -3 | -5 |
+| Sampler | 2 | 808 Long | Output | -2 | -7 |
+| Sampler | 3 | Tight Chop | Output | -3 | -3.2 |
+| Sampler | 6 | Vinyl Stab | Output | -3 | 6 |
+| Sampler | 7 | Sub Bass | Output | -3 | -8.5 |
+| Wave | 9 | Reese Bass | Output | -8 | 1 |
+| Wave | 12 | Fat Saw Lead | Output | -8 | 2 |
+| Wave | 14 | Aulos (Odyssey) | Output | -8 | 0 |
+| Wind | 3 | Wind Pad | Output | -2 | -6.5 |
+| Wind | 4 | Wind (Howl) | Output | -3 | -10 |
+| Wind | 5 | Air Enhancer | Output | -2 | 0 |
+| Wind | 6 | Howling Gale | Output | -4 | -11 |
+| Ambient | 6 | Solo Drone | Output | -10 | -16 |
+| Drum | 2 | Boom Bap | Master | -2 | -4.5 |
+| Drum | 5 | Joy Division | Master | -2 | -4 |
+| Drum | 6 | Boards of Canada | Master | -4 | -4.5 |
+| Pad | 10 | Boards of Canada (Lo-Fi) | Modulation | 28 | 3 |
+
+- NAM reads the capture rate at the file root for its warning. Playback
+  still runs at the host rate. Library scans skip warm-up. The picker loads
+  on a worker while the current amp plays.
+- Spectrum and the sdsp-chain render report gate long pauses correctly.
+  A 20-second gap had put the reading 3.08 LU high. The check command
+  counts mono once and checks overlapping short-term windows.
+- Compressor and Limiter show reductions past the end of the bar. The
+  reading decays from the transient at the same rate at different host
+  block sizes. Limiter counts one channel for mono loudness.
 
 ## 0.21.3 (2026-12-26)
 

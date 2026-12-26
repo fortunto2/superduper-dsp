@@ -174,7 +174,7 @@ impl LoudnessMeter {
         self.block_history.push(mean_square);
         self.hop_phase = (self.hop_phase + 1) % 5;
         let n = self.block_history.len();
-        if self.hop_phase == 0 && n >= 20 {
+        if self.gate_complete() {
             let power = self.block_history[n-20..].iter().sum::<f64>() / 20.0;
             if let Some(bin) = histogram_bin(power) {
                 self.histogram[bin] = self.histogram[bin].saturating_add(1);
@@ -182,6 +182,12 @@ impl LoudnessMeter {
         }
         self.block_sum = 0.0;
         self.block_samples_remaining = self.block_size;
+    }
+
+    /// Check immediately after process_mono/stereo returns true.
+    /// The first complete gate spans 400 ms, further gates hop by 100 ms.
+    pub fn gate_complete(&self) -> bool {
+        self.hop_phase == 0 && self.block_history.len() >= 20
     }
 
     /// Momentary loudness — last 400 ms (20 blocks), LUFS. Returns

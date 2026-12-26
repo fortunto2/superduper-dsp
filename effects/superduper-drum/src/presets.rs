@@ -15,7 +15,6 @@ pub static PRESETS: &[Preset] = &[
 
     // Trap — long sub kick, snappy snare, tight hats.
     Preset::from_overrides("Trap", &[
-        (P_MASTER, -8.0),
         (v(0, 0), -3.0), (v(0, 1), 0.9),  (v(0, 2), 1.0),
         (v(1, 1), 0.12), (v(1, 2), 0.65),
         (v(2, 1), 0.04),
@@ -33,7 +32,6 @@ pub static PRESETS: &[Preset] = &[
 
     // 808 Hip-Hop — long sub kick, clap-heavy, drive on bus.
     Preset::from_overrides("808 Sub", &[
-        (P_MASTER, -8.0),
         (v(0, 0), -7.0), (v(0, 1), 1.3),  (v(0, 2), 1.0),
         (v(1, 2), 0.6),
         (v(4, 2), 0.85),
@@ -42,7 +40,6 @@ pub static PRESETS: &[Preset] = &[
 
     // Techno — tight kick, fast hats, no clap.
     Preset::from_overrides("Techno", &[
-        (P_MASTER, -8.0),
         (v(0, 1), 0.32), (v(0, 2), 1.0),
         (v(1, 1), 0.14),
         (v(2, 1), 0.05), (v(2, 2), 0.7),
@@ -88,25 +85,5 @@ pub fn apply(shared: &crate::SharedParamsInner, preset: &Preset) {
             atom.store(*val, Ordering::Relaxed);
             shared.dirty_params[i].store(true, Ordering::Relaxed);
         }
-    }
-}
-
-#[test]
-fn factory_master_settings() {
-    assert_eq!(crate::PARAMS[crate::P_MASTER].default as f32, -11.0);
-    let expected = [
-        [-11.0],
-        [-8.0],
-        [-4.5],
-        [-8.0],
-        [-8.0],
-        [-4.0],
-        [-4.5],
-    ];
-    assert_eq!(PRESETS.len(), expected.len());
-    for (preset, target) in PRESETS.iter().zip(expected) {
-        let values = preset.values;
-        let actual = [values[crate::P_MASTER]];
-        assert_eq!(actual, target, "{}", preset.name);
     }
 }

@@ -106,7 +106,10 @@ code non-zero on failure so CI can gate on it.
 
 If a saved capture cannot load, Warm Tube plays instead. The window
 distinguishes a missing file from an unsupported capture. Saving again
-keeps the path so the project can find the file later.
+keeps the path so the project can find the file later. A project without
+a capture path recalls Warm Tube. Restoring the same loaded file preserves
+its history if its size and modification time are unchanged. Library scans
+skip warm-up. A picker selection loads on a worker while the current amp plays.
 
 ## Sample rate
 

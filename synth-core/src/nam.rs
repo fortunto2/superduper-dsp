@@ -945,6 +945,10 @@ impl WaveNet {
 
     /// Parse a `NamFile` into params + load all weights.
     pub fn from_nam_file(file: &NamFile) -> Result<Self, NamError> {
+        Self::decode(file, true)
+    }
+
+    fn decode(file: &NamFile, warm: bool) -> Result<Self, NamError> {
         if file.architecture != "WaveNet" {
             return Err(NamError::UnsupportedArch(file.architecture.clone()));
         }
@@ -1128,6 +1132,7 @@ impl WaveNet {
                 got: file.weights.len(),
             });
         }
+        if !warm { return Ok(net); }
         for stack in &mut net.stacks {
             for layer in &mut stack.layers {
                 layer.conv.prime_on_next_frame();
@@ -1452,6 +1457,10 @@ impl Lstm {
     }
 
     pub fn from_nam_file(file: &NamFile) -> Result<Self, NamError> {
+        Self::decode(file, true)
+    }
+
+    fn decode(file: &NamFile, warm: bool) -> Result<Self, NamError> {
         if file.architecture != "LSTM" {
             return Err(NamError::UnsupportedArch(file.architecture.clone()));
         }
@@ -1488,6 +1497,7 @@ impl Lstm {
                 got: file.weights.len(),
             });
         }
+        if !warm { return Ok(me); }
         // Core LSTM::PrewarmSamples, once on the loader thread. Bound work on bad rates.
         let frames = (0.5 * file.training_rate().unwrap_or(48_000.0).min(384_000.0)) as usize;
         for _ in 0..frames {
@@ -1649,6 +1659,16 @@ pub enum NamModel {
 }
 
 impl NamModel {
+    /// Library scans check dimensions and weight counts without running audio.
+    pub fn validate(file: &NamFile) -> Result<(), NamError> {
+        match file.architecture.as_str() {
+            "WaveNet" => WaveNet::decode(file, false).map(drop),
+            "LSTM" => Lstm::decode(file, false).map(drop),
+            "Linear" => Linear::from_nam_file(file).map(drop),
+            other => Err(NamError::UnsupportedArch(other.into())),
+        }
+    }
+
     pub fn from_nam_file(file: &NamFile) -> Result<Self, NamError> {
         match file.architecture.as_str() {
             "WaveNet" => Ok(NamModel::WaveNet(WaveNet::from_nam_file(file)?)),

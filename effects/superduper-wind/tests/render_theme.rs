@@ -1,6 +1,6 @@
 //! Render harness (NOT an assertion test): boots SuperDuper Wind on its default
 //! Kurai preset, plays the Odysseus theme (C<->C# motif), and writes interleaved
-//! f32 stereo to /tmp/wind_theme.f32 so it can be auditioned.
+//! f32 stereo to $TMPDIR/wind_theme.f32 so it can be auditioned.
 //! Run: cargo test --release -p superduper-wind --test render_theme -- --nocapture
 
 use clack_common::events::event_types::ParamValueEvent;
@@ -162,7 +162,8 @@ fn render_odyssey_theme() {
     }
     let bytes: &[u8] =
         unsafe { std::slice::from_raw_parts(inter.as_ptr() as *const u8, inter.len() * 4) };
-    let mut f = std::fs::File::create("/tmp/wind_theme.f32").expect("create");
+    let out = std::env::temp_dir().join("wind_theme.f32");
+    let mut f = std::fs::File::create(&out).expect("create");
     f.write_all(bytes).expect("write");
-    eprintln!("wrote /tmp/wind_theme.f32  {} frames @ {} Hz stereo", total_frames, SR);
+    eprintln!("wrote {}  {} frames @ {} Hz stereo", out.display(), total_frames, SR);
 }

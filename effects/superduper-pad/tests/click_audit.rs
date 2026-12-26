@@ -5,10 +5,10 @@
 //! steal busy voices and retrigger held keys. The old code routed both through
 //! `gate_on` (PreDelay zeroes the level → a drop-to-zero click) and hard-swapped
 //! stolen voices at full amplitude. This asserts those are gone. Writes
-//! /tmp/pad_click_audit.wav for listening.
+//! $TMPDIR/pad_click_audit.wav for listening.
 //!
 //! Run: cargo test --release -p superduper-pad --test click_audit -- --nocapture
-//! Listen: afplay /tmp/pad_click_audit.wav
+//! Listen: afplay $TMPDIR/pad_click_audit.wav
 
 use clack_common::events::Pckn;
 use clack_common::events::event_types::ParamValueEvent;
@@ -242,7 +242,7 @@ fn analyse(sig: &[f32]) -> (f32, usize, Vec<(f32, usize)>) {
 #[test]
 fn pad_click_audit_steal_retrigger() {
     let (l, r) = render(&[(P_ATTACK, 0.02), (P_SUSTAIN, 0.85), (P_RELEASE, 1.5)]);
-    write_wav("/tmp/pad_click_audit.wav", &l, &r);
+    write_wav(std::env::temp_dir().join("pad_click_audit.wav").to_str().unwrap(), &l, &r);
     // Only whole blocks are rendered; the trailing partial block stays zero.
     // Pad's 1.5 s release is still sounding at that boundary, so analyse only
     // the rendered region — otherwise the step into the zero pad reads as a
@@ -250,7 +250,7 @@ fn pad_click_audit_steal_retrigger() {
     let rendered = (l.len() / BLOCK as usize) * BLOCK as usize;
     let (mj, at, anom) = analyse(&l[..rendered]);
     eprintln!(
-        "[pad] max raw jump = {:.4} at t={:.3}s  → /tmp/pad_click_audit.wav",
+        "[pad] max raw jump = {:.4} at t={:.3}s  → $TMPDIR/pad_click_audit.wav",
         mj,
         at as f32 / SR
     );

@@ -10,12 +10,12 @@
 //!      whether stealing resets the filter envelope to 0 (a cutoff step at full
 //!      amplitude → an audible click).
 //!
-//! Writes /tmp/wave_click_audit_{plain,filter}.wav for listening. Prints the
+//! Writes $TMPDIR/wave_click_audit_{plain,filter}.wav for listening. Prints the
 //! max single-sample jump, WHERE it happens (so it can be correlated with a
 //! steal event), and a discontinuity histogram.
 //!
 //! Run: cargo test --release -p superduper-wave --test click_audit -- --nocapture
-//! Listen: afplay /tmp/wave_click_audit_filter.wav
+//! Listen: afplay $TMPDIR/wave_click_audit_filter.wav
 
 use clack_common::events::Pckn;
 use clack_common::events::event_types::ParamValueEvent;
@@ -306,7 +306,7 @@ fn wave_click_audit_steal() {
     // steal (pitch change at preserved phase) discontinuity.
     let plain = probe(
         "plain",
-        "/tmp/wave_click_audit_plain.wav",
+        std::env::temp_dir().join("wave_click_audit_plain.wav").to_str().unwrap(),
         &[(P_OUTPUT, -6.0)],
     );
 
@@ -314,7 +314,7 @@ fn wave_click_audit_steal() {
     // that resets filter_env to 0 shows up here as a cutoff step click.
     let filter = probe(
         "filter",
-        "/tmp/wave_click_audit_filter.wav",
+        std::env::temp_dir().join("wave_click_audit_filter.wav").to_str().unwrap(),
         &[
             (P_OUTPUT, -6.0),
             (P_CUTOFF, 700.0),

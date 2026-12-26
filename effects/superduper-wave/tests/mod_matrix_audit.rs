@@ -1,5 +1,5 @@
 //! mod_matrix_audit.rs — drive Wave through CLAP twice (baseline vs.
-//! ModWheel→Cutoff @ Amt=1.0 with CC#1=127), record both to /tmp/*.wav,
+//! ModWheel→Cutoff @ Amt=1.0 with CC#1=127), record both to $TMPDIR/*.wav,
 //! and assert the active phase has a meaningfully higher spectral
 //! centroid than baseline.
 //!
@@ -11,8 +11,8 @@
 //!   cargo test --release -p superduper-wave --test mod_matrix_audit -- --nocapture
 //!
 //! Audition:
-//!   afplay /tmp/wave_modmatrix_baseline.wav
-//!   afplay /tmp/wave_modmatrix_active.wav
+//!   afplay $TMPDIR/wave_modmatrix_baseline.wav
+//!   afplay $TMPDIR/wave_modmatrix_active.wav
 
 use clack_common::events::Pckn;
 use clack_common::events::event_types::{MidiEvent, ParamValueEvent};
@@ -262,7 +262,7 @@ fn wave_mod_matrix_modwheel_to_cutoff_lifts_centroid() {
             .collect();
         spectral_centroid(&mono, SR)
     };
-    write_wav_i16_stereo("/tmp/wave_modmatrix_baseline.wav", SR as u32, &a_l, &a_r)
+    write_wav_i16_stereo(std::env::temp_dir().join("wave_modmatrix_baseline.wav").to_str().unwrap(), SR as u32, &a_l, &a_r)
         .expect("baseline wav");
 
     // ---- Phase B — mod matrix slot 1: ModWheel → Cutoff @ Amt=1.0,
@@ -326,11 +326,11 @@ fn wave_mod_matrix_modwheel_to_cutoff_lifts_centroid() {
             .collect();
         spectral_centroid(&mono, SR)
     };
-    write_wav_i16_stereo("/tmp/wave_modmatrix_active.wav", SR as u32, &b_l, &b_r)
+    write_wav_i16_stereo(std::env::temp_dir().join("wave_modmatrix_active.wav").to_str().unwrap(), SR as u32, &b_l, &b_r)
         .expect("active wav");
 
     // ---- Stats + audition hint ----
-    eprintln!("Wrote /tmp/wave_modmatrix_baseline.wav + /tmp/wave_modmatrix_active.wav");
+    eprintln!("Wrote $TMPDIR/wave_modmatrix_baseline.wav + $TMPDIR/wave_modmatrix_active.wav");
     eprintln!(
         "baseline centroid = {:.0} Hz, active centroid = {:.0} Hz (ratio {:.2}x)",
         baseline_centroid,
@@ -346,7 +346,7 @@ fn wave_mod_matrix_modwheel_to_cutoff_lifts_centroid() {
     assert!(
         active_centroid > baseline_centroid * 1.5,
         "Mod matrix didn't audibly lift centroid: baseline={:.0} Hz, active={:.0} Hz \
-         (expected active > 1.5 * baseline). Audit the two WAVs in /tmp/.",
+         (expected active > 1.5 * baseline). Audit the two WAVs in $TMPDIR.",
         baseline_centroid,
         active_centroid
     );

@@ -5,10 +5,10 @@
 //! makes new notes (a) steal busy voices and (b) retrigger held keys. The old
 //! code hard-swapped stolen voices and routed retrigger through `gate_on`
 //! (PreDelay zeroes the level → a drop-to-zero click). This asserts those are
-//! gone. Writes /tmp/kubyz_click_audit.wav for listening.
+//! gone. Writes $TMPDIR/kubyz_click_audit.wav for listening.
 //!
 //! Run: cargo test --release -p superduper-kubyz --test click_audit -- --nocapture
-//! Listen: afplay /tmp/kubyz_click_audit.wav
+//! Listen: afplay $TMPDIR/kubyz_click_audit.wav
 
 use clack_common::events::Pckn;
 use clack_common::events::event_types::ParamValueEvent;
@@ -248,10 +248,10 @@ fn analyse(sig: &[f32]) -> (f32, usize, Vec<(f32, usize)>) {
 #[test]
 fn kubyz_click_audit_steal_retrigger() {
     let (l, r) = render(&[(P_SUSTAIN, 0.85), (P_RELEASE, 1.5)]);
-    write_wav("/tmp/kubyz_click_audit.wav", &l, &r);
+    write_wav(std::env::temp_dir().join("kubyz_click_audit.wav").to_str().unwrap(), &l, &r);
     let (mj, at, anom) = analyse(&l);
     eprintln!(
-        "[kubyz] max raw jump = {:.4} at t={:.3}s  → /tmp/kubyz_click_audit.wav",
+        "[kubyz] max raw jump = {:.4} at t={:.3}s  → $TMPDIR/kubyz_click_audit.wav",
         mj,
         at as f32 / SR
     );

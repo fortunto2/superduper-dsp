@@ -2,7 +2,7 @@
 //! noise plays through the reverb. Without continuous interpolation +
 //! smoothing the integer tap reads click on every integer crossing; this
 //! test asserts max sample-to-sample jump stays bounded and writes
-//! /tmp/reverb_zipper_audit.wav for human audition.
+//! $TMPDIR/reverb_zipper_audit.wav for human audition.
 
 use clack_extensions::log::{HostLog, HostLogImpl, LogSeverity};
 use clack_host::events::Pckn;
@@ -241,9 +241,9 @@ fn size_sweep_does_not_zipper() {
     });
     plugin.deactivate(stopped_back);
 
-    let wav = "/tmp/reverb_zipper_audit.wav";
-    write_wav_i16_stereo(wav, SR as u32, &out_l, &out_r).expect("wav write");
-    eprintln!("Wrote {wav}");
+    let wav = std::env::temp_dir().join("reverb_zipper_audit.wav");
+    write_wav_i16_stereo(wav.to_str().unwrap(), SR as u32, &out_l, &out_r).expect("wav write");
+    eprintln!("Wrote {}", wav.display());
 
     let sweep_start_sample = sweep_start_block * BLOCK_USIZE;
     let sweep_end_sample = ((sweep_end_block + 1) * BLOCK_USIZE).min(out_l.len());
@@ -273,6 +273,6 @@ fn size_sweep_does_not_zipper() {
     assert!(
         max_d < 0.25,
         "SIZE sweep introduces audible discontinuity: max |Δx|={max_d:.4} at sample {max_d_at} ({max_d_ch}). \
-         Pre-sweep peak was {pre_sweep_peak:.4}. Audit /tmp/reverb_zipper_audit.wav."
+         Pre-sweep peak was {pre_sweep_peak:.4}. Audit $TMPDIR/reverb_zipper_audit.wav."
     );
 }

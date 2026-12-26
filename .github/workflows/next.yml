@@ -152,10 +152,11 @@ jobs:
           (cd dist && shasum -a 256 *.pkg >> SHA256SUMS-macos.txt)
           ls -la dist/*.pkg
 
-      - name: Upload artifact (workflow_dispatch)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 5
+          if-no-files-found: error
           name: macos-arm64
           path: |
             dist/*.zip
@@ -274,10 +275,11 @@ jobs:
           Get-ChildItem dist/*.exe | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Add-Content dist/SHA256SUMS-windows.txt
           Get-ChildItem dist/*.exe
 
-      - name: Upload artifact (workflow_dispatch)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 5
+          if-no-files-found: error
           name: windows-x64
           path: |
             dist/*.zip
@@ -378,9 +380,10 @@ jobs:
           (cd dist && sha256sum *.tar.gz > SHA256SUMS-linux.txt)
           ls -la dist
 
-      - name: Upload artifact (workflow_dispatch)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 5
+          if-no-files-found: error
           name: linux-x64
           path: dist/*.tar.gz

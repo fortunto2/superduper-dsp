@@ -401,7 +401,13 @@ impl PaulStretch {
         }
         self.out_pos = 0;
 
-        // ---- Advance the read head -------------------------------------
+        self.advance_read(p, n);
+    }
+
+    /// Move the read head by one hop of output, `hop / stretch` input samples, and keep it
+    /// inside what the ring holds.
+    fn advance_read(&mut self, p: &StretchParams, n: usize) {
+        let hop = n / 2;
         let stretch = p.stretch.max(0.05) as f64;
         self.read += hop as f64 / stretch;
 

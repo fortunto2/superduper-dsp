@@ -1,0 +1,41 @@
+# Lists the MCP gateway (tools/sdsp-bus/server.json) in the official MCP registry, which other
+# directories read. The gateway comes with the installers, so the entry has no package: its
+# websiteUrl leads to the README section that installs it. The version is the latest release's.
+name: MCP registry
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # the registry checks that this repository owns io.github.fortunto2/*
+
+env:
+  PUBLISHER: v1.8.42
+  PUBLISHER_SHA256: f4d61a0bff64fb829bb9be5baaa09e9d1fa3f63ada3f25d2017ce3a4109ba694
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get mcp-publisher
+        run: |
+          set -euo pipefail
+          curl -fsSLo p.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER/mcp-publisher_linux_amd64.tar.gz"
+          echo "$PUBLISHER_SHA256  p.tar.gz" | sha256sum -c
+          tar xzf p.tar.gz mcp-publisher
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh release view --json tagName --jq .tagName)"
+          jq --arg v "${tag#v}" '.version = $v' tools/sdsp-bus/server.json > server.json
+          ./mcp-publisher validate
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish

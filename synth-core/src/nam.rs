@@ -943,6 +943,153 @@ impl WaveNet {
         Ok(Self::from_params(in_channels, stacks, head_scale))
     }
 
+    /// Read one entry of `config.layers`, refusing what `process` cannot play.
+    fn layer_array_params(lc: &serde_json::Value) -> Result<LayerArrayParams, NamError> {
+        let channels = field_usize(lc, "channels")?;
+        let bottleneck = lc
+            .get("bottleneck")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as usize)
+            .unwrap_or(channels);
+        let input_size = field_usize(lc, "input_size")?;
+        let condition_size = field_usize(lc, "condition_size")?;
+        // Head fields — prefer nested `head`, fall back to legacy
+        // top-level `head_size` + `head_bias`.
+        let (head_size, head_kernel_size, head_bias) = if let Some(h) = lc.get("head") {
+            (
+                h.get("out_channels")
+                    .and_then(|v| v.as_u64())
+                    .ok_or(NamError::MissingField("layer.head.out_channels"))?
+                    as usize,
+                h.get("kernel_size")
+                    .and_then(|v| v.as_u64())
+                    .ok_or(NamError::MissingField("layer.head.kernel_size"))?
+                    as usize,
+                h.get("bias")
+                    .and_then(|v| v.as_bool())
+                    .ok_or(NamError::MissingField("layer.head.bias"))?,
+            )
+        } else {
+            (
+                field_usize(lc, "head_size")?,
+                1usize,
+                lc.get("head_bias")
+                    .and_then(|v| v.as_bool())
+                    .ok_or(NamError::MissingField("layer.head_bias"))?,
+            )
+        };
+        let kernel = field_usize(lc, "kernel_size")?;
+        let dilations: Vec<usize> = lc
+            .get("dilations")
+            .and_then(|v| v.as_array())
+            .ok_or(NamError::MissingField("layer.dilations"))?
+            .iter()
+            .filter_map(|v| v.as_u64().map(|x| x as usize))
+            .collect();
+        // `activation` may be a plain string ("Tanh") in legacy
+        // models or a `{"type": "Tanh"}` object in newer ones.
+        let activation_str = lc
+            .get("activation")
+            .and_then(|v| {
+                v.as_str()
+                    .map(|s| s.to_string())
+                    .or_else(|| v.get("type").and_then(|t| t.as_str()).map(|s| s.to_string()))
+            })
+            .ok_or(NamError::MissingField("layer.activation"))?;
+        let activation = Activation::parse(&activation_str)?;
+        // gating_mode — new format wins over legacy `gated: bool`.
+        let (gating_mode, secondary_activation) = if let Some(gm) =
+            lc.get("gating_mode").and_then(|v| v.as_str())
+        {
+            let mode = GatingMode::parse(gm)
+                .ok_or(NamError::UnknownActivation(gm.into()))?;
+            // secondary_activation is required when gating_mode != none.
+            let sec = if mode == GatingMode::None {
+                Activation::Sigmoid
+            } else {
+                let sec_str = lc
+                    .get("secondary_activation")
+                    .and_then(|v| {
+                        v.as_str().map(|s| s.to_string()).or_else(|| {
+                            v.get("type")
+                                .and_then(|t| t.as_str())
+                                .map(|s| s.to_string())
+                        })
+                    })
+                    .unwrap_or_else(|| "Sigmoid".into());
+                if sec_str.is_empty() {
+                    Activation::Sigmoid
+                } else {
+                    Activation::parse(&sec_str)?
+                }
+            };
+            (mode, sec)
+        } else if lc.get("gated").and_then(|v| v.as_bool()).unwrap_or(false) {
+            // Legacy `gated: true` maps to GATED + Sigmoid secondary.
+            (GatingMode::Gated, Activation::Sigmoid)
+        } else {
+            (GatingMode::None, Activation::Sigmoid)
+        };
+        // layer1x1 defaults to active per NAM model.cpp:855.
+        let layer1x1_active = lc
+            .get("layer1x1")
+            .and_then(|v| v.get("active"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        // head1x1: optional 1×1 conv on the per-layer head output.
+        let head1x1_out_channels = lc
+            .get("head1x1")
+            .filter(|v| {
+                v.get("active")
+                    .and_then(|a| a.as_bool())
+                    .unwrap_or(false)
+            })
+            .and_then(|v| v.get("out_channels"))
+            .and_then(|v| v.as_u64())
+            .map(|x| x as usize);
+        // Reject FiLM — still out of scope (no community models use it).
+        for unsupported in &[
+            "conv_pre_film",
+            "conv_post_film",
+            "input_mixin_pre_film",
+            "input_mixin_post_film",
+            "activation_pre_film",
+            "activation_post_film",
+            "layer1x1_post_film",
+            "head1x1_post_film",
+        ] {
+            if let Some(v) = lc.get(*unsupported) {
+                if !v.is_null() && v != &serde_json::Value::Bool(false) {
+                    return Err(NamError::Unsupported("FiLM"));
+                }
+            }
+        }
+        // Reject grouped / depthwise convs — not implemented yet.
+        for unsupported in &["groups_input", "groups_input_mixin"] {
+            if let Some(v) = lc.get(*unsupported) {
+                if v.as_u64().map(|x| x as usize).unwrap_or(1) != 1 {
+                    return Err(NamError::Unsupported("grouped conv"));
+                }
+            }
+        }
+        Ok(LayerArrayParams {
+            input_size,
+            condition_size,
+            channels,
+            bottleneck,
+            head_size,
+            head_kernel_size,
+            head_bias,
+            kernel,
+            dilations,
+            gating_mode,
+            activation,
+            secondary_activation,
+            layer1x1_active,
+            head1x1_out_channels,
+        })
+    }
+
     /// Parse a `NamFile` into params + load all weights.
     pub fn from_nam_file(file: &NamFile) -> Result<Self, NamError> {
         Self::decode(file, true)
@@ -968,149 +1115,7 @@ impl WaveNet {
 
         let mut stacks: Vec<LayerArrayParams> = Vec::with_capacity(layers.len());
         for lc in layers {
-            let channels = field_usize(lc, "channels")?;
-            let bottleneck = lc
-                .get("bottleneck")
-                .and_then(|v| v.as_u64())
-                .map(|v| v as usize)
-                .unwrap_or(channels);
-            let input_size = field_usize(lc, "input_size")?;
-            let condition_size = field_usize(lc, "condition_size")?;
-            // Head fields — prefer nested `head`, fall back to legacy
-            // top-level `head_size` + `head_bias`.
-            let (head_size, head_kernel_size, head_bias) = if let Some(h) = lc.get("head") {
-                (
-                    h.get("out_channels")
-                        .and_then(|v| v.as_u64())
-                        .ok_or(NamError::MissingField("layer.head.out_channels"))?
-                        as usize,
-                    h.get("kernel_size")
-                        .and_then(|v| v.as_u64())
-                        .ok_or(NamError::MissingField("layer.head.kernel_size"))?
-                        as usize,
-                    h.get("bias")
-                        .and_then(|v| v.as_bool())
-                        .ok_or(NamError::MissingField("layer.head.bias"))?,
-                )
-            } else {
-                (
-                    field_usize(lc, "head_size")?,
-                    1usize,
-                    lc.get("head_bias")
-                        .and_then(|v| v.as_bool())
-                        .ok_or(NamError::MissingField("layer.head_bias"))?,
-                )
-            };
-            let kernel = field_usize(lc, "kernel_size")?;
-            let dilations: Vec<usize> = lc
-                .get("dilations")
-                .and_then(|v| v.as_array())
-                .ok_or(NamError::MissingField("layer.dilations"))?
-                .iter()
-                .filter_map(|v| v.as_u64().map(|x| x as usize))
-                .collect();
-            // `activation` may be a plain string ("Tanh") in legacy
-            // models or a `{"type": "Tanh"}` object in newer ones.
-            let activation_str = lc
-                .get("activation")
-                .and_then(|v| {
-                    v.as_str()
-                        .map(|s| s.to_string())
-                        .or_else(|| v.get("type").and_then(|t| t.as_str()).map(|s| s.to_string()))
-                })
-                .ok_or(NamError::MissingField("layer.activation"))?;
-            let activation = Activation::parse(&activation_str)?;
-            // gating_mode — new format wins over legacy `gated: bool`.
-            let (gating_mode, secondary_activation) = if let Some(gm) =
-                lc.get("gating_mode").and_then(|v| v.as_str())
-            {
-                let mode = GatingMode::parse(gm)
-                    .ok_or(NamError::UnknownActivation(gm.into()))?;
-                // secondary_activation is required when gating_mode != none.
-                let sec = if mode == GatingMode::None {
-                    Activation::Sigmoid
-                } else {
-                    let sec_str = lc
-                        .get("secondary_activation")
-                        .and_then(|v| {
-                            v.as_str().map(|s| s.to_string()).or_else(|| {
-                                v.get("type")
-                                    .and_then(|t| t.as_str())
-                                    .map(|s| s.to_string())
-                            })
-                        })
-                        .unwrap_or_else(|| "Sigmoid".into());
-                    if sec_str.is_empty() {
-                        Activation::Sigmoid
-                    } else {
-                        Activation::parse(&sec_str)?
-                    }
-                };
-                (mode, sec)
-            } else if lc.get("gated").and_then(|v| v.as_bool()).unwrap_or(false) {
-                // Legacy `gated: true` maps to GATED + Sigmoid secondary.
-                (GatingMode::Gated, Activation::Sigmoid)
-            } else {
-                (GatingMode::None, Activation::Sigmoid)
-            };
-            // layer1x1 defaults to active per NAM model.cpp:855.
-            let layer1x1_active = lc
-                .get("layer1x1")
-                .and_then(|v| v.get("active"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true);
-            // head1x1: optional 1×1 conv on the per-layer head output.
-            let head1x1_out_channels = lc
-                .get("head1x1")
-                .filter(|v| {
-                    v.get("active")
-                        .and_then(|a| a.as_bool())
-                        .unwrap_or(false)
-                })
-                .and_then(|v| v.get("out_channels"))
-                .and_then(|v| v.as_u64())
-                .map(|x| x as usize);
-            // Reject FiLM — still out of scope (no community models use it).
-            for unsupported in &[
-                "conv_pre_film",
-                "conv_post_film",
-                "input_mixin_pre_film",
-                "input_mixin_post_film",
-                "activation_pre_film",
-                "activation_post_film",
-                "layer1x1_post_film",
-                "head1x1_post_film",
-            ] {
-                if let Some(v) = lc.get(*unsupported) {
-                    if !v.is_null() && v != &serde_json::Value::Bool(false) {
-                        return Err(NamError::Unsupported("FiLM"));
-                    }
-                }
-            }
-            // Reject grouped / depthwise convs — not implemented yet.
-            for unsupported in &["groups_input", "groups_input_mixin"] {
-                if let Some(v) = lc.get(*unsupported) {
-                    if v.as_u64().map(|x| x as usize).unwrap_or(1) != 1 {
-                        return Err(NamError::Unsupported("grouped conv"));
-                    }
-                }
-            }
-            stacks.push(LayerArrayParams {
-                input_size,
-                condition_size,
-                channels,
-                bottleneck,
-                head_size,
-                head_kernel_size,
-                head_bias,
-                kernel,
-                dilations,
-                gating_mode,
-                activation,
-                secondary_activation,
-                layer1x1_active,
-                head1x1_out_channels,
-            });
+            stacks.push(Self::layer_array_params(lc)?);
         }
 
         if !cfg["condition_dsp"].is_null() {

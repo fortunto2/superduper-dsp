@@ -421,6 +421,25 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 #[inline]
 fn finite(x: f32) -> f32 { if x.is_finite() { x } else { 0.0 } }
 
+/// What each delay line records next, from the input and the two lines' own output.
+#[inline]
+fn line_inputs(mode: u32, (in_l, in_r): (f32, f32), (lp_l, lp_r): (f32, f32), feedback: f32) -> (f32, f32) {
+    match mode {
+        // Ping-pong: input goes into L only (summed). L's tap feeds R.
+        // R's tap feeds L. Cross-feedback = signature L-R-L-R bouncing.
+        1 => ((in_l + in_r) * 0.5 + lp_r * feedback, lp_l * feedback),
+        // Slap (Haas): no feedback at all, L straight in, R = delayed L from its own buffer.
+        2 => (in_l, in_l),
+        // Stereo: each channel keeps its own loop, with a tiny dose of
+        // cross-feedback so big feedback values still feel like one
+        // unified reverb-ish wash. 80% own + 20% cross — classic feel.
+        _ => (
+            in_l + (lp_l * 0.8 + lp_r * 0.2) * feedback,
+            in_r + (lp_r * 0.8 + lp_l * 0.2) * feedback,
+        ),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn stereo_process(
     p: &mut PluginAudioProcessor<'_>,
@@ -442,7 +461,6 @@ fn stereo_process(
 ) {
     // Slap mode: short fixed delay (~25 ms) on one side, no feedback.
     let slap_mode = mode == 2;
-    let pingpong_mode = mode == 1;
     // Automation can arrive after activate/reset, before the first sound.
     if p.first_audio && !l_read.is_empty() {
         p.first_audio = false;
@@ -543,28 +561,7 @@ fn stereo_process(
         let (lp_l, lp_r) = (sat_l * inv_drive, sat_r * inv_drive);
 
         // Determine what feeds each delay line's input next sample.
-        let (write_l_input, write_r_input);
-        match (pingpong_mode, slap_mode) {
-            (true, _) => {
-                // Ping-pong: input goes into L only (summed). L's tap feeds R.
-                // R's tap feeds L. Cross-feedback = signature L-R-L-R bouncing.
-                let mono_in = (in_l + in_r) * 0.5;
-                write_l_input = mono_in + lp_r * feedback;
-                write_r_input = lp_l * feedback;
-            }
-            (_, true) => {
-                // Slap (Haas): no feedback at all, L straight in, R = delayed L.
-                write_l_input = in_l;
-                write_r_input = in_l; // R delay reads its own buffer
-            }
-            _ => {
-                // Stereo: each channel keeps its own loop, with a tiny dose of
-                // cross-feedback so big feedback values still feel like one
-                // unified reverb-ish wash. 80% own + 20% cross — classic feel.
-                write_l_input = in_l + (lp_l * 0.8 + lp_r * 0.2) * feedback;
-                write_r_input = in_r + (lp_r * 0.8 + lp_l * 0.2) * feedback;
-            }
-        }
+        let (write_l_input, write_r_input) = line_inputs(mode, (in_l, in_r), (lp_l, lp_r), feedback);
 
         p.delay_l.write(finite(write_l_input));
         p.delay_r.write(finite(write_r_input));

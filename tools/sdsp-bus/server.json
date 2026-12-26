@@ -1,0 +1,12 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.fortunto2/superduper-bus",
+  "title": "SuperDuper DSP mix bus",
+  "description": "Hear a DAW mix: levels, spectra, masking, phase. Set the free SuperDuper plugins' knobs by name.",
+  "repository": {
+    "url": "https://github.com/fortunto2/superduper-dsp",
+    "source": "github",
+    "subfolder": "tools/sdsp-bus"
+  },
+  "websiteUrl": "https://github.com/fortunto2/superduper-dsp#mix-with-an-ai-agent"
+}

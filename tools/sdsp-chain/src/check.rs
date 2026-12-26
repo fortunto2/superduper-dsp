@@ -28,6 +28,7 @@ pub struct Audio {
     pub l: Vec<f64>,
     pub r: Vec<f64>,
     pub sr: f64,
+    mono: bool,
 }
 
 pub fn load(path: &Path, start: Option<f64>, end: Option<f64>) -> Result<Audio, String> {
@@ -51,7 +52,7 @@ pub fn load(path: &Path, start: Option<f64>, end: Option<f64>) -> Result<Audio, 
             n as f64 / sr
         ));
     }
-    Ok(Audio { l: l[i0..i1].to_vec(), r: r[i0..i1].to_vec(), sr })
+    Ok(Audio { mono: ch == 1, l: l[i0..i1].to_vec(), r: r[i0..i1].to_vec(), sr })
 }
 
 fn db(x: f64) -> f64 {
@@ -125,8 +126,13 @@ fn k_weight(x: &[f64], sr: f64) -> Vec<f64> {
 
 /// (integrated, loudest 3 s) LUFS per BS.1770-4: K-weighting, 400 ms blocks at 100 ms hop, -70 / -10 LU gates.
 pub fn lufs(l: &[f64], r: &[f64], sr: f64) -> (f64, f64) {
+    file_lufs(l, r, sr, false)
+}
+
+fn file_lufs(l: &[f64], r: &[f64], sr: f64, mono: bool) -> (f64, f64) {
+    // load duplicates mono for stereo analysis. Count its power only once, before gating.
     let (kl, kr) = (k_weight(l, sr), k_weight(r, sr));
-    let sq: Vec<f64> = kl.iter().zip(&kr).map(|(x, y)| x * x + y * y).collect();
+    let sq: Vec<f64> = kl.iter().zip(&kr).map(|(x, y)| if mono { x * x } else { x * x + y * y }).collect();
     let mut cum = Vec::with_capacity(sq.len() + 1);
     cum.push(0.0);
     for v in &sq {
@@ -147,7 +153,7 @@ pub fn lufs(l: &[f64], r: &[f64], sr: f64) -> (f64, f64) {
     let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
     let rel = loud(mean(&gate)) - 10.0;
     let kept: Vec<f64> = gate.iter().cloned().filter(|b| loud(*b) > rel).collect();
-    let short = blocks(3.0, 1.0).into_iter().map(loud).fold(f64::NEG_INFINITY, f64::max);
+    let short = blocks(3.0, 0.1).into_iter().map(loud).fold(f64::NEG_INFINITY, f64::max);
     (loud(mean(&kept)), short)
 }
 
@@ -278,7 +284,7 @@ pub fn profile(path: &Path, start: Option<f64>, end: Option<f64>) -> Result<Valu
     let mono = mono_of(l, r);
     let peak = peak_of(l, r);
     let bands = band_energy(&mono, a.sr);
-    let (li, ls) = lufs(l, r, a.sr);
+    let (li, ls) = file_lufs(l, r, a.sr, a.mono);
     let (loss, width) = mono_loss(l, r, a.sr);
     let finite = |v: f64| if v.is_finite() { json!(v) } else { Value::Null };
     let mut bm = Map::new();
@@ -378,7 +384,7 @@ fn report(o: &Opts) -> Result<(), String> {
     println!("\n── {name}   {:.1} s @ {:.0} Hz", n as f64 / a.sr, a.sr);
     let note = if crest < 8.0 { "   ← squashed; the chain is flattening the performance" } else if crest > 14.0 { "   ← very open; fine, unless it feels quiet next to the reference" } else { "" };
     println!("   peak {:+6.2} dBFS    rms {:+6.2} dB    crest {:5.1} dB{note}", db(peak), db(rms(&mono)), crest);
-    let (integrated, short_max) = lufs(l, r, a.sr);
+    let (integrated, short_max) = file_lufs(l, r, a.sr, a.mono);
     println!("   loudness {integrated:6.1} LUFS integrated    {short_max:6.1} LUFS loudest 3 s");
     let corr = correlation(l, r);
     println!("   correlation {corr:+.2}{}", if corr < 0.2 { "   ← sides cancel in mono" } else { "" });
@@ -388,7 +394,7 @@ fn report(o: &Opts) -> Result<(), String> {
         Some(rf) => {
             let b = load(Path::new(rf), o.ref_span.0, o.ref_span.1)?;
             let rn = b.l.len().min(b.r.len());
-            let (ri, _) = lufs(&b.l[..rn], &b.r[..rn], b.sr);
+            let (ri, _) = file_lufs(&b.l[..rn], &b.r[..rn], b.sr, b.mono);
             let d = integrated - ri;
             println!("   reference {ri:6.1} LUFS — this mix is {d:+.1} LU{}", if d.abs() > 1.0 { "   ← gain-match before comparing by ear" } else { "" });
             Some(band_energy(&mono_of(&b.l[..rn], &b.r[..rn]), b.sr))
@@ -458,6 +464,20 @@ fn print_arc(mono: &[f64], sr: f64, bpm: f64, bars: &[usize]) {
         println!("   {name:12} bars {:3}-{:<3} {d:6.1} dB {}{arrow}", w[0], w[1], "█".repeat((62.0 + d).max(0.0) as usize));
         prev = Some((name, d));
     }
+}
+
+
+#[test]
+fn mono_power_and_offset_short_max() {
+    let mut x = vec![0.0; 192000];
+    for (i, v) in x[24000..168000].iter_mut().enumerate() {
+        *v = 10f64.powf(-23.0/20.0) * (std::f64::consts::TAU * i as f64 / 48.0).sin();
+    }
+    let (i, s) = lufs(&x, &x, 48000.0);
+    let (mi, ms) = file_lufs(&x, &x, 48000.0, true);
+    assert!((s + 23.0).abs() < 0.1);
+    assert!((ms + 26.01).abs() < 0.1);
+    assert!((i - mi - 3.0103).abs() < 0.001);
 }
 
 #[cfg(test)]

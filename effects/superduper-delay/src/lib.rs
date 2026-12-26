@@ -90,7 +90,7 @@ pub const PARAMS: &[ParamDef] = &[
     ParamDef { id: 3, name: b"Tone",     min: 200.0,  max: 20000.0, default: 6500.0, unit: "Hz" },
     // Drive applies tape-style saturation IN the feedback path — each repeat is degraded.
     ParamDef { id: 4, name: b"Drive",    min: 0.0,    max: 12.0,   default: 1.0,   unit: "dB" },
-    ParamDef { id: 5, name: b"Mix",      min: 0.0,    max: 1.0,    default: 0.35,  unit: ""   },
+    ParamDef { id: 5, name: b"Mix",      min: 0.0,    max: 1.0,    default: 0.155,  unit: ""   },
     // 0 = Stereo, 1 = Ping-Pong, 2 = Slap (Haas)
     ParamDef { id: 6, name: b"Mode",     min: 0.0,    max: 2.0,    default: 0.0,   unit: ""   },
     // Ducking — sidechain port if routed, else dry input as key.
@@ -556,7 +556,9 @@ fn stereo_process(
 
         // Final mix — dry passes through unaffected; wet is ducked by the
         // sidechain envelope so a loud vocal pushes the delay tail back.
-        let out_l = dry_l * (1.0 - mix) + sat_l * duck_gain * mix;
+        // Slap keeps L at zero delay. The R line already carries delayed L.
+        let wet_l = if slap_mode { dry_l } else { sat_l };
+        let out_l = dry_l * (1.0 - mix) + wet_l * duck_gain * mix;
         let out_r = dry_r * (1.0 - mix) + sat_r * duck_gain * mix;
         l_write[i] = out_l;
         r_write[i] = out_r;

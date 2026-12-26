@@ -97,23 +97,13 @@ pub fn try_load_nam(
     let text = std::fs::read_to_string(path)?;
     let file = superduper_synth_core::nam::load_from_json(&text)?;
     let model = NamModel::from_nam_file(&file)?;
-    let rate = model_sample_rate(file.metadata.as_ref());
+    let rate = file.training_rate().unwrap_or(DEFAULT_MODEL_RATE);
     let name = path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("model")
         .to_string();
     Ok((model, name, rate))
-}
-
-/// Rate a NAM capture was trained at: `metadata.sample_rate` (top level or under
-/// `metadata`), 48 kHz when the file does not say (the NAM trainer's default).
-pub fn model_sample_rate(metadata: Option<&serde_json::Value>) -> f32 {
-    metadata
-        .and_then(|m| m.get("sample_rate"))
-        .and_then(|v| v.as_f64())
-        .filter(|r| r.is_finite() && *r > 0.0)
-        .map_or(DEFAULT_MODEL_RATE, |r| r as f32)
 }
 
 pub const DEFAULT_MODEL_RATE: f32 = 48_000.0;
@@ -567,7 +557,7 @@ fn process_stereo_mono_net(
         let cleaned = dc_l.process(dry_mid);
         let _ = dc_r.process(dry_mid); // keep state in sync (zero-input idle)
         let x_in = cleaned * in_lin * drv_lin;
-        let mut y_net = net.process(x_in);
+        let mut y_net = net.process_wet(x_in);
         if !y_net.is_finite() {
             // The model itself blew up (a bad .nam, an unstable LSTM): restart
             // it from silence rather than latch NaN into everything after it.
@@ -944,13 +934,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The training rate is read from the file and a mismatch with the host is named.
+    /// Report a mismatch with the host.
     #[test]
-    fn model_rate_is_read_and_mismatch_reported() {
-        let m: serde_json::Value = serde_json::json!({"sample_rate": 44100.0});
-        assert_eq!(model_sample_rate(Some(&m)), 44_100.0);
-        assert_eq!(model_sample_rate(None), DEFAULT_MODEL_RATE);
-        assert_eq!(model_sample_rate(Some(&serde_json::json!({"name": "x"}))), DEFAULT_MODEL_RATE);
+    fn model_rate_mismatch_is_reported() {
         assert!(rate_mismatch(48_000.0, 48_000.0).is_none());
         let w = rate_mismatch(48_000.0, 44_100.0).unwrap();
         assert!(w.contains("48.0") && w.contains("44.1") && w.contains("-8%"), "{w}");

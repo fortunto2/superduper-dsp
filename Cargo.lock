@@ -6040,6 +6040,7 @@ dependencies = [
  "egui-baseview",
  "parking_lot",
  "raw-window-handle 0.5.2",
+ "realfft",
  "sdsp-test-kit",
  "superduper-dsp-sdk",
  "superduper-dsp-sdk-build",

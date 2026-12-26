@@ -47,7 +47,7 @@ pub const PRESETS: &[Preset] = &[
             (P_SPREAD, 1.0),
             (P_WIDTH, 1.0),
             (P_FEEDBACK, 0.0),
-            (P_MIX, 0.55),
+            (P_MIX, 0.34),
         ],
     },
     Preset {
@@ -75,7 +75,7 @@ pub const PRESETS: &[Preset] = &[
             (P_SPREAD, 0.7),
             (P_WIDTH, 0.85),
             (P_FEEDBACK, 0.25),
-            (P_MIX, 0.45),
+            (P_MIX, 0.34),
         ],
     },
     Preset {
@@ -89,7 +89,7 @@ pub const PRESETS: &[Preset] = &[
             (P_SPREAD, 1.0),
             (P_WIDTH, 1.0),
             (P_FEEDBACK, 0.18),
-            (P_MIX, 0.65),
+            (P_MIX, 0.36),
         ],
     },
     Preset {
@@ -139,5 +139,26 @@ pub fn apply(shared: &crate::SharedParamsInner, preset: &Preset) {
     for (i, v) in values.iter().enumerate() {
         shared.params[i].store(*v, Ordering::Relaxed);
         shared.dirty_params[i].store(true, Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn factory_mix_settings() {
+    assert_eq!(crate::PARAMS[crate::P_MIX].default as f32, 0.15);
+    let expected = [
+        [0.15],
+        [0.34],
+        [0.6],
+        [0.34],
+        [0.36],
+        [0.7],
+        [0.4],
+        [0.25],
+    ];
+    assert_eq!(PRESETS.len(), expected.len());
+    for (preset, target) in PRESETS.iter().zip(expected) {
+        let values = preset.default_values();
+        let actual = [values[crate::P_MIX]];
+        assert_eq!(actual, target, "{}", preset.name);
     }
 }

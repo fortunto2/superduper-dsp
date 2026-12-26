@@ -223,7 +223,7 @@ fn read_meters(ui: &egui::Ui, state: &mut GuiState) {
 /// Transfer curve · IN / GR / OUT meters · gain-reduction history.
 fn display_row(ui: &mut egui::Ui, state: &mut GuiState) {
     let side = (ui.available_width() * 0.3).clamp(150.0, 260.0);
-    let gr = state.shared.gain_reduction_db.load(Ordering::Relaxed).clamp(-GR_FULL_DB, 0.0);
+    let gr = crate::gr_readout(state.shared.gain_reduction_db.load(Ordering::Relaxed));
     ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
         transfer_curve(ui, state, side);
         ui.add_space(8.0);

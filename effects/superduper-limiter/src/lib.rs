@@ -3,7 +3,7 @@
 //! Algorithm:
 //!   1. Boost the input by `gain_db` (input drive).
 //!   2. Take the per-sample max(|L|, |R|) — stereo-linked detector.
-//!   3. Detect inter-sample peaks via 4× FIR upsampling of the detector
+//!   3. Detect inter-sample peaks via 8× FIR upsampling of the detector
 //!      only (the audio itself stays at native rate — cheap).
 //!   4. Ask for gain per sample from the true-peak reading, take the MINIMUM
 //!      over a 64-sample lookahead window, smooth with two box filters
@@ -63,7 +63,7 @@ pub const PARAMS: &[ParamDef] = &[
     // and audio. Kept only because CLAP param ids are frozen (lesson 10);
     // not drawn in the GUI, not set by presets.
     ParamDef { id: 3, name: b"Lookahead", min: 0.5,   max: 10.0,  default: 3.0,  unit: "ms" },
-    // 0 = off, 1 = 4× true-peak detector
+    // 0 = off, 1 = 8× true-peak detector
     ParamDef { id: 4, name: b"True Peak", min: 0.0,   max: 1.0,   default: 1.0,  unit: ""   },
     // 0 = off, 1 = TPDF dither at the ceiling (±0.5 LSB @ 16-bit
     // equivalent). Apply *after* the ceiling clip so the dither sits
@@ -335,7 +335,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
                     let x = l_read[i] * input_lin;
                     // Upsampler always fed, so toggling True Peak on finds warm history.
-                    let tp = self.upsampler_l.peak(x);
+                    let tp = self.upsampler_l.peak8(x);
                     let peak = if true_peak_on { tp } else { self.look_l.read_int(DET_DELAY).abs() };
                     let requested = if peak > ceiling_lin { ceiling_lin / peak } else { 1.0 };
                     let req = self.smooth_gain.step(requested);
@@ -375,7 +375,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 let xr = r_read[i] * input_lin;
 
                 // Upsamplers always fed, so toggling True Peak on finds warm history.
-                let (tp_l, tp_r) = (self.upsampler_l.peak(xl), self.upsampler_r.peak(xr));
+                let (tp_l, tp_r) = (self.upsampler_l.peak8(xl), self.upsampler_r.peak8(xr));
                 let peak_l = if true_peak_on { tp_l } else { self.look_l.read_int(DET_DELAY).abs() };
                 let peak_r = if true_peak_on { tp_r } else { self.look_r.read_int(DET_DELAY).abs() };
                 let peak = peak_l.max(peak_r);
@@ -413,7 +413,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             }        })?;
 
         // Meter smoothing — show the strongest GR with 150 ms decay.
-        let release_coef = (-1.0 / (0.15 * sr)).exp();
+        let release_coef = meter_release(audio.frames_count() as u32, sr);
         if max_gr_db < self.meter_smooth {
             self.meter_smooth = max_gr_db;
         } else {
@@ -602,7 +602,7 @@ impl DefaultPluginFactory for SuperDuperLimiter {
         )
         .with_vendor("SuperDuperAI")
         .with_version(version_string!("0.2"))
-        .with_description("Lookahead brickwall limiter with 4× true-peak detection")
+        .with_description("Lookahead brickwall limiter with 8× true-peak detection")
         .with_features([AUDIO_EFFECT, STEREO, LIMITER, MASTERING])
     }
     fn new_shared(_host: HostSharedHandle<'_>) -> Result<PluginShared, PluginError> {
@@ -631,5 +631,26 @@ clack_export_entry!(SinglePluginEntry<SuperDuperLimiter>);
 impl clack_extensions::track_info::PluginTrackInfoImpl for PluginMainThread<'_> {
     fn changed(&self) {
         self.track_watch.refresh();
+    }
+}
+
+// Only the bar saturates at the end of its scale.
+fn gr_readout(db: f32) -> f32 {
+    db.min(0.0)
+}
+
+#[test]
+fn reduction_beyond_bar_range() {
+    assert_eq!(gr_readout(-34.5), -34.5);
+}
+fn meter_release(frames: u32, sr: f32) -> f32 {
+    (-(frames as f32) / (0.15 * sr)).exp()
+}
+
+#[test]
+fn meter_decay_follows_elapsed_time() {
+    for n in [1, 64, 512] {
+        let fall = meter_release(n, 48000.0).powi(46080 / n as i32);
+        assert!((fall - (-6.4_f32).exp()).abs() < 0.00001);
     }
 }

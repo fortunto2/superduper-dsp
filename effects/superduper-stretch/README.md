@@ -32,7 +32,8 @@ Both honest answers are here:
 - **Live** — the read head trails the write head and, when it would fall off the
   end of the 12-second ring, skips forward to half a buffer behind. You hear a
   smear of the recent past with an occasional jump. On a fresh start,
-  dry audio can be followed by a gap while the stretch builds up.
+  only the dry share plays while the first window fills. At 100% wet,
+  the first sound arrives after that window.
 - **Freeze** — capture stops and the read head circles the last `Length` seconds
   forever. Sing one note, hit Freeze (or a sustain pedal, CC 64), and it becomes
   an infinite pad.

@@ -301,3 +301,27 @@ fn preset_recall_names_the_preset_and_the_mailbox_door_recalls_it() {
     let g = mail::handle(&shared.inner, "preset", "get", serde_json::json!({})).expect("get");
     assert_eq!(g["name"], name);
 }
+
+#[test]
+fn startup_obeys_mix_and_never_returns_to_an_empty_ring() {
+    for (window, stretch) in [(2, 8.0), (3, 20.0)] {
+        let n = superduper_synth_core::paulstretch::WINDOW_SIZES[window];
+        let input = sine(330.0, 6 * n, 0.25);
+        let mut fx = PaulStretch::new(SR);
+        for mix in [1.0, 0.25] {
+            fx.reset();
+            let p = StretchParams { window, stretch, mix, ..StretchParams::default() };
+            let (l, r) = run(&mut fx, &input, &p);
+            for out in [&l, &r] {
+                for (&y, &x) in out[..n - 1].iter().zip(&input) {
+                    assert!((y - x * (1.0 - mix)).abs() < 1e-6);
+                }
+                if mix == 1.0 {
+                    for hop in out[n..].chunks_exact(n / 2) {
+                        assert!(rms(hop) > 1e-3, "empty hop at window {window}");
+                    }
+                }
+            }
+        }
+    }
+}

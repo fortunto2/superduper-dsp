@@ -88,3 +88,24 @@ fn reset_clears_echoes() {
     let out = run(&mut p, &vec![0.0; (1.0 * SR) as usize], Run { mode: 0, feedback: 0.8, drive: 1.0, mix: 1.0 });
     assert!(out.iter().all(|x| *x == 0.0), "echo survived reset");
 }
+
+#[test]
+fn haas_keeps_left_direct_and_delays_only_right() {
+    let shared = PluginShared::new();
+    presets::apply(&shared, &presets::PRESETS[5]);
+    let mut p = PluginAudioProcessor::new(&shared, SR, 512);
+    let mut x = vec![0.0; 51_200];
+    let t = SR as usize; // allow the R time slew to settle
+    x[t] = 0.5;
+    let (mut l, mut r) = (vec![0.0; x.len()], vec![0.0; x.len()]);
+    for ((input, left), right) in x.chunks(512).zip(l.chunks_mut(512)).zip(r.chunks_mut(512)) {
+        stereo_process(
+            &mut p, input, left, Some((input, right)), SR, 2,
+            1200.0, 2640.0, 0.0, 12000.0, 0.0, 0.5, false, 0.0, 5.0, 200.0,
+        );
+    }
+    assert_eq!(l, x, "Haas delayed the left side");
+    assert!((r[t] - 0.25).abs() < 1e-6);
+    assert!(r[t + 1..t + 1197].iter().all(|v| v.abs() < 1e-6));
+    assert!(r[t + 1197..=t + 1203].iter().any(|v| v.abs() > 0.05));
+}

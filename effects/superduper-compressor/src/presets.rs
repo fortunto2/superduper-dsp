@@ -48,7 +48,7 @@ pub static PRESETS: &[Preset] = &[
         (P_ATTACK, 15.0),
         (P_RELEASE, 80.0),
         (P_KNEE, 4.0),
-        (P_MAKEUP, 2.5),
+        (P_MAKEUP, 4.4),
         (P_SC_HPF, 0.0), // No HPF for bass — we want it triggering.
         (P_MIX, 1.0),
     ]),
@@ -94,7 +94,7 @@ pub static PRESETS: &[Preset] = &[
         (P_ATTACK, 2.0),
         (P_RELEASE, 100.0),
         (P_KNEE, 2.0),
-        (P_MAKEUP, 8.0),
+        (P_MAKEUP, 15.0),
         (P_SC_HPF, 1.0),
         (P_MIX, 0.5),
     ]),
@@ -119,5 +119,26 @@ mod tests {
             super::apply(&s, &super::PRESETS[i]);
             sdsp_test_kit::params::heard_by_host(crate::PARAMS, &s.params, &s.dirty_params)
         });
+    }
+}
+
+#[test]
+fn factory_makeup_settings() {
+    assert_eq!(crate::PARAMS[crate::P_MAKEUP].default as f32, 4.2);
+    let expected = [
+        [4.2],
+        [3.0],
+        [1.5],
+        [4.0],
+        [4.4],
+        [0.0],
+        [0.0],
+        [15.0],
+    ];
+    assert_eq!(PRESETS.len(), expected.len());
+    for (preset, target) in PRESETS.iter().zip(expected) {
+        let values = preset.values;
+        let actual = [values[crate::P_MAKEUP]];
+        assert_eq!(actual, target, "{}", preset.name);
     }
 }

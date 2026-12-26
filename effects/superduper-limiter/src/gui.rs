@@ -131,7 +131,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 
 fn draw_gr_meter(ui: &mut egui::Ui, shared: &crate::SharedParamsInner) {
     let gr_db = shared.gain_reduction_db.load(Ordering::Relaxed);
-    let display = gr_db.max(-18.0).min(0.0);
+    let display = crate::gr_readout(gr_db);
     let frac = (-display / 18.0).clamp(0.0, 1.0);
     let desired = egui::vec2(ui.available_width().min(420.0), 22.0);
     let (rect, _resp) = ui.allocate_exact_size(desired, egui::Sense::hover());

@@ -138,7 +138,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Reese Bass",
         frame_a: reese,
         frame_b: saw,
-        overrides: &[(P_UNISON, 5.0), (P_DETUNE, 18.0), (P_WT_POS, 0.3)],
+        overrides: &[(P_UNISON, 5.0), (P_DETUNE, 18.0), (P_WT_POS, 0.3), (crate::P_OUTPUT, 1.0)],
     },
     Preset {
         name: "FM Growl",
@@ -156,7 +156,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Fat Saw Lead",
         frame_a: fat_saw,
         frame_b: saw,
-        overrides: &[(P_UNISON, 5.0), (P_DETUNE, 24.0)],
+        overrides: &[(P_UNISON, 5.0), (P_DETUNE, 24.0), (crate::P_OUTPUT, 2.0)],
     },
     Preset {
         name: "Formant",
@@ -172,6 +172,7 @@ pub const PRESETS: &[Preset] = &[
         frame_a: saw,
         frame_b: formant_a,
         overrides: &[
+        (crate::P_OUTPUT, 0.0),
             (P_WT_POS, 0.55), (P_UNISON, 3.0), (P_DETUNE, 12.0),
             (P_SUB, 0.0), (P_CUTOFF, 1800.0), (P_RESONANCE, 0.35),
             (P_DRIVE, 0.25), (P_NOISE, 0.12),
@@ -179,3 +180,30 @@ pub const PRESETS: &[Preset] = &[
         ],
     },
 ];
+
+#[test]
+fn factory_output_settings() {
+    let expected = [
+        [-8.0],
+        [-8.0],
+        [-8.0],
+        [-8.0],
+        [-8.0],
+        [-8.0],
+        [-8.0],
+        [-8.0],
+        [-8.0],
+        [1.0],
+        [-8.0],
+        [-8.0],
+        [2.0],
+        [-8.0],
+        [0.0],
+    ];
+    assert_eq!(PRESETS.len(), expected.len());
+    for (preset, target) in PRESETS.iter().zip(expected) {
+        let values = preset.default_values();
+        let actual = [values[crate::P_OUTPUT]];
+        assert_eq!(actual, target, "{}", preset.name);
+    }
+}

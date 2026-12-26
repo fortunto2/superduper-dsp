@@ -30,6 +30,7 @@ pub struct KubyzPreset {
     /// Where to park the Vox Mix knob when this preset is applied. Init =
     /// 0 (clean sine), Bashkir / Khomus = 1 (formant is the voice).
     pub default_vox_mix: f32,
+    pub output_db: f32,
 }
 
 /// Convert a dB amplitude (relative to harmonic 1) into a linear ratio.
@@ -166,6 +167,7 @@ pub fn presets() -> [KubyzPreset; PRESET_COUNT] {
             release_s: 0.15,
             velocity_formant_shift: 0.15,
             default_vox_mix: 0.0,
+            output_db: -8.0,
         },
         // Plucked envelope: a real jaw harp's tongue is plucked once,
         // rings out, decays. NOT a piano with sustain — sustain must be 0
@@ -180,6 +182,7 @@ pub fn presets() -> [KubyzPreset; PRESET_COUNT] {
             release_s: 0.3,
             velocity_formant_shift: 0.15,
             default_vox_mix: 1.0,
+            output_db: -8.0,
         },
         KubyzPreset {
             name: "Khomus Sample",
@@ -191,6 +194,7 @@ pub fn presets() -> [KubyzPreset; PRESET_COUNT] {
             release_s: 0.3,
             velocity_formant_shift: 0.15,
             default_vox_mix: 1.0,
+            output_db: -8.0,
         },
         KubyzPreset {
             name: "Real D2 (sample-fit)",
@@ -202,6 +206,7 @@ pub fn presets() -> [KubyzPreset; PRESET_COUNT] {
             release_s: 0.3,
             velocity_formant_shift: 0.10,
             default_vox_mix: 0.5,
+            output_db: -8.0,
         },
         // Sustained reed instrument, not a plucked tongue — slow swell
         // envelope (high sustain) instead of the jaw-harp pluck-and-decay
@@ -216,6 +221,13 @@ pub fn presets() -> [KubyzPreset; PRESET_COUNT] {
             release_s: 0.6,
             velocity_formant_shift: 0.05,
             default_vox_mix: 1.0,
+            output_db: -14.0,
         },
     ]
+}
+
+#[test]
+fn factory_output_settings() {
+    let levels = presets().map(|preset| preset.output_db);
+    assert_eq!(levels, [-8.0, -8.0, -8.0, -8.0, -14.0]);
 }

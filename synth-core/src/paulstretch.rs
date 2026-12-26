@@ -408,7 +408,8 @@ impl PaulStretch {
             } else if gap < guard {
                 // Caught up with (or overtaken) the write head: back off so a
                 // whole window of already-written audio sits ahead of us.
-                self.read = w - guard * 2.0;
+                // The first frame has only one window of history.
+                self.read = w - (guard * 2.0).min(self.max_back(n));
             }
         }
     }
@@ -476,12 +477,11 @@ impl PaulStretch {
                 self.primed_samples = self.primed_samples.saturating_add(1);
             }
 
-            // Until the ring holds a full window there is nothing to stretch —
-            // emit dry so the plugin doesn't start with a burst of noise.
+            // No wet frame yet. Keep only the requested dry contribution.
             if self.primed_samples < n_window {
-                write_l[i] = dry_l * p.output_lin;
+                write_l[i] = dry_l * (1.0 - mix) * p.output_lin;
                 if !write_r.is_empty() && i < write_r.len() {
-                    write_r[i] = dry_r * p.output_lin;
+                    write_r[i] = dry_r * (1.0 - mix) * p.output_lin;
                 }
                 continue;
             }

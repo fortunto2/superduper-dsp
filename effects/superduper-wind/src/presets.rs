@@ -70,6 +70,7 @@ pub static PRESETS: &[Preset] = &[
     // long attack/release, dim tone, partial howl blend + strong gusts so
     // it genuinely surges like weather rather than just a static pad.
     Preset::from_overrides("Wind Pad", &[
+        (P_OUTPUT, -6.5),
         (P_MODE, MODE_INSTRUMENT),
         (P_BREATH, 0.6),
         (P_JITTER, 0.9),
@@ -103,7 +104,7 @@ pub static PRESETS: &[Preset] = &[
         (P_HOWL, 0.95),
         (P_GUST, 0.65),
         (P_WHISTLE, 0.6),
-        (P_OUTPUT, -3.0),
+        (P_OUTPUT, -10.0),
     ]),
 
     // Air Enhancer — Overlay mode: layers a howling wind-bed on top of
@@ -111,6 +112,7 @@ pub static PRESETS: &[Preset] = &[
     // keyed to its envelope, with gusts that audibly duck/filter the
     // input too — an unmistakable "wind is happening on this track" effect.
     Preset::from_overrides("Air Enhancer", &[
+        (P_OUTPUT, 0.0),
         (P_MODE, MODE_OVERLAY),
         (P_BREATH, 0.6),
         (P_MIX, 0.5),
@@ -139,7 +141,7 @@ pub static PRESETS: &[Preset] = &[
         (P_HOWL, 1.0),
         (P_GUST, 0.8),
         (P_WHISTLE, 0.9),
-        (P_OUTPUT, -4.0),
+        (P_OUTPUT, -11.0),
     ]),
 ];
 
@@ -154,3 +156,22 @@ const _: () = assert!(PRESET_COUNT == PRESETS.len(), "PRESET_COUNT out of sync w
 /// most representative "wind instrument" tone, matching the Kubyz/Wave
 /// convention of not landing on the (relatively boring) Init patch.
 pub const DEFAULT_PRESET: usize = 1;
+
+#[test]
+fn factory_output_settings() {
+    let expected = [
+        [0.0],
+        [-2.0],
+        [-2.0],
+        [-6.5],
+        [-10.0],
+        [0.0],
+        [-11.0],
+    ];
+    assert_eq!(PRESETS.len(), expected.len());
+    for (preset, target) in PRESETS.iter().zip(expected) {
+        let values = preset.values;
+        let actual = [values[crate::P_OUTPUT]];
+        assert_eq!(actual, target, "{}", preset.name);
+    }
+}

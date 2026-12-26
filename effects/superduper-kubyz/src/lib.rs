@@ -299,6 +299,7 @@ pub fn apply_preset(shared: &SharedParamsInner, preset: &KubyzPreset) {
     shared.params[P_VEL_SHIFT].store(preset.velocity_formant_shift, Ordering::Relaxed);
     shared.params[P_BRIGHT].store(1.0, Ordering::Relaxed);
     shared.params[P_VOX_MIX].store(preset.default_vox_mix, Ordering::Relaxed);
+    shared.params[P_OUTPUT].store(preset.output_db, Ordering::Relaxed);
     for i in 0..N_HARMONICS {
         shared.harmonics[i].store(preset.harmonics[i], Ordering::Relaxed);
     }

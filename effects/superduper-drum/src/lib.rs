@@ -115,7 +115,7 @@ pub const PARAMS: &[ParamDef] = &[
     ParamDef { id: pidx(5, 3), name: b"Cowb Pan",    min: -1.0,  max: 1.0,  default: 0.2,  unit: ""   },
     // Master
     ParamDef { id: 24, name: b"Drive",   min: 0.0,   max: 1.0,   default: 0.0,  unit: ""   },
-    ParamDef { id: 25, name: b"Master",  min: -36.0, max: 6.0,   default: -8.0, unit: "dB" },
+    ParamDef { id: 25, name: b"Master",  min: -36.0, max: 6.0,   default: -11.0, unit: "dB" },
     // Note Passthrough toggle — when on, MIDI notes outside the drum
     // map (35-57 GM percussion range) are forwarded to the CLAP note
     // output so chained synths can be played from the same MIDI clip.

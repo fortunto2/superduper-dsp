@@ -35,7 +35,7 @@ pub static PRESETS: &[Preset] = &[
         (P_FEEDBACK, 0.72),
         (P_TONE, 2800.0),
         (P_DRIVE, 4.0),
-        (P_MIX, 0.45),
+        (P_MIX, 0.3),
         (P_MODE, 1.0), // Ping-pong
     ]),
 
@@ -66,7 +66,7 @@ pub static PRESETS: &[Preset] = &[
         (P_FEEDBACK, 0.55),
         (P_TONE, 9000.0),
         (P_DRIVE, 0.5),
-        (P_MIX, 0.38),
+        (P_MIX, 0.3),
         (P_MODE, 1.0),
     ]),
 
@@ -97,7 +97,7 @@ pub static PRESETS: &[Preset] = &[
         (P_FEEDBACK, 0.32),
         (P_TONE, 3800.0),
         (P_DRIVE, 2.5),
-        (P_MIX, 0.4),
+        (P_MIX, 0.32),
         (P_MODE, 0.0),
     ]),
     // The Edge / U2 — fast dotted 8th repeats with tone rolled off.
@@ -107,7 +107,7 @@ pub static PRESETS: &[Preset] = &[
         (P_FEEDBACK, 0.42),
         (P_TONE, 4800.0),
         (P_DRIVE, 1.0),
-        (P_MIX, 0.4),
+        (P_MIX, 0.3),
         (P_MODE, 0.0),
     ]),
     // Vangelis (Blade Runner) — long lush ping-pong, dark, very wet.
@@ -117,7 +117,7 @@ pub static PRESETS: &[Preset] = &[
         (P_FEEDBACK, 0.55),
         (P_TONE, 3000.0),
         (P_DRIVE, 1.5),
-        (P_MIX, 0.5),
+        (P_MIX, 0.3),
         (P_MODE, 1.0),
     ]),
     // Boards of Canada — tape-style, dark feedback, lots of drive.
@@ -141,5 +141,30 @@ pub fn apply(shared: &crate::SharedParamsInner, preset: &Preset) {
             // preset, and a recorded preset switch reverts on playback.
             if let Some(d) = shared.dirty_params.get(i) { d.store(true, Ordering::Relaxed); }
         }
+    }
+}
+
+#[test]
+fn factory_mix_settings() {
+    assert_eq!(crate::PARAMS[crate::P_MIX].default as f32, 0.155);
+    let expected = [
+        [0.155],
+        [0.25],
+        [0.32],
+        [0.3],
+        [0.4],
+        [0.5],
+        [0.3],
+        [1.0],
+        [0.32],
+        [0.3],
+        [0.3],
+        [0.4],
+    ];
+    assert_eq!(PRESETS.len(), expected.len());
+    for (preset, target) in PRESETS.iter().zip(expected) {
+        let values = preset.values;
+        let actual = [values[crate::P_MIX]];
+        assert_eq!(actual, target, "{}", preset.name);
     }
 }

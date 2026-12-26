@@ -3,13 +3,14 @@ name = "superduper-soothe"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Dynamic resonance suppressor — 32-band filter bank + sliding-median baseline + per-band dynamic peak cut. Tames sibilance, mud, and 'rrrr' resonances automatically."
+description = "Dynamic resonance suppressor with FFT analysis and 24 stereo EQ bands."
 
 [lib]
 name = "superduper_soothe"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+realfft = "3.5"
 clack-plugin = "0.1"
 clack-extensions = { version = "0.1", features = ["params", "audio-ports", "state", "gui", "track-info", "clack-plugin", "raw-window-handle_05"] }
 clack-common = "0.1"

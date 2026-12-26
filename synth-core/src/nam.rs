@@ -21,9 +21,8 @@
 //! ```
 //!
 //! Stack outputs feed each other (stack[k+1].input = stack[k].layer_outputs).
-//! Head outputs of stack[k+1] are added on top of stack[k]'s
-//! head_rechannel result — the final stack's head output × head_scale
-//! is the single audio sample we emit.
+//! Each previous head seeds the next accumulator before its projection.
+//! The trailing weight scales the last head.
 //!
 //! All math is sample-by-sample, RT-safe (no heap, no locks). Per-layer
 //! convolutions are dot products into a per-layer history ring buffer.
@@ -170,7 +169,17 @@ pub struct NamFile {
     pub architecture: String,
     pub config: serde_json::Value,
     pub metadata: Option<serde_json::Value>,
+    pub sample_rate: Option<serde_json::Value>,
     pub weights: Vec<f32>,
+}
+
+impl NamFile {
+    /// NAM puts the rate at the root. Keep the older metadata fallback.
+    pub fn training_rate(&self) -> Option<f32> {
+        [self.sample_rate.as_ref(), self.metadata.as_ref().and_then(|m| m.get("sample_rate"))]
+            .into_iter().flatten().filter_map(|v| v.as_f64().map(|r| r as f32))
+            .find(|r| r.is_finite() && *r > 0.0)
+    }
 }
 
 pub fn load_from_json(json: &str) -> Result<NamFile, NamError> {
@@ -204,6 +213,8 @@ pub struct Conv1D {
     pub hist: Vec<f32>,
     pub hist_frames: usize,
     pub hist_pos: usize,
+    prime: bool,
+    rest: Vec<f32>,
     /// Per-tap frame offsets for kernels wider than the 16-slot stack array,
     /// sized in `new` so `process` never allocates.
     frame_scratch: Vec<usize>,
@@ -229,6 +240,8 @@ impl Conv1D {
             hist: vec![0.0; hist_frames * in_ch],
             hist_frames,
             hist_pos: 0,
+            prime: false,
+            rest: Vec::new(),
             frame_scratch: if kernel > 16 { vec![0; kernel] } else { Vec::new() },
         }
     }
@@ -281,6 +294,13 @@ impl Conv1D {
         let hf = self.hist_frames;
         let has_bias = self.has_bias;
 
+        // The loader primes one constant frame per convolution. In a
+        // feed-forward stack, the next layer then sees its settled input.
+        if self.prime {
+            self.prime = false;
+            self.rest.copy_from_slice(input);
+            self.reset();
+        }
         // 1) Write input into hist[hist_pos].
         let base = self.hist_pos * in_ch;
         self.hist[base..base + in_ch].copy_from_slice(input);
@@ -353,8 +373,19 @@ impl Conv1D {
         }
     }
 
+    fn prime_on_next_frame(&mut self) {
+        self.rest.resize(self.in_ch, 0.0);
+        self.prime = true;
+    }
+
     pub fn reset(&mut self) {
-        self.hist.fill(0.0);
+        if self.rest.is_empty() {
+            self.hist.fill(0.0);
+        } else {
+            for frame in self.hist.chunks_exact_mut(self.in_ch) {
+                frame.copy_from_slice(&self.rest);
+            }
+        }
         self.hist_pos = 0;
     }
 
@@ -610,10 +641,7 @@ impl Layer {
                 residual_out[c] = input[c] + self.scratch_l1x1[c];
             }
         } else {
-            // `from_checked_params` guarantees bottleneck >= channels here.
-            for c in 0..self.channels {
-                residual_out[c] = input[c] + self.scratch_act[c];
-            }
+            residual_out.copy_from_slice(input);
         }
         let _ = self.scratch_gate;
         let _ = self.scratch_head;
@@ -724,7 +752,7 @@ impl LayerArray {
     /// One-sample forward pass.
     /// - `stack_input`: `[input_size]` — output of the previous stack (or audio in for stack 0)
     /// - `condition`:   `[condition_size]` — conditioning (typically the raw audio input)
-    /// - `prev_head`:   `Option<&[f32]>` — head output from previous stack (size = head_size)
+    /// - `prev_head`:   `Option<&[f32]>` — head output from previous stack (width of the accumulator)
     /// - `layer_out`:   `[channels]` — output residual of the last layer in this stack
     /// - `head_out`:    `[head_size]` — head_rechannel applied to the bottleneck-wide accumulator
     pub fn process(
@@ -737,8 +765,14 @@ impl LayerArray {
     ) {
         // 1) Rechannel input_size → channels.
         self.rechannel.process(stack_input, &mut self.scratch_layer_input);
-        // 2) Zero accumulator, then sum head_input from each layer.
-        self.head_accum.fill(0.0);
+        // Core LayerArray::Process seeds the sum before head_rechannel.
+        // Only the hand-built preamp has a mismatched skip (4 into 8).
+        let width = self.head_accum.len();
+        if let Some(prev) = prev_head.filter(|p| p.len() == width) {
+            self.head_accum.copy_from_slice(prev);
+        } else {
+            self.head_accum.fill(0.0);
+        }
         for layer in self.layers.iter_mut() {
             layer.process(
                 &self.scratch_layer_input,
@@ -746,7 +780,7 @@ impl LayerArray {
                 &mut self.scratch_layer_residual,
                 &mut self.scratch_head_input,
             );
-            for i in 0..self.bottleneck {
+            for i in 0..width {
                 self.head_accum[i] += self.scratch_head_input[i];
             }
             // Next layer consumes this layer's residual.
@@ -758,8 +792,8 @@ impl LayerArray {
         // head_rechannel input is the bottleneck-wide (or head1x1.out_channels)
         // accumulator built up across all layers.
         self.head_rechannel.process(&self.head_accum, &mut self.head_out_buf);
-        // 5) If we have a previous stack's head, add it on top.
-        if let Some(prev) = prev_head {
+        // Retain the built-in preamp's original output sum.
+        if let Some(prev) = prev_head.filter(|p| p.len() != width) {
             for i in 0..self.head_size {
                 head_out[i] = self.head_out_buf[i] + prev[i];
             }
@@ -800,6 +834,7 @@ impl LayerArray {
 pub struct WaveNet {
     pub in_channels: usize,
     pub head_scale: f32,
+    idle: f32,
     pub stacks: Vec<LayerArray>,
     /// Scratch buffers — sized once so process() doesn't allocate.
     scratch_stack_in: Vec<f32>,
@@ -842,6 +877,7 @@ impl WaveNet {
         Self {
             in_channels,
             head_scale,
+            idle: 0.0,
             stacks: stacks
                 .iter()
                 .map(|p| {
@@ -899,8 +935,8 @@ impl WaveNet {
             if !s.layer1x1_active && s.bottleneck < s.channels {
                 return Err(NamError::Unsupported("a bottleneck narrower than the channels without layer1x1"));
             }
-            if prev_head.is_some_and(|p| s.head_size > p) {
-                return Err(NamError::Unsupported("a stack head wider than the previous stack's"));
+            if prev_head.is_some_and(|p| p != s.head1x1_out_channels.unwrap_or(s.bottleneck)) {
+                return Err(NamError::Unsupported("previous head must match next accumulator"));
             }
             prev_head = Some(s.head_size);
         }
@@ -1073,6 +1109,9 @@ impl WaveNet {
             });
         }
 
+        if !cfg["condition_dsp"].is_null() {
+            return Err(NamError::Unsupported("condition_dsp"));
+        }
         let mut net = WaveNet::from_checked_params(in_channels, &stacks, head_scale)?;
         let mut cursor = WeightCursor::new(&file.weights);
         for stack in net.stacks.iter_mut() {
@@ -1089,6 +1128,13 @@ impl WaveNet {
                 got: file.weights.len(),
             });
         }
+        for stack in &mut net.stacks {
+            for layer in &mut stack.layers {
+                layer.conv.prime_on_next_frame();
+            }
+            stack.head_rechannel.prime_on_next_frame();
+        }
+        net.idle = net.process(0.0);
         Ok(net)
     }
 
@@ -1273,6 +1319,7 @@ pub struct LstmCell {
     pub xh: Vec<f32>,
     /// Cell state, `[hidden]`.
     pub c: Vec<f32>,
+    rest: Vec<f32>,
     /// Scratch buffer for `ifgo = W @ xh + b`, `[4*hidden]`.
     ifgo: Vec<f32>,
 }
@@ -1286,6 +1333,7 @@ impl LstmCell {
             b: vec![0.0; 4 * hidden_size],
             xh: vec![0.0; input_size + hidden_size],
             c: vec![0.0; hidden_size],
+            rest: vec![0.0; 2 * hidden_size],
             ifgo: vec![0.0; 4 * hidden_size],
         }
     }
@@ -1354,10 +1402,9 @@ impl LstmCell {
     }
 
     pub fn reset(&mut self) {
-        for v in self.xh[self.input_size..].iter_mut() {
-            *v = 0.0;
-        }
-        self.c.fill(0.0);
+        let (h, c) = self.rest.split_at(self.hidden_size);
+        self.xh[self.input_size..].copy_from_slice(h);
+        self.c.copy_from_slice(c);
     }
 }
 
@@ -1378,6 +1425,7 @@ pub struct Lstm {
     pub head_bias: Vec<f32>,
     /// Scratch input vector reused per sample.
     in_vec: Vec<f32>,
+    idle: f32,
 }
 
 impl Lstm {
@@ -1398,6 +1446,7 @@ impl Lstm {
             layers,
             head_weight: vec![0.0; out_channels * hidden_size],
             head_bias: vec![0.0; out_channels],
+            idle: 0.0,
             in_vec: vec![0.0; input_size.max(in_channels)],
         }
     }
@@ -1438,6 +1487,16 @@ impl Lstm {
                 expected: file.weights.len() - cursor.remaining(),
                 got: file.weights.len(),
             });
+        }
+        // Core LSTM::PrewarmSamples, once on the loader thread. Bound work on bad rates.
+        let frames = (0.5 * file.training_rate().unwrap_or(48_000.0).min(384_000.0)) as usize;
+        for _ in 0..frames {
+            me.idle = me.process(0.0);
+        }
+        for layer in &mut me.layers {
+            let (h, c) = layer.rest.split_at_mut(layer.hidden_size);
+            h.copy_from_slice(&layer.xh[layer.input_size..]);
+            c.copy_from_slice(&layer.c);
         }
         Ok(me)
     }
@@ -1620,6 +1679,18 @@ impl NamModel {
             NamModel::Linear(l) => l.param_count(),
         }
     }
+    /// Remove only the capture's settled zero-input bias at the plugin boundary.
+    /// The raw inference path remains comparable to NAM Core.
+    #[inline]
+    pub fn process_wet(&mut self, x: f32) -> f32 {
+        let idle = match self {
+            Self::WaveNet(w) => w.idle,
+            Self::Lstm(l) => l.idle,
+            Self::Linear(l) => l.bias,
+        };
+        self.process(x) - idle
+    }
+
     pub fn arch_name(&self) -> &'static str {
         match self {
             NamModel::WaveNet(_) => "WaveNet",

@@ -20,9 +20,9 @@ For a plate tail between phrases, try [Reverb](../superduper-reverb/README.md).
 
 - **Stereo** — each feedback loop uses 80% of its own channel and 20% of the other.
 - **Ping-Pong** — repeats bounce L↔R
-- **Slap (Haas)** — Both wet taps use the left input without feedback.
-  The left tap follows Time and the right targets 25 ms.
-  Haas Width sets both to 25 ms.
+- **Slap (Haas)** — In stereo the left wet tap takes the left input directly.
+  The right wet tap delays that input by 25 ms once the time settles.
+  Haas Width uses this mode. Neither tap feeds back.
 
 ## Parameters
 

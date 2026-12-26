@@ -56,5 +56,5 @@ Update rate ~10 Hz.
 
 K-weighting = 2-biquad pre-filter (high-shelf + high-pass) before
 mean-square integration. Two-stage gating: -70 LUFS absolute + -10 LU
-relative to ungated mean. Implementation in
+relative to the mean after the absolute gate. Implementation in
 `synth_core::loudness::LoudnessMeter`.

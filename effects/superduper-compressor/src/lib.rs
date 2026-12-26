@@ -74,7 +74,7 @@ pub const PARAMS: &[ParamDef] = &[
     ParamDef { id: 2,  name: b"Attack",    min: 0.1,   max: 100.0,  default: 10.0,  unit: "ms" },
     ParamDef { id: 3,  name: b"Release",   min: 5.0,   max: 1000.0, default: 120.0, unit: "ms" },
     ParamDef { id: 4,  name: b"Knee",      min: 0.0,   max: 18.0,   default: 6.0,   unit: "dB" },
-    ParamDef { id: 5,  name: b"Makeup",    min: -12.0, max: 24.0,   default: 0.0,   unit: "dB" },
+    ParamDef { id: 5,  name: b"Makeup",    min: -12.0, max: 24.0,   default: 4.2,   unit: "dB" },
     // 0 = off, 1 = 80 Hz, 2 = 150 Hz, 3 = 300 Hz
     ParamDef { id: 6,  name: b"SC HPF",    min: 0.0,   max: 3.0,    default: 1.0,   unit: ""   },
     ParamDef { id: 7,  name: b"Mix",       min: 0.0,   max: 1.0,    default: 1.0,   unit: ""   },
@@ -622,7 +622,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
         // Push the strongest GR seen this block out for the GUI meter.
         // Peak-hold w/ slow release so the bar reads ~max recent value.
-        let release_coef = (-1.0 / (0.15 * sr)).exp(); // 150 ms decay
+        let release_coef = meter_release(audio.frames_count() as u32, sr); // 150 ms decay
         if max_gr_db < self.meter_smooth {
             self.meter_smooth = max_gr_db;
         } else {
@@ -1189,5 +1189,26 @@ clack_export_entry!(SinglePluginEntry<SuperDuperCompressor>);
 impl clack_extensions::track_info::PluginTrackInfoImpl for PluginMainThread<'_> {
     fn changed(&self) {
         self.track_watch.refresh();
+    }
+}
+
+// Only the bar saturates at the end of its scale.
+fn gr_readout(db: f32) -> f32 {
+    db.min(0.0)
+}
+
+#[test]
+fn reduction_beyond_bar_range() {
+    assert_eq!(gr_readout(-34.5), -34.5);
+}
+fn meter_release(frames: u32, sr: f32) -> f32 {
+    (-(frames as f32) / (0.15 * sr)).exp()
+}
+
+#[test]
+fn meter_decay_follows_elapsed_time() {
+    for n in [1, 64, 512] {
+        let fall = meter_release(n, 48000.0).powi(46080 / n as i32);
+        assert!((fall - (-6.4_f32).exp()).abs() < 0.00001);
     }
 }

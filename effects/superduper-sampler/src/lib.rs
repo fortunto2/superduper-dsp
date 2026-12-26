@@ -105,7 +105,7 @@ pub const PARAMS: &[ParamDef] = &[
     ParamDef { id: 9,  name: b"Sustain", min: 0.0,   max: 1.0,  default: 1.0,   unit: ""  },
     ParamDef { id: 10, name: b"Release", min: 0.01,  max: 8.0,  default: 0.4,   unit: "s" },
     // Output
-    ParamDef { id: 11, name: b"Output",  min: -36.0, max: 6.0,  default: -3.0,  unit: "dB" },
+    ParamDef { id: 11, name: b"Output",  min: -36.0, max: 6.0,  default: -5.0,  unit: "dB" },
     // Playback trim — the slice of the sample that actually plays.
     // Both expressed as fractions of total sample length.
     ParamDef { id: 12, name: b"Start",   min: 0.0, max: 1.0, default: 0.0, unit: "" },

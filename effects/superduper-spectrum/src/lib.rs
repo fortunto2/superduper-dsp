@@ -225,6 +225,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         }
         superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |_bypassed, left, l_out, r| {
             l_out.copy_from_slice(left);
+            let mono = r.is_none();
             let right: &[f32] = match r {
                 Some((r_in, r_out)) => { r_out.copy_from_slice(r_in); r_in }
                 None => left,
@@ -237,7 +238,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 let fin = |v: f32| if v.is_finite() { v } else { 0.0 };
                 let (l, r) = (fin(left[i]), fin(right[i]));
                 true_peak.process_stereo(l, r);
-                if loudness.process_stereo(l, r) {
+                if loudness.process_stereo(l, if mono { 0.0 } else { r }) {
                     block_rolled_over = true;
                 }
             }

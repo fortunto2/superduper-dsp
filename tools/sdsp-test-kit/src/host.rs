@@ -58,8 +58,22 @@ pub fn render_with<P: PluginUnderTest>(
     block: usize,
     input_l: &[f32],
     input_r: &[f32],
+    events: impl FnMut(usize, &mut EventBuffer) + Send,
+) -> (Vec<f32>, Vec<f32>) {
+    render_layout::<P>(sr, block, input_l, Some(input_r), None, events)
+}
+
+/// Exercise the actual mono port or a transport reset between blocks.
+pub fn render_layout<P: PluginUnderTest>(
+    sr: f64,
+    block: usize,
+    input_l: &[f32],
+    input_r: Option<&[f32]>,
+    reset_at: Option<usize>,
     mut events: impl FnMut(usize, &mut EventBuffer) + Send,
 ) -> (Vec<f32>, Vec<f32>) {
+    let channels = if input_r.is_some() { 2 } else { 1 };
+    let input_r = input_r.unwrap_or(input_l);
     let entry =
         PluginEntry::load_from_clack::<SinglePluginEntry<P::Plugin>>(c"/in/process/sdsp-test-kit")
             .expect("plugin entry loads");
@@ -102,6 +116,7 @@ pub fn render_with<P: PluginUnderTest>(
                 let mut in_r: Vec<f32> = input_r[pos..pos + block].to_vec();
                 let mut chans: [&mut [f32]; 2] = [&mut in_l, &mut in_r];
 
+                if reset_at == Some(pos) { proc.reset(); }
                 ev_buf.clear();
                 out_ev.clear();
                 events(pos, &mut ev_buf);
@@ -111,7 +126,7 @@ pub fn render_with<P: PluginUnderTest>(
                 let audio_in = in_ports.with_input_buffers([AudioPortBuffer {
                     latency: 0,
                     channels: AudioPortBufferType::f32_input_only(
-                        chans.iter_mut().map(|b| InputChannel::variable(*b)),
+                        chans[..channels].iter_mut().map(|b| InputChannel::variable(*b)),
                     ),
                 }]);
 
@@ -121,7 +136,7 @@ pub fn render_with<P: PluginUnderTest>(
                 let mut audio_out = out_ports.with_output_buffers([AudioPortBuffer {
                     latency: 0,
                     channels: AudioPortBufferType::f32_output_only(
-                        out_chans.iter_mut().map(|b| &mut **b),
+                        out_chans[..channels].iter_mut().map(|b| &mut **b),
                     ),
                 }]);
 

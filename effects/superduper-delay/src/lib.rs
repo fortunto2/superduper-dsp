@@ -215,6 +215,7 @@ pub struct PluginAudioProcessor<'a> {
     fb_l: f32,
     fb_r: f32,
     /// 2-pole slew on the Time parameter — produces tape doppler on sweep.
+    first_audio: bool,
     slew_time_l: SlewLimiter2Pole,
     slew_time_r: SlewLimiter2Pole,
     smooth_feedback: SmoothedParam,
@@ -261,14 +262,22 @@ fn store_host_tempo(shared: &PluginShared, t: &clack_plugin::events::event_types
 }
 
 impl<'a> PluginAudioProcessor<'a> {
+    fn initial_times(shared: &PluginShared, sr: f32) -> (f32, f32) {
+        let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
+        if load(P_MODE).round() == 2.0 {
+            return (0.025 * sr, 0.025 * sr);
+        }
+        let time = load(P_TIME);
+        (time * 0.001 * sr, (time + load(P_WIDTH)).max(1.0) * 0.001 * sr)
+    }
+
     /// Fresh state at `sr`, smoothers snapped to the current params (also the
     /// tests' way in, without a host).
     fn new(shared: &'a PluginShared, sr: f32, max_frames: usize) -> Self {
         let max_samples = (sr * MAX_DELAY_SECONDS) as usize;
 
         let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
-        let time_l = load(P_TIME) * 0.001 * sr;
-        let time_r = (load(P_TIME) + load(P_WIDTH)).max(1.0) * 0.001 * sr;
+        let (time_l, time_r) = Self::initial_times(shared, sr);
 
         Self {
             shared,
@@ -280,6 +289,7 @@ impl<'a> PluginAudioProcessor<'a> {
             tone_r: OnePoleLp::default(),
             fb_l: 0.0,
             fb_r: 0.0,
+            first_audio: true,
             slew_time_l: SlewLimiter2Pole::new(time_l),
             slew_time_r: SlewLimiter2Pole::new(time_r),
             smooth_feedback: SmoothedParam::new(load(P_FEEDBACK)),
@@ -312,9 +322,10 @@ impl PluginAudioProcessor<'_> {
         self.key = key::KeyEnvelope::default();
         let sr = self.sample_rate;
         let load = |i: usize| self.shared.params[i].load(Ordering::Relaxed);
-        let (time, width) = (load(P_TIME), load(P_WIDTH));
-        self.slew_time_l = SlewLimiter2Pole::new(time * 0.001 * sr);
-        self.slew_time_r = SlewLimiter2Pole::new((time + width).max(1.0) * 0.001 * sr);
+        let (l, r) = Self::initial_times(self.shared, sr);
+        self.first_audio = true;
+        self.slew_time_l = SlewLimiter2Pole::new(l);
+        self.slew_time_r = SlewLimiter2Pole::new(r);
         self.smooth_feedback = SmoothedParam::new(load(P_FEEDBACK));
         self.smooth_tone = SmoothedParam::new(load(P_TONE));
         self.smooth_drive = SmoothedParam::new(load(P_DRIVE));
@@ -410,6 +421,25 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 #[inline]
 fn finite(x: f32) -> f32 { if x.is_finite() { x } else { 0.0 } }
 
+/// What each delay line records next, from the input and the two lines' own output.
+#[inline]
+fn line_inputs(mode: u32, (in_l, in_r): (f32, f32), (lp_l, lp_r): (f32, f32), feedback: f32) -> (f32, f32) {
+    match mode {
+        // Ping-pong: input goes into L only (summed). L's tap feeds R.
+        // R's tap feeds L. Cross-feedback = signature L-R-L-R bouncing.
+        1 => ((in_l + in_r) * 0.5 + lp_r * feedback, lp_l * feedback),
+        // Slap (Haas): no feedback at all, L straight in, R = delayed L from its own buffer.
+        2 => (in_l, in_l),
+        // Stereo: each channel keeps its own loop, with a tiny dose of
+        // cross-feedback so big feedback values still feel like one
+        // unified reverb-ish wash. 80% own + 20% cross — classic feel.
+        _ => (
+            in_l + (lp_l * 0.8 + lp_r * 0.2) * feedback,
+            in_r + (lp_r * 0.8 + lp_l * 0.2) * feedback,
+        ),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn stereo_process(
     p: &mut PluginAudioProcessor<'_>,
@@ -431,7 +461,12 @@ fn stereo_process(
 ) {
     // Slap mode: short fixed delay (~25 ms) on one side, no feedback.
     let slap_mode = mode == 2;
-    let pingpong_mode = mode == 1;
+    // Automation can arrive after activate/reset, before the first sound.
+    if p.first_audio && !l_read.is_empty() {
+        p.first_audio = false;
+        p.slew_time_l = SlewLimiter2Pole::new(if slap_mode { 0.025 * sr } else { target_l });
+        p.slew_time_r = SlewLimiter2Pole::new(if slap_mode { 0.025 * sr } else { target_r });
+    }
 
     let Some((r_read, r_write)) = r else {
         // Mono fallback.
@@ -452,7 +487,7 @@ fn stereo_process(
             let duck_gain = p.ducker.process(key, key, sr, duck_amount, duck_attack, duck_release)
                 * key::duck_gain(p.key.tick(), p.key_duck);
 
-            let time_l = p.slew_time_l.step(target_l, sr, 30.0);
+            let time_l = p.slew_time_l.step(if slap_mode { 0.025 * sr } else { target_l }, sr, 30.0);
             let cleaned = p.dc_l.process(dry);
             let tap_l = p.delay_l.read_lagrange3(time_l);
             let filtered = p.tone_l.process(tap_l, sr, tone);
@@ -526,28 +561,7 @@ fn stereo_process(
         let (lp_l, lp_r) = (sat_l * inv_drive, sat_r * inv_drive);
 
         // Determine what feeds each delay line's input next sample.
-        let (write_l_input, write_r_input);
-        match (pingpong_mode, slap_mode) {
-            (true, _) => {
-                // Ping-pong: input goes into L only (summed). L's tap feeds R.
-                // R's tap feeds L. Cross-feedback = signature L-R-L-R bouncing.
-                let mono_in = (in_l + in_r) * 0.5;
-                write_l_input = mono_in + lp_r * feedback;
-                write_r_input = lp_l * feedback;
-            }
-            (_, true) => {
-                // Slap (Haas): no feedback at all, L straight in, R = delayed L.
-                write_l_input = in_l;
-                write_r_input = in_l; // R delay reads its own buffer
-            }
-            _ => {
-                // Stereo: each channel keeps its own loop, with a tiny dose of
-                // cross-feedback so big feedback values still feel like one
-                // unified reverb-ish wash. 80% own + 20% cross — classic feel.
-                write_l_input = in_l + (lp_l * 0.8 + lp_r * 0.2) * feedback;
-                write_r_input = in_r + (lp_r * 0.8 + lp_l * 0.2) * feedback;
-            }
-        }
+        let (write_l_input, write_r_input) = line_inputs(mode, (in_l, in_r), (lp_l, lp_r), feedback);
 
         p.delay_l.write(finite(write_l_input));
         p.delay_r.write(finite(write_r_input));
@@ -556,7 +570,8 @@ fn stereo_process(
 
         // Final mix — dry passes through unaffected; wet is ducked by the
         // sidechain envelope so a loud vocal pushes the delay tail back.
-        let out_l = dry_l * (1.0 - mix) + sat_l * duck_gain * mix;
+        // Slap keeps L at zero delay. The R line already carries delayed L.
+        let out_l = if slap_mode { dry_l } else { dry_l * (1.0 - mix) + sat_l * duck_gain * mix };
         let out_r = dry_r * (1.0 - mix) + sat_r * duck_gain * mix;
         l_write[i] = out_l;
         r_write[i] = out_r;

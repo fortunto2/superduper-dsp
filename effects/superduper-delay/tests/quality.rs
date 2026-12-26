@@ -76,3 +76,24 @@ fn process_does_not_allocate() {
     let _ = render_effect::<Target>(SR, &noise, &noise);
     sdsp_test_kit::alloc::assert_rt_clean("superduper-delay", frames / 512);
 }
+
+#[test]
+fn slap_from_first_host_block_after_activate_or_seek() {
+    use clack_common::events::{event_types::ParamValueEvent, Pckn};
+    use clack_common::utils::{ClapId, Cookie};
+    for (sr, block, start, tap) in [(48000.,64,0,1200), (48000.,1,4096,1200), (192000.,4096,8192,4800)] {
+        for mono in [true, false] {
+            let mut x = vec![0.; start + 8192];
+            x[start] = 0.5;
+            let (l,r) = sdsp_test_kit::host::render_layout::<Target>(
+                sr, block, &x, (!mono).then_some(x.as_slice()), (start!=0).then_some(start), |pos,buf| {
+                    if pos==start {
+                        buf.push(&ParamValueEvent::new(0,ClapId::new(6),Pckn::match_all(),2.,Cookie::empty()));
+                    }
+                });
+            let echo = if mono { l } else { r };
+            let first = echo[start+1..].iter().position(|v|v.abs()>1e-5).map(|i|i+1);
+            assert_eq!(first,Some(tap),"mono {mono}, start {start}");
+        }
+    }
+}

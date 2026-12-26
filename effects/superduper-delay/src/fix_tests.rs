@@ -88,3 +88,60 @@ fn reset_clears_echoes() {
     let out = run(&mut p, &vec![0.0; (1.0 * SR) as usize], Run { mode: 0, feedback: 0.8, drive: 1.0, mix: 1.0 });
     assert!(out.iter().all(|x| *x == 0.0), "echo survived reset");
 }
+
+#[test]
+fn haas_keeps_left_direct_and_delays_only_right() {
+    let shared = PluginShared::new();
+    presets::apply(&shared, &presets::PRESETS[5]);
+    let mut p = PluginAudioProcessor::new(&shared, SR, 512);
+    let mut x = vec![0.0; 3072];
+    let t = 0;
+    x[t] = 0.5;
+    let (mut l, mut r) = (vec![0.0; x.len()], vec![0.0; x.len()]);
+    for ((input, left), right) in x.chunks(512).zip(l.chunks_mut(512)).zip(r.chunks_mut(512)) {
+        stereo_process(
+            &mut p, input, left, Some((input, right)), SR, 2,
+            1200.0, 2640.0, 0.0, 12000.0, 0.0, 0.5, false, 0.0, 5.0, 200.0,
+        );
+    }
+    assert_eq!(l, x, "Haas delayed the left side");
+    assert!((r[t] - 0.25).abs() < 1e-6);
+    assert!(r[t + 1..t + 1197].iter().all(|v| v.abs() < 1e-6));
+    assert!(r[t + 1197..=t + 1203].iter().any(|v| v.abs() > 0.05));
+}
+
+#[test]
+fn slap_ducks_only_the_echo() {
+    let first_echo = |amount| {
+        let shared = PluginShared::new();
+        shared.params[P_MODE].store(2., Ordering::Relaxed);
+        shared.params[P_DUCK_AMOUNT].store(amount, Ordering::Relaxed);
+        shared.params[P_MIX].store(1., Ordering::Relaxed);
+        let mut p = PluginAudioProcessor::new(&shared, SR, 2048);
+        let (x, mut l, mut r) = ([0.8; 2048], [0.; 2048], [0.; 2048]);
+        stereo_process(&mut p, &x, &mut l, Some((&x, &mut r)), SR, 2,
+            24000., 24000., 0., 12000., 0., 1., false, amount, 1., 200.);
+        assert_eq!(l, x);
+        assert!(r[..1200].iter().all(|v| v.abs() < 1e-6));
+        r[1200].abs()
+    };
+    let full = first_echo(0.);
+    let ducked = first_echo(24.);
+    assert!(full > 0.05 && ducked > 0. && ducked < full * 0.5, "{full} -> {ducked}");
+}
+
+#[test]
+fn mono_slap_after_reset_ignores_time() {
+    let shared = PluginShared::new();
+    let mut p = PluginAudioProcessor::new(&shared, SR, 512);
+    shared.params[P_MODE].store(2., Ordering::Relaxed);
+    shared.params[P_TIME].store(500., Ordering::Relaxed);
+    shared.params[P_MIX].store(1., Ordering::Relaxed);
+    p.clear_state();
+    let mut x = vec![0.; 2048];
+    x[0] = 0.5;
+    let mut y = vec![0.; x.len()];
+    stereo_process(&mut p, &x, &mut y, None, SR, 2,
+        24000., 24000., 0., 12000., 0., 1., false, 0., 5., 200.);
+    assert!(y[1199..=1201].iter().any(|v| v.abs() > 0.05));
+}

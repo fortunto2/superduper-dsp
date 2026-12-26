@@ -1,9 +1,9 @@
-# SuperDuper Multiband
+# Free multiband compressor that ducks one band under another track
+
+SuperDuper Multiband lets you compress or expand 2–4 bands. Each band can react to the same key track on the SuperDuper bus without sidechain routing in the DAW.
+To make room for a singer, put SuperDuper Spectrum on the vocal (it leaves the sound unchanged). On the guitar, load **Duck Under Key** and pick the vocal as the key track. The mid band drops by up to 6 dB while the voice is loud. The key lags 50–100 ms, so use it for phrases and not for a kick.
 
 ![SuperDuper Multiband](../../docs/screenshots/multiband.png)
-
-Compress or expand 2–4 bands. Each band can react to another track
-on the SuperDuper bus without sidechain routing in the DAW.
 
 | | |
 |---|---|

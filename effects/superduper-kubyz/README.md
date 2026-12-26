@@ -1,10 +1,9 @@
-# SuperDuper Kubyz
+# Free MIDI jaw harp plugin with an IPA vowel pad
+
+Play a jaw harp from a MIDI keyboard with SuperDuper Kubyz and move between vowels as the note rings. Load **Bashkir Kubyz**, repeat middle C and drag on the pad from ɑ to i to hear the tone change.
+This khomus uses a 16-harmonic additive engine, a formant filter with 1–6 bands and an interactive IPA vowel pad with an animated mouth trajectory.
 
 ![SuperDuper Kubyz](../../docs/screenshots/kubyz.png)
-
-SuperDuper Kubyz lets you play a jaw harp from a MIDI keyboard and move between vowels as the note rings.
-The khomus uses a 16-harmonic additive engine, a formant filter with 1–6 bands
-and an interactive IPA vowel pad with an animated mouth trajectory.
 
 | | |
 |---|---|

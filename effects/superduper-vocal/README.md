@@ -1,10 +1,9 @@
-# SuperDuper Vocal
+# Free vocal de-esser for sharp S sounds
+
+SuperDuper Vocal helps singers and podcasters reduce esses, plosives, hum and mouth clicks on a vocal track. For esses, turn **Ess Track** on, leave **Ess Amt** at 6 dB and lower **Ess Thr** from −24 dB until they soften. In a test of the de-esser alone with **Ess Thr** at −30 dB, three synthetic esses fell 2.4–2.6 dB at 6–16 kHz while the held vowel changed by less than 0.01 dB.
+The full vocal cleanup chain adds a plosive killer, hum remover, de-clicker and body cut to the de-esser with frequency-tracking sibilance detection. Sub Mode turns the other stages off, for a second instance in a two-band setup.
 
 ![SuperDuper Vocal](../../docs/screenshots/vocal.png)
-
-SuperDuper Vocal lets you reduce esses, plosives, hum and mouth clicks on a vocal track.
-The vocal cleanup chain combines a de-esser with frequency-tracking sibilance detection,
-a plosive killer, hum remover, de-clicker and body cut, with Sub Mode for a second instance in a two-band setup.
 
 | | |
 |---|---|

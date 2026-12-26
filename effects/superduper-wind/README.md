@@ -1,10 +1,9 @@
-# SuperDuper Wind
+# Free MIDI flute and howling wind plugin
+
+SuperDuper Wind plays flute tones from MIDI notes or layers wind sounds over a track in **Overlay** mode. Play middle C on **Kurai (Low Wind)**, a low Bashkir flute, then on **Nay** (ney). The note stays the same and the nay sounds brighter, with its strongest overtone an octave above the fundamental.
+This breath/wind instrument uses Spectral Modeling Synthesis (SMS) to blend a deterministic additive tone with a stochastic noise “wind bed” that cross-fades between a formant-shaped breath layer and a procedural howling-wind engine.
 
 ![SuperDuper Wind](../../docs/screenshots/wind.png)
-
-SuperDuper Wind plays flute tones from MIDI notes or layers wind sounds over a track.
-For kurai (low Bashkir flute), nay and howling wind, this breath/wind instrument uses Spectral Modeling Synthesis (SMS)
-to blend a deterministic additive tone with a stochastic noise “wind bed” that cross-fades between a formant-shaped breath layer and a procedural howling-wind engine.
 
 | | |
 |---|---|

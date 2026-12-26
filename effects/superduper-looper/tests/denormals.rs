@@ -88,13 +88,18 @@ fn time_pass(sample: impl Fn(u32) -> f32 + Send, cc: &[(usize, u8)]) -> f64 {
     seconds
 }
 
-#[test]
-fn subnormal_input_costs_the_same_as_noise() {
+/// Fastest of five passes each, taken in turn: a denormal path is slow on every
+/// pass, while a scheduler pause of a few ms doubles only the one it hits.
+fn fastest(cc: &[(usize, u8)]) -> (f64, f64) {
     let noise = |s: u32| (s >> 8) as f32 / 8_388_608.0 - 1.0;
     let subnormal = |s: u32| f32::from_bits(s & 0x007f_ffff); // every value below f32::MIN_POSITIVE
-    let _warm = time_pass(noise, &[]);
-    let t_noise = time_pass(noise, &[]);
-    let t_sub = time_pass(subnormal, &[]);
+    let _warm = time_pass(noise, cc);
+    (0..5).fold((f64::MAX, f64::MAX), |(n, s), _| (n.min(time_pass(noise, cc)), s.min(time_pass(subnormal, cc))))
+}
+
+#[test]
+fn subnormal_input_costs_the_same_as_noise() {
+    let (t_noise, t_sub) = fastest(&[]);
     let ratio = t_sub / t_noise;
     eprintln!("looper idle: noise {:.1} ms, subnormals {:.1} ms, ratio {ratio:.2}", t_noise * 1e3, t_sub * 1e3);
     assert!(ratio < 2.0, "subnormal input is {ratio:.2}× slower — a denormal path with no FTZ");
@@ -102,14 +107,10 @@ fn subnormal_input_costs_the_same_as_noise() {
 
 #[test]
 fn subnormal_input_costs_the_same_while_recording_and_overdubbing() {
-    let noise = |s: u32| (s >> 8) as f32 / 8_388_608.0 - 1.0;
-    let subnormal = |s: u32| f32::from_bits(s & 0x007f_ffff);
     // Rec at block 0, Play/Stop at 100 (loop closes), Overdub at 120 (adds
     // onto the loop while playing), Play/Stop at 300.
     let cc = [(0usize, 20u8), (100, 24), (120, 28), (300, 24)];
-    let _warm = time_pass(noise, &cc);
-    let t_noise = time_pass(noise, &cc);
-    let t_sub = time_pass(subnormal, &cc);
+    let (t_noise, t_sub) = fastest(&cc);
     let ratio = t_sub / t_noise;
     eprintln!("looper rec/overdub: noise {:.1} ms, subnormals {:.1} ms, ratio {ratio:.2}", t_noise * 1e3, t_sub * 1e3);
     assert!(ratio < 2.0, "subnormal input is {ratio:.2}× slower while looping — a denormal path with no FTZ");

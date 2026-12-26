@@ -139,10 +139,11 @@ pub struct PaulStretch {
     frozen: bool,
     /// Write position captured when Freeze engaged (end of the frozen region).
     anchor: usize,
-    /// True once the ring holds at least one full window of audio.
+    /// Number of input samples captured since reset.
     primed_samples: usize,
     /// Whether the read head has been placed relative to the write head yet.
     read_seeded: bool,
+    bypassed: bool,
 }
 
 impl PaulStretch {
@@ -201,14 +202,29 @@ impl PaulStretch {
             anchor: 0,
             primed_samples: 0,
             read_seeded: false,
+            bypassed: false,
         }
     }
 
+    /// The stretch of ring that Freeze loops: `Length`, and at least two windows,
+    /// so a frame always has neighbours.
+    fn freeze_region(&self, p: &StretchParams) -> usize {
+        let n_window = WINDOW_SIZES[p.window.min(WINDOW_SIZES.len() - 1)];
+        ((p.length_s.clamp(0.05, BUFFER_SECONDS) * self.sr) as usize)
+            .max(n_window * 2)
+            .min(self.cap)
+    }
+
+    /// Freeze is on and its whole region has been recorded. This one rule decides
+    /// what loops, and what a seek or a bypass must keep.
+    pub fn holds_loop(&self, p: &StretchParams) -> bool {
+        p.freeze && self.primed_samples >= self.freeze_region(p)
+    }
+
     pub fn reset(&mut self) {
-        self.buf_l.fill(0.0);
-        self.buf_r.fill(0.0);
-        self.accum_l.fill(0.0);
-        self.accum_r.fill(0.0);
+        // Invalidate in constant time. Until the first wrap, only indices
+        // below primed_samples are valid. The next frame replaces overlap.
+        self.bypassed = false;
         self.write = 0;
         self.read = 0.0;
         self.out_pos = 0;
@@ -217,6 +233,7 @@ impl PaulStretch {
         self.frozen = false;
         self.primed_samples = 0;
         self.read_seeded = false;
+        self.rng = Xorshift::new(0x9E37_79B9);
     }
 
     /// Read position as a fraction of the ring — for a GUI playhead.
@@ -239,10 +256,7 @@ impl PaulStretch {
         (available - window as f64).max(window as f64)
     }
 
-    #[inline]
-    fn ring(buf: &[f32], cap: usize, idx: isize) -> f32 {
-        buf[idx.rem_euclid(cap as isize) as usize]
-    }
+
 
     /// Linear interpolation of the smoothed magnitude at a fractional bin.
     #[inline]
@@ -267,9 +281,11 @@ impl PaulStretch {
         let half = n / 2;
 
         // A window-size change invalidates the accumulator's overlap state.
-        if self.cur_window != n {
-            self.accum_l.fill(0.0);
-            self.accum_r.fill(0.0);
+        let replace = self.cur_window != n;
+        if replace {
+            if n > self.cur_window && !self.frozen {
+                self.read = self.write as f64 - n as f64;
+            }
             self.out_pos = 0;
             self.cur_window = n;
         }
@@ -278,9 +294,14 @@ impl PaulStretch {
         let base = self.read.floor() as isize;
         let win = &self.windows[wi];
         for k in 0..n {
-            let idx = base + k as isize;
-            self.time_l[k] = Self::ring(&self.buf_l, self.cap, idx) * win[k];
-            self.time_r[k] = Self::ring(&self.buf_r, self.cap, idx) * win[k];
+            let idx = (base + k as isize).rem_euclid(self.cap as isize) as usize;
+            if idx < self.primed_samples {
+                self.time_l[k] = self.buf_l[idx] * win[k];
+                self.time_r[k] = self.buf_r[idx] * win[k];
+            } else {
+                self.time_l[k] = 0.;
+                self.time_r[k] = 0.;
+            }
         }
         let _ = self.fwd[wi].process_with_scratch(
             &mut self.time_l[..n],
@@ -368,12 +389,25 @@ impl PaulStretch {
         let mut scale = 1.0 / (n as f32 * cola);
         scale *= 1.0 + (INCOHERENT_MAKEUP - 1.0) * (1.0 - tonal);
         for k in 0..n {
-            self.accum_l[k] += self.time_l[k] * win[k] * scale;
-            self.accum_r[k] += self.time_r[k] * win[k] * scale;
+            let l = self.time_l[k] * win[k] * scale;
+            let r = self.time_r[k] * win[k] * scale;
+            if replace {
+                self.accum_l[k] = l;
+                self.accum_r[k] = r;
+            } else {
+                self.accum_l[k] += l;
+                self.accum_r[k] += r;
+            }
         }
         self.out_pos = 0;
 
-        // ---- Advance the read head -------------------------------------
+        self.advance_read(p, n);
+    }
+
+    /// Move the read head by one hop of output, `hop / stretch` input samples, and keep it
+    /// inside what the ring holds.
+    fn advance_read(&mut self, p: &StretchParams, n: usize) {
+        let hop = n / 2;
         let stretch = p.stretch.max(0.05) as f64;
         self.read += hop as f64 / stretch;
 
@@ -408,7 +442,8 @@ impl PaulStretch {
             } else if gap < guard {
                 // Caught up with (or overtaken) the write head: back off so a
                 // whole window of already-written audio sits ahead of us.
-                self.read = w - guard * 2.0;
+                // The first frame has only one window of history.
+                self.read = w - (guard * 2.0).min(self.max_back(n));
             }
         }
     }
@@ -423,14 +458,13 @@ impl PaulStretch {
         p: &StretchParams,
     ) {
         let n_frames = read_l.len().min(write_l.len());
-        if p.bypassed {
-            write_l[..n_frames].copy_from_slice(&read_l[..n_frames]);
-            if !write_r.is_empty() {
-                let m = n_frames.min(write_r.len()).min(read_r.len());
-                write_r[..m].copy_from_slice(&read_r[..m]);
-            }
-            return;
+        // Start a new live take on bypass, or when a loop ends during it (Freeze
+        // released, Length or Window raised past the take). Never replay pre-bypass
+        // overlap or stop recording while dry. Frozen material stays put.
+        if p.bypassed && !self.holds_loop(p) && (!self.bypassed || self.was_frozen) {
+            self.reset();
         }
+        self.bypassed = p.bypassed;
 
         let mix = p.mix.clamp(0.0, 1.0);
         let n_window = WINDOW_SIZES[p.window.min(WINDOW_SIZES.len() - 1)];
@@ -439,13 +473,9 @@ impl PaulStretch {
         // the "Freeze Pad" preset has an empty ring, and gating the capture also
         // gates the priming counter, so Freeze used to lock the plugin onto
         // silence permanently. It is therefore a no-op — capture continues, the
-        // plugin runs live — until the region it is asked to loop (`Length`, and
-        // at least two windows so a frame always has neighbours) is actually in
+        // plugin runs live — until the region it is asked to loop is actually in
         // the ring.
-        let region = ((p.length_s.clamp(0.05, BUFFER_SECONDS) * self.sr) as usize)
-            .max(n_window * 2)
-            .min(self.cap);
-        let freeze = p.freeze && self.primed_samples >= region;
+        let freeze = self.holds_loop(p);
         self.frozen = freeze;
 
         // Freeze edge: remember where the recording stopped and start the loop
@@ -463,8 +493,9 @@ impl PaulStretch {
         self.was_frozen = freeze;
 
         for i in 0..n_frames {
-            let dry_l = read_l[i];
-            let dry_r = if i < read_r.len() { read_r[i] } else { dry_l };
+            let finite = |v: f32| if v.is_finite() { v } else { 0. };
+            let dry_l = finite(read_l[i]);
+            let dry_r = if i < read_r.len() { finite(read_r[i]) } else { dry_l };
 
             if !freeze {
                 self.buf_l[self.write] = dry_l;
@@ -476,25 +507,40 @@ impl PaulStretch {
                 self.primed_samples = self.primed_samples.saturating_add(1);
             }
 
-            // Until the ring holds a full window there is nothing to stretch —
-            // emit dry so the plugin doesn't start with a burst of noise.
-            if self.primed_samples < n_window {
-                write_l[i] = dry_l * p.output_lin;
+            if p.bypassed {
+                write_l[i] = dry_l;
+                if i < write_r.len() { write_r[i] = dry_r; }
+                if !freeze {
+                    self.read_seeded = false;
+                    self.cur_window = usize::MAX;
+                    self.out_pos = 0;
+                }
+                continue;
+            }
+            // No wet frame yet. Keep only the requested dry contribution.
+            if !self.read_seeded && self.primed_samples < n_window / 2 {
+                write_l[i] = dry_l * (1.0 - mix) * p.output_lin;
                 if !write_r.is_empty() && i < write_r.len() {
-                    write_r[i] = dry_r * p.output_lin;
+                    write_r[i] = dry_r * (1.0 - mix) * p.output_lin;
                 }
                 continue;
             }
 
             if !self.read_seeded {
-                // First frame: read the window that was just captured, not a
-                // position half a ring back where the buffer is still empty.
-                self.read = self.write as f64 - n_window as f64;
+                // Unwritten history reads as silence on the first frame.
+                // Sample zero now lands on the peak of the analysis window.
+                if !freeze { self.read = self.write as f64 - n_window as f64; }
                 self.read_seeded = true;
             }
             // out_pos == 0 means the last hop is spent, so a frame is due.
             if self.out_pos == 0 {
-                self.render_frame(p);
+                // Keep draining the old size until the new frame has enough input.
+                if self.primed_samples < n_window / 2 {
+                    let window = WINDOW_SIZES.iter().position(|&n| n == self.cur_window).unwrap_or(0);
+                    self.render_frame(&StretchParams { window, ..*p });
+                } else {
+                    self.render_frame(p);
+                }
             }
 
             let wet_l = self.accum_l[self.out_pos];
@@ -504,12 +550,10 @@ impl PaulStretch {
             let hop = n / 2;
             if self.out_pos == hop {
                 // Frame drained: shift the accumulator down by one hop.
-                self.accum_l.copy_within(hop..hop + n, 0);
-                self.accum_r.copy_within(hop..hop + n, 0);
-                for k in n..n + hop {
-                    self.accum_l[k] = 0.0;
-                    self.accum_r[k] = 0.0;
-                }
+                self.accum_l.copy_within(hop..n, 0);
+                self.accum_r.copy_within(hop..n, 0);
+                self.accum_l[hop..n].fill(0.);
+                self.accum_r[hop..n].fill(0.);
                 self.out_pos = 0;
             }
 

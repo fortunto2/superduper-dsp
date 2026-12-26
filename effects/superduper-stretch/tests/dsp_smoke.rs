@@ -301,3 +301,180 @@ fn preset_recall_names_the_preset_and_the_mailbox_door_recalls_it() {
     let g = mail::handle(&shared.inner, "preset", "get", serde_json::json!({})).expect("get");
     assert_eq!(g["name"], name);
 }
+
+#[test]
+fn startup_obeys_mix_and_never_returns_to_an_empty_ring() {
+    for (window, stretch) in [(2, 8.0), (3, 20.0)] {
+        let n = superduper_synth_core::paulstretch::WINDOW_SIZES[window];
+        let input = sine(330.0, 6 * n, 0.25);
+        let mut fx = PaulStretch::new(SR);
+        for mix in [1.0, 0.25] {
+            fx.reset();
+            let p = StretchParams { window, stretch, mix, ..StretchParams::default() };
+            let (l, r) = run(&mut fx, &input, &p);
+            for out in [&l, &r] {
+                for (&y, &x) in out[..n / 2 - 1].iter().zip(&input) {
+                    assert!((y - x * (1.0 - mix)).abs() < 1e-6);
+                }
+                if mix == 1.0 {
+                    for hop in out[n / 2..].chunks_exact(n / 2) {
+                        assert!(rms(hop) > 1e-3, "empty hop at window {window}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_first_sample_hit_survives_and_reset_empties_the_tail() {
+    struct Target;
+    impl sdsp_test_kit::PluginUnderTest for Target {
+        type Plugin = superduper_stretch::SuperDuperStretch;
+        const ID: &'static std::ffi::CStr = c"co.superduperai.stretch";
+    }
+    let mut x = vec![0.; 65536];
+    x[0] = 1.;
+    let (hit, _) = sdsp_test_kit::render_effect::<Target>(48000., &x, &x);
+    assert!(rms(&hit[8192..16384]) > 1e-5, "lost first hit");
+}
+
+#[test]
+fn reset_discards_stretch_history() {
+    struct Target;
+    impl sdsp_test_kit::PluginUnderTest for Target {
+        type Plugin = superduper_stretch::SuperDuperStretch;
+        const ID: &'static std::ffi::CStr = c"co.superduperai.stretch";
+    }
+    let mut x = sine(330., 32768, 0.25);
+    x.resize(65536, 0.);
+    let (y, _) = sdsp_test_kit::host::render_layout::<Target>(48000., 512, &x, Some(&x), Some(32768), |_, _| {});
+    assert!(rms(&y[..32768]) > 0.001 && rms(&y[32768..]) == 0.);
+}
+
+
+#[test]
+fn frozen_pad_survives_host_reset() {
+    use clack_common::events::{event_types::ParamValueEvent, Pckn};
+    use clack_common::utils::{ClapId, Cookie};
+    struct Target;
+    impl sdsp_test_kit::PluginUnderTest for Target {
+        type Plugin = superduper_stretch::SuperDuperStretch;
+        const ID: &'static std::ffi::CStr = c"co.superduperai.stretch";
+    }
+    let mut x = sine(330., 65536, 0.25);
+    x.resize(131072,0.);
+    let (l,_) = sdsp_test_kit::host::render_layout::<Target>(
+        48000.,512,&x,None,Some(65536),|pos,buf| {
+            if pos == 49152 {
+                for (id,v) in [(5,1.),(6,1.)] {
+                    buf.push(&ParamValueEvent::new(0,ClapId::new(id),Pckn::match_all(),v,Cookie::empty()));
+                }
+            }
+        });
+    assert!(rms(&l[98304..])>0.01, "lost pad after seek");
+}
+
+#[test]
+fn bypass_captures_the_new_take() {
+    let mut fx = PaulStretch::new(SR);
+    let p = StretchParams { window: 0, mix: 1., ..Default::default() };
+    let a = sine(330., 32768, 0.25);
+    run(&mut fx,&a,&p);
+    let z = vec![0.;32768];
+    let dry = StretchParams { bypassed: true, ..p };
+    run(&mut fx,&z,&dry);
+    let (gone,_) = run(&mut fx,&z,&p);
+    assert_eq!(rms(&gone),0., "stale sound on return");
+    run(&mut fx,&a,&dry);
+    let (back,_) = run(&mut fx,&z,&p);
+    assert!(rms(&back[..4096])>0.001);
+}
+
+/// Freeze asked for more than was recorded is still a live take, so bypass drops it.
+/// A take that covers `Length` is a loop, and bypass keeps it.
+#[test]
+fn bypass_drops_an_unfinished_freeze_and_keeps_a_finished_one() {
+    for (length_s, finished) in [(6., false), (0.5, true)] {
+        let mut fx = PaulStretch::new(SR);
+        let on = StretchParams { window: 0, mix: 1., freeze: true, length_s, ..Default::default() };
+        let live = StretchParams { freeze: false, ..on };
+        let z = vec![0.; SR as usize * 7];
+        run(&mut fx, &sine(330., SR as usize * 2, 0.25), &live);
+        run(&mut fx, &z[..512], &on);
+        assert_eq!(fx.holds_loop(&on), finished);
+        run(&mut fx, &z, &StretchParams { bypassed: true, ..on });
+        let (back, _) = run(&mut fx, &z[..SR as usize], &on);
+        assert_eq!(rms(&back) > 0.001, finished, "Length {length_s}: {}", rms(&back));
+    }
+}
+
+/// A loop that ends while bypassed takes its recording with it, whichever knob ended it.
+#[test]
+fn a_loop_that_ends_during_bypass_leaves_nothing_behind() {
+    let on = StretchParams { window: 0, mix: 1., freeze: true, length_s: 0.5, ..Default::default() };
+    let z = vec![0.; SR as usize * 7];
+    for (name, end) in [
+        ("Length", StretchParams { length_s: 6., ..on }),
+        ("Window", StretchParams { window: 4, ..on }),
+        ("Freeze off", StretchParams { freeze: false, ..on }),
+    ] {
+        let mut fx = PaulStretch::new(SR);
+        run(&mut fx, &sine(330., SR as usize * 2, 0.25), &StretchParams { freeze: false, ..on });
+        run(&mut fx, &z[..512], &on);
+        run(&mut fx, &z[..512], &StretchParams { bypassed: true, ..on });
+        assert!(fx.holds_loop(&on) && !fx.holds_loop(&end), "{name}");
+        run(&mut fx, &z, &StretchParams { bypassed: true, ..end });
+        let (back, _) = run(&mut fx, &z, &StretchParams { freeze: true, ..end });
+        assert_eq!(rms(&back), 0., "{name}");
+    }
+}
+
+/// The plugin's reset asks this with the current knobs, so Freeze switched on while
+/// the host was stopped already protects the take.
+#[test]
+fn a_finished_take_counts_as_a_loop_before_the_next_block() {
+    let mut fx = PaulStretch::new(SR);
+    let live = StretchParams { window: 0, length_s: 1., ..Default::default() };
+    run(&mut fx, &sine(330., SR as usize * 2, 0.25), &live);
+    assert!(!fx.holds_loop(&live));
+    assert!(fx.holds_loop(&StretchParams { freeze: true, ..live }));
+}
+
+#[test]
+fn nonfinite_samples_are_silent_in_dry_and_capture() {
+    for bypassed in [false,true] {
+        let mut fx = PaulStretch::new(SR);
+        let mut x = vec![0.; 16384];
+        x[500] = f32::NAN;
+        x[16000] = f32::INFINITY;
+        let p = StretchParams { window: 0, mix: 0.5, bypassed, ..Default::default() };
+        let (l,r) = run(&mut fx,&x,&p);
+        assert!(l.iter().chain(&r).all(|v|*v==0.));
+        let (y,_) = run(&mut fx,&vec![0.;32768],&StretchParams { bypassed: false, ..p });
+        assert!(y.iter().all(|v|*v==0.));
+    }
+}
+
+#[test]
+fn incomplete_freeze_clears_on_seek() {
+    use clack_common::events::{event_types::ParamValueEvent, Pckn};
+    use clack_common::utils::{ClapId, Cookie};
+    struct Target;
+    impl sdsp_test_kit::PluginUnderTest for Target {
+        type Plugin = superduper_stretch::SuperDuperStretch;
+        const ID: &'static std::ffi::CStr = c"co.superduperai.stretch";
+    }
+    let mut x = sine(330., 96000, 0.25);
+    x.resize(192000,0.);
+    let (l,_) = sdsp_test_kit::host::render_layout::<Target>(
+        48000.,128,&x,None,Some(96000),|pos,buf| {
+            if pos == 0 {
+                for (id,v) in [(5,1.),(6,6.)] {
+                    buf.push(&ParamValueEvent::new(0,ClapId::new(id),Pckn::match_all(),v,Cookie::empty()));
+                }
+            }
+        });
+    assert!(rms(&l[..96000]) > 0.01);
+    assert_eq!(rms(&l[96000..]), 0., "live audio survived seek");
+}

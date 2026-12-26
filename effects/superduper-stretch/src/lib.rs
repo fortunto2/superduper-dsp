@@ -121,6 +121,23 @@ pub struct PluginShared {
 }
 
 impl PluginShared {
+    /// The knobs as the engine reads them.
+    fn stretch_params(&self) -> StretchParams {
+        let load = |i: usize| self.params[i].load(Ordering::Relaxed);
+        StretchParams {
+            stretch: load(P_STRETCH),
+            window: (load(P_WINDOW).round().max(0.0) as usize).min(WINDOW_SIZES.len() - 1),
+            tonal: load(P_TONAL),
+            smooth: load(P_SMOOTH),
+            pitch_semi: load(P_PITCH),
+            freeze: load(P_FREEZE) >= 0.5,
+            length_s: load(P_LENGTH),
+            mix: load(P_MIX),
+            output_lin: 10f32.powf(load(P_OUTPUT) / 20.0),
+            bypassed: self.bypass.load(Ordering::Relaxed),
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             inner: std::sync::Arc::new(SharedParamsInner {
@@ -285,6 +302,13 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        if self.stretch.holds_loop(&self.shared.stretch_params()) { return; }
+        self.stretch.reset();
+        self.shared.read_phase.store(0., Ordering::Relaxed);
+        self.shared.write_phase.store(0., Ordering::Relaxed);
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -297,19 +321,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
         self.handle_events(events.input);
 
-        let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
-        let params = StretchParams {
-            stretch: load(P_STRETCH),
-            window: (load(P_WINDOW).round().max(0.0) as usize).min(WINDOW_SIZES.len() - 1),
-            tonal: load(P_TONAL),
-            smooth: load(P_SMOOTH),
-            pitch_semi: load(P_PITCH),
-            freeze: load(P_FREEZE) >= 0.5,
-            length_s: load(P_LENGTH),
-            mix: load(P_MIX),
-            output_lin: 10f32.powf(load(P_OUTPUT) / 20.0),
-            bypassed: shared.bypass.load(Ordering::Relaxed),
-        };
+        let params = shared.stretch_params();
 
         // Bypass stays the DSP's own (params.bypassed): its latency delay keeps
         // running, so bypass never moves PDC. The runner feeds the bus scope.

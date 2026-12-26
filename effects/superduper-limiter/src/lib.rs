@@ -3,7 +3,7 @@
 //! Algorithm:
 //!   1. Boost the input by `gain_db` (input drive).
 //!   2. Take the per-sample max(|L|, |R|) — stereo-linked detector.
-//!   3. Detect inter-sample peaks via 4× FIR upsampling of the detector
+//!   3. Detect inter-sample peaks via 8× FIR upsampling of the detector
 //!      only (the audio itself stays at native rate — cheap).
 //!   4. Ask for gain per sample from the true-peak reading, take the MINIMUM
 //!      over a 64-sample lookahead window, smooth with two box filters
@@ -63,7 +63,7 @@ pub const PARAMS: &[ParamDef] = &[
     // and audio. Kept only because CLAP param ids are frozen (lesson 10);
     // not drawn in the GUI, not set by presets.
     ParamDef { id: 3, name: b"Lookahead", min: 0.5,   max: 10.0,  default: 3.0,  unit: "ms" },
-    // 0 = off, 1 = 4× true-peak detector
+    // 0 = off, 1 = 8× true-peak detector
     ParamDef { id: 4, name: b"True Peak", min: 0.0,   max: 1.0,   default: 1.0,  unit: ""   },
     // 0 = off, 1 = TPDF dither at the ceiling (±0.5 LSB @ 16-bit
     // equivalent). Apply *after* the ceiling clip so the dither sits
@@ -178,6 +178,12 @@ pub struct PluginAudioProcessor<'a> {
     shared: &'a PluginShared,
     look_l: DelayLine,
     look_r: DelayLine,
+    // Always delay the undriven signal separately. A bypass transition
+    // must never expose the +24 dB lookahead samples without their gain.
+    dry_l: DelayLine,
+    dry_r: DelayLine,
+    dry_frames: usize,
+    fade_len: usize,
     /// Asymmetric envelope: instant attack via lookahead, smoothed release
     /// drives the actual gain coefficient toward 1.0 between peaks.
     gain_env: f32,
@@ -205,27 +211,14 @@ fn apply_param_events(shared: &PluginShared, events: &InputEvents) {
 }
 
 impl PluginAudioProcessor<'_> {
-    /// Bypass: dry out, LIM_DELAY late like the active path, every stage
-    /// fed so nothing is stale on un-bypass.
-    fn bypass_block(&mut self, l_read: &[f32], l_write: &mut [f32], r: Option<(&[f32], &mut [f32])>) {
-        for (i, o) in l_read.iter().zip(l_write.iter_mut()) {
-            let x = if i.is_finite() { *i } else { 0.0 };
-            self.upsampler_l.peak(x);
-            self.look_l.write(x);
-            *o = self.look_l.read_int(READ_AFTER_WRITE);
-        }
-        if let Some((r_read, r_write)) = r {
-            for (i, o) in r_read.iter().zip(r_write.iter_mut()) {
-                let x = if i.is_finite() { *i } else { 0.0 };
-                self.upsampler_r.peak(x);
-                self.look_r.write(x);
-                *o = self.look_r.read_int(READ_AFTER_WRITE);
-            }
-        }
-        for _ in 0..l_read.len() {
-            self.smooth_gain.step(1.0);
-        }
-        self.gain_env = 1.0;
+    #[inline]
+    fn bypass_mix(&mut self, bypassed: bool) -> f32 {
+        self.dry_frames = if bypassed {
+            (self.dry_frames + 1).min(self.fade_len)
+        } else {
+            self.dry_frames.saturating_sub(1)
+        };
+        self.dry_frames as f32 / self.fade_len as f32
     }
 
     /// One TPDF dither sample: two independent xorshift32 uniforms summed.
@@ -262,8 +255,13 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             .store(LIM_DELAY as u32, Ordering::Relaxed);
 
         let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
+        let fade_len = ((sr * 0.005) as usize).max(1);
         Ok(Self {
             shared,
+            dry_l: DelayLine::new(cap),
+            dry_r: DelayLine::new(cap),
+            dry_frames: if shared.bypass.load(Ordering::Relaxed) { fade_len } else { 0 },
+            fade_len,
             look_l: DelayLine::new(cap),
             look_r: DelayLine::new(cap),
             gain_env: 1.0,
@@ -280,6 +278,24 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.dry_l.clear();
+        self.dry_r.clear();
+        self.dry_frames = if self.shared.bypass.load(Ordering::Relaxed) { self.fade_len } else { 0 };
+        self.look_l.clear();
+        self.look_r.clear();
+        self.upsampler_l = Upsampler4x::default();
+        self.upsampler_r = Upsampler4x::default();
+        self.smooth_gain = GainSmoother::default();
+        self.gain_env = 1.;
+        self.smooth_input = SmoothedParam::new(self.shared.params[P_INPUT].load(Ordering::Relaxed));
+        self.dither_rng_a = 0x1234_5678;
+        self.dither_rng_b = 0xABCD_EF01;
+        self.meter_smooth = 0.;
+        self.shared.gain_reduction_db.store(0., Ordering::Relaxed);
+        self.shared.headroom_db.store(0., Ordering::Relaxed);
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -290,7 +306,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // scope) and the port walk live in synth-core::effect.
         let shared = self.shared;
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
-        let bypassed = shared.bypass.load(Ordering::Relaxed);
         let sr = self.sample_rate;
 
         let input_target = shared.params[P_INPUT].load(Ordering::Relaxed);
@@ -306,25 +321,18 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // 1/32768 of full scale. ±0.5 LSB → amplitude 1/65536.
         let dither_amp = if dither_on { 1.0 / 65536.0 } else { 0.0 };
 
+        let finite = |x: f32| if x.is_finite() { x } else { 0. };
         let ceiling_lin = 10f32.powf(ceiling_db / 20.0);
-        let mut max_gr_db: f32 = 0.0;
+        let meter_decay = (-1.0 / (0.15 * sr)).exp();
+        let mix = |wet: f32, dry: f32, t: f32| wet * (1. - t) + dry * t;
         if self.shared.meter_reset.swap(false, Ordering::Relaxed) {
             self.loudness.reset();
             self.out_tp.reset();
         }
         let mut meter_rolled = false;
 
-        // Bypassed: the dry signal still goes through the LIM_DELAY lines so
-        // bypass never moves PDC, and the detector / window are fed unity so
-        // un-bypass starts clean (review 2026-12-02); the meter reads 0.
-        if bypassed {
-            shared.gain_reduction_db.store(0.0, Ordering::Relaxed);
-        }
+        // Keep detector, gain smoother and both latency paths warm.
         superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |bypassed, l_read, l_write, r| {
-            if bypassed {
-                self.bypass_block(l_read, l_write, r);
-                return;
-            }
             let Some((r_read, r_write)) = r else {
                 // Mono — same engine, single-channel meters (process_mono
                 // exists because feeding x,x paid two identical convolutions).
@@ -333,9 +341,9 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                     let input_db = self.smooth_input.step(input_target, sr);
                     let input_lin = 10f32.powf(input_db / 20.0);
 
-                    let x = l_read[i] * input_lin;
+                    let x = finite(l_read[i] * input_lin);
                     // Upsampler always fed, so toggling True Peak on finds warm history.
-                    let tp = self.upsampler_l.peak(x);
+                    let tp = self.upsampler_l.peak8(x);
                     let peak = if true_peak_on { tp } else { self.look_l.read_int(DET_DELAY).abs() };
                     let requested = if peak > ceiling_lin { ceiling_lin / peak } else { 1.0 };
                     let req = self.smooth_gain.step(requested);
@@ -356,12 +364,15 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                     if dither_amp > 0.0 {
                         out = (out + self.tpdf() * dither_amp).max(-ceiling_lin).min(ceiling_lin);
                     }
+                    self.dry_l.write(finite(l_read[i]));
+                    let t = self.bypass_mix(bypassed);
+                    out = mix(out, self.dry_l.read_int(READ_AFTER_WRITE), t);
                     l_write[i] = out;
                     self.out_tp.process_mono(out);
                     meter_rolled |= self.loudness.process_mono(out);
 
                     let gr_db = 20.0 * g.max(1e-9).log10();
-                    if gr_db < max_gr_db { max_gr_db = gr_db; }
+                    self.meter_smooth = if t == 1. { 0. } else { gr_db.min(self.meter_smooth * meter_decay) };
                 }
                 return;
             };
@@ -371,11 +382,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 let input_db = self.smooth_input.step(input_target, sr);
                 let input_lin = 10f32.powf(input_db / 20.0);
 
-                let xl = l_read[i] * input_lin;
-                let xr = r_read[i] * input_lin;
+                let xl = finite(l_read[i] * input_lin);
+                let xr = finite(r_read[i] * input_lin);
 
                 // Upsamplers always fed, so toggling True Peak on finds warm history.
-                let (tp_l, tp_r) = (self.upsampler_l.peak(xl), self.upsampler_r.peak(xr));
+                let (tp_l, tp_r) = (self.upsampler_l.peak8(xl), self.upsampler_r.peak8(xr));
                 let peak_l = if true_peak_on { tp_l } else { self.look_l.read_int(DET_DELAY).abs() };
                 let peak_r = if true_peak_on { tp_r } else { self.look_r.read_int(DET_DELAY).abs() };
                 let peak = peak_l.max(peak_r);
@@ -404,21 +415,20 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                     out_l = (out_l + d).max(-ceiling_lin).min(ceiling_lin);
                     out_r = (out_r + d).max(-ceiling_lin).min(ceiling_lin);
                 }
+                self.dry_l.write(finite(l_read[i]));
+                self.dry_r.write(finite(r_read[i]));
+                let t = self.bypass_mix(bypassed);
+                out_l = mix(out_l, self.dry_l.read_int(READ_AFTER_WRITE), t);
+                out_r = mix(out_r, self.dry_r.read_int(READ_AFTER_WRITE), t);
                 l_write[i] = out_l;
                 r_write[i] = out_r;
                 self.out_tp.process_stereo(out_l, out_r);
                 meter_rolled |= self.loudness.process_stereo(out_l, out_r);
                 let gr_db = 20.0 * g.max(1e-9).log10();
-                if gr_db < max_gr_db { max_gr_db = gr_db; }
-            }        })?;
+                self.meter_smooth = if t == 1. { 0. } else { gr_db.min(self.meter_smooth * meter_decay) };
+            }
+        })?;
 
-        // Meter smoothing — show the strongest GR with 150 ms decay.
-        let release_coef = (-1.0 / (0.15 * sr)).exp();
-        if max_gr_db < self.meter_smooth {
-            self.meter_smooth = max_gr_db;
-        } else {
-            self.meter_smooth = max_gr_db + (self.meter_smooth - max_gr_db) * release_coef;
-        }
         self.shared
             .gain_reduction_db
             .store(self.meter_smooth, Ordering::Relaxed);
@@ -602,13 +612,15 @@ impl DefaultPluginFactory for SuperDuperLimiter {
         )
         .with_vendor("SuperDuperAI")
         .with_version(version_string!("0.2"))
-        .with_description("Lookahead brickwall limiter with 4× true-peak detection")
+        .with_description("Lookahead brickwall limiter with 8× true-peak detection")
         .with_features([AUDIO_EFFECT, STEREO, LIMITER, MASTERING])
     }
     fn new_shared(_host: HostSharedHandle<'_>) -> Result<PluginShared, PluginError> {
         init_logging();
         slog!("new_shared: Limiter — build {} ({})", build_num!(), build_date!());
         let shared = PluginShared::new();
+        #[cfg(test)]
+        meter_tests::LAST.with(|v| v.lock().unwrap().replace(shared.shared_handle()));
         superduper_synth_core::gui::spawn_bus_publisher_mcp("SuperDuper Limiter", &shared.inner, |s| &s.scope, Some(superduper_synth_core::gui::ParamsAccess { defs: PARAMS, values: |s| &s.params, dirty: Some(|s| &s.dirty_params) }), None);
         Ok(shared)
     }
@@ -633,3 +645,11 @@ impl clack_extensions::track_info::PluginTrackInfoImpl for PluginMainThread<'_> 
         self.track_watch.refresh();
     }
 }
+
+// Only the bar saturates at the end of its scale.
+fn gr_readout(db: f32) -> f32 {
+    db.min(0.0)
+}
+
+#[cfg(test)]
+mod meter_tests;

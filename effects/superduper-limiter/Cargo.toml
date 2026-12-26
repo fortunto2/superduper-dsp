@@ -3,7 +3,7 @@ name = "superduper-limiter"
 version = "0.2.0"
 edition = "2021"
 license = "MIT"
-description = "Look-ahead brickwall limiter with true-peak detection via 4× oversampling"
+description = "Look-ahead brickwall limiter with true-peak detection via 8× oversampling"
 
 [lib]
 name = "superduper_limiter"

@@ -133,4 +133,50 @@ impl Upsampler4x {
         let raw = self.history[(w + len - DET_DELAY) % len].abs();
         raw.max(max * 1.011_579_5)
     }
+
+    /// Limiter only. Check the four odd eighths in the same history.
+    /// The existing quarter-phase margin stays on those phases alone.
+    #[inline]
+    pub fn peak8(&mut self, x: f32) -> f32 {
+        let w = self.write;
+        let mut peak = self.peak(x);
+        for phase in &ODD_EIGHTHS {
+            let mut acc = 0.0_f32;
+            for (i, c) in phase.iter().enumerate() {
+                acc += c * self.history[(w + OS_TAPS_PER_PHASE - i) % OS_TAPS_PER_PHASE];
+            }
+            peak = peak.max(acc.abs());
+        }
+        peak
+    }
+}
+
+// Unity-DC sinc at i - 11 - phase, continuous Kaiser window (radius 12,
+// beta 6). Same delay as the quarter phases. No additional audio buffer.
+#[rustfmt::skip]
+const ODD_EIGHTHS: [[f32; OS_TAPS_PER_PHASE]; 4] = [
+    [-0.000443895, 0.001046000, -0.002053039, 0.003619285, -0.005942351, 0.009295927, -0.014110098, 0.021179871, -0.032286451, 0.052583556, -0.105713420, 0.974343028, 0.137219284, -0.060753014, 0.036139202, -0.023468140, 0.015621343, -0.010340242, 0.006670946, -0.004120089, 0.002385353, -0.001254347, 0.000563698, -0.000182406],
+    [-0.000824642, 0.002083383, -0.004238817, 0.007643346, -0.012743104, 0.020141160, -0.030752085, 0.046194907, -0.069914311, 0.111162327, -0.206369185, 0.782362953, 0.467190609, -0.172130899, 0.098167010, -0.062878007, 0.041743215, -0.027727915, 0.018033868, -0.011279908, 0.006652711, -0.003597946, 0.001696788, -0.000615458],
+    [-0.000615458, 0.001696788, -0.003597946, 0.006652711, -0.011279908, 0.018033868, -0.027727915, 0.041743215, -0.062878007, 0.098167010, -0.172130899, 0.467190609, 0.782362953, -0.206369185, 0.111162327, -0.069914311, 0.046194907, -0.030752085, 0.020141160, -0.012743104, 0.007643346, -0.004238817, 0.002083383, -0.000824642],
+    [-0.000182406, 0.000563698, -0.001254347, 0.002385353, -0.004120089, 0.006670946, -0.010340242, 0.015621343, -0.023468140, 0.036139202, -0.060753014, 0.137219284, 0.974343028, -0.105713420, 0.052583556, -0.032286451, 0.021179871, -0.014110098, 0.009295927, -0.005942351, 0.003619285, -0.002053039, 0.001046000, -0.000443895],
+];
+
+#[test]
+fn eighths_catch_asymmetric_click_at_existing_latency() {
+    let mut old = Upsampler4x::default();
+    let mut new = Upsampler4x::default();
+    let mut best = (0.0_f32, 0);
+    let mut quarter = 0.0_f32;
+    for i in 0..32 {
+        let x = match i { 0 => 0.98, 2 => -0.65, _ => 0.0 };
+        quarter = quarter.max(old.peak(x));
+        let v = new.peak8(x);
+        if v > best.0 { best = (v, i); }
+    }
+    // The overshoot is between samples zero and one. The raw peak is
+    // at DET_DELAY and the interpolated interval ends one sample later.
+    assert_eq!(best.1, DET_DELAY + 1);
+    assert!((best.0 - 0.994346).abs() < 0.00001);
+    assert!(best.0 > quarter * 1.012);
+    assert_eq!(LIM_DELAY, 74);
 }

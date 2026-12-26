@@ -104,7 +104,7 @@ click the name to read.
 | [**Delay**](effects/superduper-delay/README.md) | rhythm/space | 3rd-order Lagrange interpolation, tape-style feedback saturation, Stereo / Ping-Pong / Slap modes, sidechain ducking. |
 | [**Reverb**](effects/superduper-reverb/README.md) | space | Dattorro figure-of-eight plate with modulated allpasses, Lagrange-3 fractional taps for click-free SIZE sweeps. Sidechain ducking. |
 | [**Supermass**](effects/superduper-supermass/README.md) | wash | Valhalla-style cascade (reverb → stereo chorus → reverb, 28 s tail), sidechain ducking. |
-| [**Limiter**](effects/superduper-limiter/README.md) | mastering | Lookahead brickwall with 4× true-peak detection, TPDF dither, live GR meter. |
+| [**Limiter**](effects/superduper-limiter/README.md) | mastering | Lookahead brickwall with 8× true-peak detection, TPDF dither, live GR meter. |
 | [**Spectrum**](effects/superduper-spectrum/README.md) | metering | Pass-through analyzer + BS.1770 LUFS-M/S/I + dBTP true-peak. Spectrum / Spectrogram / Split view, three colour palettes. |
 | [**Vocal**](effects/superduper-vocal/README.md) | restoration | Peaking-EQ de-esser (phase-coherent) with frequency tracker + Plosive Killer + Hum Remover + De-Clicker + Sub Mode for 2-band chains. |
 | [**Chorus**](effects/superduper-chorus/README.md) | modulation | Multi-tap modulated delay with band-named factory presets (Joy Division Atmosphere → Cocteau Twins shimmer → Vangelis Blade Runner CS-80 lushness). |

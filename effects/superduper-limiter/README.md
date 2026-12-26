@@ -4,7 +4,7 @@
 
 SuperDuper Limiter catches peaks on a mix and can check for peaks between samples.
 For the final stage of a mastering chain, this lookahead brickwall limiter offers
-4× true-peak detection, dithering and a live GR meter.
+8× true-peak detection, dithering and a live GR meter.
 
 | | |
 |---|---|
@@ -23,12 +23,11 @@ one gain curve. Release controls how quickly the gain recovers after a peak.
 
 ## True peak
 
-With **True Peak** on, the detector checks raw samples and three fractional
-positions per sample with 24-tap FIR filters at two bandwidths. The
-0.92-Nyquist filter uses the same Hann window as the loudness meter. A
-full-band filter also checks bright attacks. The limiter reserves 0.1 dB
-on interpolated peaks for gain changes across the filter window. Switching True
-Peak off keeps the same latency and limits sample peaks only.
+With **True Peak** on, the detector checks the original sample and seven
+positions between samples. Two 24-tap filters check quarter positions at
+different bandwidths, with the existing 0.1 dB margin. A full-band filter
+checks the four odd eighths without extra gain reduction elsewhere.
+Switching True Peak off keeps the same latency and limits sample peaks only.
 
 ## TPDF dither
 
@@ -36,6 +35,10 @@ Peak off keeps the same latency and limits sample peaks only.
 quantisation level. A final clamp keeps dithered samples within the ceiling.
 Use when bouncing to 16-bit WAV — kills truncation
 distortion on quiet tails.
+
+Bypass blends to and from the unprocessed signal over 5 ms. Both paths
+have the same delay. Seeking clears the audio delay and keeps the loudness
+readings and peak hold until you reset the meters.
 
 ## Parameters
 

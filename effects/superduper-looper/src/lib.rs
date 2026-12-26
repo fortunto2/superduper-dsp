@@ -579,6 +579,7 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         Ok(())
     }
     fn set_parent(&mut self, window: ClapGuiWindow) -> Result<(), PluginError> {
+        self.shared.dirty_params.open();
         let handle = gui::open_window(&window, self.shared.shared_handle(), self.gui_resize.clone());
         self.gui_handle = Some(handle);
         Ok(())

@@ -401,6 +401,7 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         Ok(())
     }
     fn set_parent(&mut self, window: ClapGuiWindow) -> Result<(), PluginError> {
+        self.shared.dirty_params.open();
         slog!("gui::set_parent");
         let shared = self.shared.shared_handle();
         let handle = gui::open_window(&window, shared, self.consumer.clone(), self.gui_resize.clone());

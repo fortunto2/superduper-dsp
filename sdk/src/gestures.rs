@@ -8,7 +8,7 @@ use clack_plugin::events::event_types::{ParamGestureBeginEvent, ParamGestureEndE
 use clack_plugin::events::io::{InputEvents, OutputEvents};
 use parking_lot::{Mutex, MutexGuard};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 #[derive(Clone, Copy)]
 enum Event { Begin, Value(f64), Follow(f64), End }
@@ -18,6 +18,8 @@ struct Param {
     max: f64,
     drag: bool,
     host_open: bool,
+    remaining: u32,
+    ending: bool,
     seen: bool,
 }
 
@@ -46,7 +48,7 @@ impl History {
         }
         self.events.clear();
         for (i, p) in self.params.iter().enumerate() {
-            if p.host_open { self.events.push_back((i, Event::End)); }
+            if p.host_open && !p.ending { self.events.push_back((i, Event::End)); }
         }
         while let Some((i, event)) = self.latest.pop() {
             let p = &mut self.params[i];
@@ -79,12 +81,15 @@ pub struct Edits {
     flushed: Vec<AtomicBool>,
     invalid: AtomicBool,
     restart: AtomicBool,
+    hold_ms: u32,
+    hold: AtomicU32,
+    frames: AtomicU32,
 }
 
 impl Edits {
     pub fn new(defs: &[ParamDef]) -> Self {
         let params = defs.iter().map(|d| Param {
-            min: d.min, max: d.max, drag: false, host_open: false, seen: false,
+            min: d.min, max: d.max, drag: false, host_open: false, remaining: 0, ending: false, seen: false,
         }).collect();
         let n = defs.len();
         Self {
@@ -95,7 +100,16 @@ impl Edits {
             flushed: (0..n).map(|_| AtomicBool::new(false)).collect(),
             invalid: AtomicBool::new(false),
             restart: AtomicBool::new(false),
+            hold_ms: std::env::var("SDSP_HOLD_MS").ok().and_then(|x| x.parse::<u32>().ok()).unwrap_or(0).min(2000),
+            hold: AtomicU32::new(0),
+            frames: AtomicU32::new(0),
         }
+    }
+
+    // Probe only. Render time, including offline processing. One consumer.
+    pub fn probe_block(&self, frames: u32, rate: f32) {
+        self.frames.store(frames, Ordering::Relaxed);
+        self.hold.store((self.hold_ms as f64 * rate as f64 / 1000.).ceil() as u32, Ordering::Relaxed);
     }
 
     pub fn flush_main(&self, input: &InputEvents, apply: impl FnOnce()) {
@@ -143,6 +157,8 @@ impl Edits {
             for i in 0..q.params.len() {
                 if std::mem::take(&mut q.params[i].seen) {
                     q.params[i].drag = false;
+                    q.params[i].remaining = 0;
+                    q.params[i].ending = false;
                     if q.params[i].host_open {
                         q.events.push_front((i, Event::End));
                     }
@@ -241,6 +257,8 @@ impl Edits {
         events.clear();
         for (i, p) in params.iter_mut().enumerate() {
             p.drag = false;
+            p.ending = false;
+            p.remaining = 0;
             if p.host_open { events.push_back((i, Event::End)); }
         }
         Ok(value)
@@ -271,9 +289,44 @@ pub fn emit_after_notes(edits: &Edits, output: &mut OutputEvents, frames: usize)
 /// A failed push leaves the exact event and all successors queued.
 fn emit_param_edits_at(edits: &Edits, output: &mut OutputEvents, time: u32) {
     let Some(mut q) = edits.acquire() else { return };
-    for _ in 0..512 {
+    let hold = edits.hold.load(Ordering::Relaxed);
+    let frames = edits.frames.load(Ordering::Relaxed);
+    let mut budget = 512;
+    if hold != 0 {
+        for (i, p) in q.params.iter_mut().enumerate() {
+            if p.ending && p.remaining == 0 {
+                if output.try_push(&ParamGestureEndEvent::new(time, ClapId::new(i as u32))).is_err() { return; }
+                p.host_open = false;
+                p.ending = false;
+                budget -= 1;
+                if budget == 0 { return; }
+            }
+        }
+    }
+    for _ in 0..budget {
         let Some(&(i, event)) = q.events.front() else { break };
         let id = ClapId::new(i as u32);
+        let p = &mut q.params[i];
+        match event {
+            Event::End if p.remaining > 0 => {
+                p.ending = true;
+                q.events.pop_front();
+                continue;
+            }
+            Event::Begin if p.ending => {
+                p.ending = false;
+                q.events.pop_front();
+                continue;
+            }
+            Event::Follow(_) if p.ending => {
+                if output.try_push(&ParamGestureEndEvent::new(time, id)).is_err() { break; }
+                p.host_open = false;
+                p.ending = false;
+                p.remaining = 0;
+                continue;
+            }
+            _ => (),
+        }
         let sent = match event {
             Event::Begin => output.try_push(&ParamGestureBeginEvent::new(time, id)),
             Event::Value(v) | Event::Follow(v) => output.try_push(&ParamValueEvent::new(time, id, Pckn::match_all(), v, Cookie::empty())),
@@ -281,11 +334,15 @@ fn emit_param_edits_at(edits: &Edits, output: &mut OutputEvents, time: u32) {
         };
         if sent.is_err() { break; }
         match event {
-            Event::Begin => q.params[i].host_open = true,
-            Event::End => q.params[i].host_open = false,
+            Event::Begin => p.host_open = true,
+            Event::Value(_) => p.remaining = hold,
+            Event::End => p.host_open = false,
             _ => (),
         }
         q.events.pop_front();
+    }
+    if hold != 0 {
+        for p in &mut q.params { p.remaining = p.remaining.saturating_sub(frames); }
     }
 }
 

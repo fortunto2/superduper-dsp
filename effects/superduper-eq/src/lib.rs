@@ -339,6 +339,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         mut audio: Audio,
         mut events: Events,
     ) -> Result<ProcessStatus, PluginError> {
+        self.shared.dirty_params.probe_block(audio.frames_count() as u32, self.dsp.sample_rate);
         // Events, queued gestures, bypass (which still feeds the bus
         // scope) and the port walk live in synth-core::effect; only the DSP
         // is this plugin's.

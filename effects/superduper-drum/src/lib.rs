@@ -377,6 +377,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         mut audio: Audio,
         events: Events,
     ) -> Result<ProcessStatus, PluginError> {
+        self.shared.dirty_params.probe_block(audio.frames_count() as u32, self.sample_rate);
         // Song time for the bus key frames; their flush runs when this drops.
         let _block = self.shared.scope.block(process.transport);
         // Flush denormals to zero — long decays / feedback loops

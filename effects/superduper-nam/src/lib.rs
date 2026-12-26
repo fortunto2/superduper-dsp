@@ -178,8 +178,8 @@ pub struct SharedParamsInner {
     /// project and reloaded by `activate`, so a reopened project, a sample-rate change
     /// or an offline render keeps the model instead of reverting to the default.
     pub current_model_path: parking_lot::Mutex<Option<std::path::PathBuf>>,
-    /// No choice yet: `activate` may still take the library default. False once a model
-    /// was queued, a state named one, or `activate` settled on the built-in preamp.
+    /// With no path set, `activate` may take the library default. False once a model was
+    /// queued, a state chose one, or `activate` settled on the built-in preamp.
     use_library: std::sync::atomic::AtomicBool,
     loaded_stamp: parking_lot::Mutex<Option<(u64, std::time::SystemTime)>>,
     /// Rate the current model was trained at, and the host's, for the mismatch warning.
@@ -323,8 +323,9 @@ impl SharedParamsInner {
         let path = match state.model_path {
             ModelChoice::Saved(path) => path,
             // Activation chooses the library for an old project. Replace a live
-            // or queued capture now if activation has already happened.
-            ModelChoice::Legacy if self.current_model_path.lock().is_some() => library_default(),
+            // or queued model now, since activation would take that one first.
+            ModelChoice::Legacy if self.current_model_path.lock().is_some()
+                || self.pending_net.lock().is_some() => library_default(),
             ModelChoice::Legacy => None,
         };
         let Some(path) = path else {
@@ -1075,6 +1076,11 @@ mod tests {
         let tube = make_default_net().param_count();
         let mut live = s.startup_model();
         assert_eq!(live.param_count(), if present { 2 } else { tube });
+        // The same over a built-in preamp that was queued and never played.
+        let queued = PluginShared::new();
+        queued.queue_model(make_default_net(), BUILTIN_NAME.into(), None, DEFAULT_MODEL_RATE);
+        queued.load_state_json(&resaved).unwrap();
+        assert_eq!(queued.startup_model().param_count(), live.param_count());
         assert!(s.save_state_json().contains("model_path"), "activation settles the choice");
         s.load_state_json(&builtin).unwrap();
         swap_pending_model(&s, &mut live, &mut None);

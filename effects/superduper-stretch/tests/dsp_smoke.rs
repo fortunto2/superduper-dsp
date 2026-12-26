@@ -409,7 +409,29 @@ fn bypass_drops_an_unfinished_freeze_and_keeps_a_finished_one() {
     }
 }
 
-/// Freeze switched on while the host is not processing, then a seek.
+/// A loop that ends while bypassed takes its recording with it, whichever knob ended it.
+#[test]
+fn a_loop_that_ends_during_bypass_leaves_nothing_behind() {
+    let on = StretchParams { window: 0, mix: 1., freeze: true, length_s: 0.5, ..Default::default() };
+    let z = vec![0.; SR as usize * 7];
+    for (name, end) in [
+        ("Length", StretchParams { length_s: 6., ..on }),
+        ("Window", StretchParams { window: 4, ..on }),
+        ("Freeze off", StretchParams { freeze: false, ..on }),
+    ] {
+        let mut fx = PaulStretch::new(SR);
+        run(&mut fx, &sine(330., SR as usize * 2, 0.25), &StretchParams { freeze: false, ..on });
+        run(&mut fx, &z[..512], &on);
+        run(&mut fx, &z[..512], &StretchParams { bypassed: true, ..on });
+        assert!(fx.holds_loop(&on) && !fx.holds_loop(&end), "{name}");
+        run(&mut fx, &z, &StretchParams { bypassed: true, ..end });
+        let (back, _) = run(&mut fx, &z, &StretchParams { freeze: true, ..end });
+        assert_eq!(rms(&back), 0., "{name}");
+    }
+}
+
+/// The plugin's reset asks this with the current knobs, so Freeze switched on while
+/// the host was stopped already protects the take.
 #[test]
 fn a_finished_take_counts_as_a_loop_before_the_next_block() {
     let mut fx = PaulStretch::new(SR);

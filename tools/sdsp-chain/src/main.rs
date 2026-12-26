@@ -64,6 +64,7 @@
 //! `--params <plugin>` to see them.
 
 pub mod check;
+mod clash;
 mod nelder_mead;
 mod opt;
 mod opt_dsp;
@@ -1223,7 +1224,6 @@ fn measure(label: &str, a: &Audio) {
     );
 }
 
-
 pub fn cli() {
     if let Err(e) = real_main() {
         eprintln!("sdsp-chain: {e}");
@@ -1237,28 +1237,28 @@ pub fn cli() {
 
 fn real_main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-
+    let subcommand = |usage: &str, run: fn(&[String]) -> Result<(), String>| {
+        if args.len() != 2 || !matches!(args[1].as_str(), "-h" | "--help") { return run(&args[1..]); }
+        println!("{usage}");
+        Ok(())
+    };
     match args.first().map(|s| s.as_str()) {
         None | Some("-h") | Some("--help") => {
-            println!("Usage:");
-            println!("  sdsp-chain <config.toml> [<input.wav> <output.wav>]");
-            println!("  sdsp-chain --list");
-            println!("  sdsp-chain --params <plugin>");
-            println!("  sdsp-chain --presets <plugin>");
+            println!("Usage:\n  sdsp-chain <config.toml> [<input.wav> <output.wav>]");
+            println!("  sdsp-chain --version | --list | --params <plugin> | --presets <plugin>");
             println!("  sdsp-chain --template [<name>]   ready-made chain configs");
             println!("  sdsp-chain verify <before.toml> <after.toml> [--question masking|balance|loudness|mono] [--labels a,b] [--json]   keep a mix change only if render and bus agree");
             println!("  sdsp-chain opt <base.toml> --vary \"track.stage.param:lo:hi\" --loss \"ref:ref.wav,masking\" [--iters 60] [--out best.toml]   search parameters against a measured loss");
+            println!("  sdsp-chain clash <target.wav> <suspect.wav> ... [--span A:B] [--json]   rank band overlap");
             println!("  sdsp-chain check <mix.wav> [--ref ref.wav] [--json] ...   measure a mix (see: sdsp-chain check --help)");
             return Ok(());
         }
-        Some("check") => return check::run(&args[1..]),
-        Some("verify") => return verify::run(&args[1..]),
-        Some("opt") => return opt::run(&args[1..]),
+        Some("clash") => return subcommand(clash::USAGE, clash::run),
+        Some("check") => return subcommand(check::USAGE, check::run),
+        Some("verify") => return subcommand(verify::USAGE, verify::run),
+        Some("opt") => return subcommand(opt::USAGE, opt::run),
         Some("--template") => {
-            // The stage ORDER encoded in these is the point; the numbers are
-            // starting values. Kept in tools/sdsp-chain/templates/. The
-            // listing blurb is the file's own chain-order line (line 3 by
-            // convention) so it can never drift from the template it ships.
+            // The stage order matters. Read each template’s own description from line 3.
             let templates: &[(&str, &str)] =
                 &[("vocal", include_str!("../templates/vocal-chain.toml"))];
             match args.get(1).map(|s| s.as_str()) {

@@ -36,7 +36,7 @@ pub const USAGE: &str = "Usage: sdsp-chain opt <base.toml> --vary \"track.stage.
             masking               sum over stem pairs and 32 bus bands of the share of frames where both
                                   are > -50 dB and within 6 dB
             level                 a stem that drops >= 2 dB against the base pays the excess in dB
-  --iters evaluations; 0 = measure the base and stop. --resume continues from the best point in <out>.jsonl.";
+  --iters evaluations; 0 = score the base once. Use two tracks for a single masking pair. --resume continues from the best point in <out>.jsonl.";
 
 pub struct Opts {
     pub base: String,

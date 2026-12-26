@@ -1,6 +1,6 @@
 # verify — a mix change stays only if two independent instruments agree
 
-> `sdsp-chain verify` is the Rust port of `mixverify.py` (same questions, thresholds and verdicts, same exit codes for the three verdicts; `--json` for agents). If `sdsp-chain verify --help` fails (an older install), run `python3 mixverify.py` with the same arguments (`references/mixverify-source.md`).
+> `sdsp-chain verify` is the Rust port of `mixverify.py` (same questions, thresholds and verdicts, same exit codes for the three verdicts; `--json` for agents). If `sdsp-chain --help` omits `verify`, run `python3 mixverify.py` with the same arguments (`references/mixverify-source.md`).
 
 **One instrument is not an argument.** The bus (`mix_masking`) listens to the live session:
 it lags 50–100 ms and sees mutes, loops and whatever else the DAW is doing. The offline
@@ -19,7 +19,7 @@ sdsp-chain verify before.toml after.toml --question balance --track "chord" \
 The TOMLs are sdsp-chain mixes of the same inputs; the labels are `mix_masking(label=…)`
 runs in `~/.superduper-dsp/mix-log.jsonl`, measured on the same loop. `--section A B`
 limits the renders to [A, B) s; `--ref` prints band deltas against a reference (shown, not
-judged). Binary: `--chain`, `$SDSP_CHAIN`, `$CARGO_TARGET_DIR`, `./target/release`.
+judged). Binary: `--chain`, `$SDSP_CHAIN`, the running `sdsp-chain` binary.
 Exit code 0 KEEP, 1 UNDO, 2 UNKNOWN, 3 no verdict (a wrong flag, a file it cannot read).
 What each question reads, per instrument:
 
@@ -49,7 +49,7 @@ What each question reads, per instrument:
   appeared by ≥ 10 points, or (`balance`) a track you did not touch moved > 1 dB on the bus.
 - **UNKNOWN**: an instrument is missing (no `--labels`, no log entry, no stem, no binary) or neither saw a change. Never KEEP on one.
 
-## The three known-answer controls (`python3 -m pytest tools/test_ (in the repository checkout) mixverify.py`)
+## The three known-answer controls (`python3 -m pytest tools/test_mixverify.py` in the repository checkout)
 
 Fixture: a 55 Hz bass with harmonics (its 5th and 6th sit at 275 and 330 Hz) and a chord
 cluster whose lowest tone, 300 Hz, is planted within 6 dB of them. The bus side is a fake log;

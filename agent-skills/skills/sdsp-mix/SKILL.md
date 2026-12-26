@@ -5,14 +5,14 @@ description: "Mix and master a track with the SuperDuper plugins the way a profe
 
 # sdsp-mix — mixing and mastering that is measured, not guessed
 
-> **Needs** (the plugin ships the Python scripts as Markdown source in `references/*-source.md`, not the audio tools):
-> Python 3.11+ (`mixcheck.py` basics use the standard library; band, mono and optimiser steps also need `numpy` and `scipy`);
-> the SuperDuper DSP plugins plus the `sdsp-bus` and `sdsp-chain` command-line tools for the live-bus and
-> render steps (macOS: the `.pkg` from the repository's GitHub releases page
-> installs both; elsewhere `cargo install --path tools/sdsp-bus` and `tools/sdsp-chain` from a checkout).
-> Check first: `command -v sdsp-bus sdsp-chain`, then `sdsp-chain check --help`, `sdsp-chain verify --help` and `sdsp-chain opt --help`. If something is
-> missing, say which step cannot run and offer the measurement-only path (`sdsp-chain check` or `mixcheck.py` on a WAV needs no plugins).
-> **`sdsp-chain check`** is the measuring command used below (same options and numbers as `mixcheck.py`; add `--json` for a machine-readable profile). If `sdsp-chain check --help` fails (an older install), use `mixcheck.py` instead: replace `sdsp-chain check` with `python3 mixcheck.py` in the commands below. The same holds for `sdsp-chain verify` (`mixverify.py`) and `sdsp-chain opt` (`mixopt.py`).
+> **Installed tools.** Choose agent tools in the release installer. Run `sdsp-chain check --help`.
+> On Windows, if needed, replace `sdsp-chain` in PowerShell with `& "$env:ProgramFiles\SuperDuperAI\SuperDuper DSP\bin\sdsp-chain.exe"`.
+> If help fails, look for `check`, `clash`, `verify` and `opt` in `sdsp-chain --help`.
+> Offline rendering and measurement need only `sdsp-chain`. A second,
+> live reading for `verify` needs `sdsp-bus` and plugins playing together in a host.
+> Python alternatives for `check`, `verify` and `opt` are `mixcheck.py`, `mixverify.py`
+> and `mixopt.py` respectively (Python 3.11+, numpy and scipy for full analysis).
+> Output fields differ. Use native `check` for true peak.
 >
 > **Scripts** (`mixcheck.py`, `mixverify.py`, `mixopt.py`, `mixmap.py`): the plugin cannot carry `.py` files, so each is a fenced
 > python block in `references/<name>-source.md`. Before running one, look for it already installed: a `superduper-dsp` checkout
@@ -36,6 +36,12 @@ sdsp-chain check mix.wav --ref /path/to/reference-track.wav
 sdsp-chain check mix.wav --bpm 140 --bars 8,16,32,40,56,64,76,80
 ```
 
+Add `--json` for `reference.delta_db` (mix minus reference in dB) and `bars`
+(section RMS with `--bpm` and `--bars`). For two takes use `--start 42 --end 45`
+and `--ref-start 42 --ref-end 45` together. `verify --question mono` returns UNKNOWN.
+Compare `mono_loss_db` by band on each take and listen in mono. For mono input
+use `lufs_as_stereo` to set gain for a stereo render, then measure the result.
+
 What the numbers mean:
 
 | Reading | Healthy | What a bad value means |
@@ -45,8 +51,25 @@ What the numbers mean:
 | correlation | +0.4 … +1.0 | below +0.2 the sides cancel on a phone and in a club |
 | section arc | build < drop | a build louder than its drop means the drop never lands, whatever the sounds are |
 
-Absolute band targets are a myth — genres differ by 10 dB. **Always give `--ref`**
-with a commercial track in the same style (a local file of your own; nothing is uploaded).
+Use `--ref` with a local reference for a tonal target, or the original mix to measure a change.
+
+## Find a clash from stems without a host
+
+Use the exported mix levels and a common start, end and sample rate. Preserve leading rests.
+List the part that must come through first. Put every suspect after it.
+
+```bash
+sdsp-chain clash kick.wav bass.wav chords.wav --json
+```
+
+Rank by `score` (sum of shares across bands). Report `band_hz` and `share`
+(fraction of frames in that band) over the whole song, then audition `worst`,
+the six seconds with most overlap overall. Use `--span 42:48` to measure just that
+interval. Similar levels do not prove masking. Listen before changing gain or EQ.
+
+For a ride, measure each stem
+with `verify before.toml after.toml --question balance --track bass --section 42 45 --json`.
+Without live labels use `render.reading` and report UNKNOWN for the independent verdict.
 
 ## Measure the live session — the bus and the mix map
 
@@ -427,7 +450,7 @@ Why each thing sits where it sits — these are the rules, the numbers are taste
 - **Gain-stage into the chain, ride before the comps** (1). Aim ~−20 LUFS
   into stage 3 via the first eq's `Output`, and level uneven phrases there
   with `automate = { Output = … }` — that is clip gain, so the compressors
-  work less. `gain_automate` on the track is post-chain: a fader, not a ride.
+  work less. `gain_automate` rides the track fader after the chain. Use it for a section lift.
 - **Subtractive EQ before compression** (1–2). The comps must react to the
   voice, not to rumble and box they then drag along.
 - **Fast compressor before slow** (3→4) — the 1176-into-LA-2A stack. The

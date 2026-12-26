@@ -67,8 +67,7 @@ render plugin chains headlessly, turn audio into MIDI, and more. They install as
 /plugin install superduper-dsp@superduper-dsp
 ```
 
-The plugin carries instructions and Python scripts only; install the plugins and the `sdsp-chain` / `sdsp-bus` tools from the releases page
-(macOS `.pkg`) first. Skill list, prerequisites and exactly what it runs: [agent-skills/README.md](agent-skills/README.md).
+[Try your first mix with an agent](docs/first-mix-with-an-agent.md) using your own WAV or two stems. The [skills](agent-skills/README.md) supply instructions and scripts. The [installer](INSTALL.md) supplies the audio tools.
 Write-ups: [project page](https://rustman.org/projects/project-superduper-dsp/), [making music with an AI assistant](https://rustman.org/wiki/creative-music-with-claude/).
 Other agents: `npx skills add fortunto2/superduper-dsp --all` (not re-tested since the move to `agent-skills/`).
 
@@ -172,6 +171,15 @@ All 37 share:
   without touching the automation lane.
 - **Tempo sync** — Wave LFO Rate and Kubyz Mouth Rate lock to host BPM
   with musical divisions (1/1 ↔ 1/16t, dotted + triplet).
+
+### How much CPU does one plugin use?
+
+On an Apple M5 at 48 kHz with a 64-sample buffer, seven plugins used more than 1% of the time available per block at default settings.
+These are medians for one instance. [The other 30 were below 1%](docs/plugin-cpu.md). Individual blocks can take longer, especially the first Stretch window.
+
+| NAM | Kubyz | Wind | LinEQ | Pad | Supermass | Ambient |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2.66% | 2.17% | 2.12% | 1.69% | 1.54% | 1.02% | 1.01% |
 
 ## OpenSoundtrack: music that knows where the cuts are
 

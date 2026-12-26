@@ -1,6 +1,6 @@
 # Optimising chain parameters against a measured loss (`sdsp-chain opt`)
 
-> `sdsp-chain opt` is the Rust port of `mixopt.py` (same options, same loss terms, same Nelder–Mead; on the planted-boost control the 30 evaluations match the Python tool to 1e-4). `--method powell` stays Python-only. If `sdsp-chain opt --help` fails (an older install), run `python3 mixopt.py` with the same arguments (`references/mixopt-source.md`; it also needs `numpy` and `scipy`).
+> `sdsp-chain opt` is the Rust port of `mixopt.py` (same options, same loss terms, same Nelder–Mead; on the planted-boost control the 30 evaluations match the Python tool to 1e-4). `--method powell` stays Python-only. If `sdsp-chain --help` omits `opt`, run `python3 mixopt.py` with the same arguments (`references/mixopt-source.md`; it also needs `numpy` and `scipy`).
 
 The renderer is deterministic and a render costs ~0.1 s, so a mix is a function
 and a bounded Nelder–Mead over three or four parameters beats guessing: each
@@ -45,8 +45,8 @@ carry energy) drops more than 2 dB against the base: a fader or wide shelf
 pays, a narrow bell does not, so a part cannot win by getting quieter. Stems
 render one track at a time, pre-master and to the length of the mix, with the
 tracks it keys off kept as muted keys. `--span`/`--ref-span` compare chorus with chorus; `--iters 0`
-measures the base and stops; `--resume` continues from the best point in
-`<out>.jsonl`; `eq#2` is the second eq on a track, `master.limiter.Threshold`
+writes a log and working stems but skips the best TOML and WAV; `--resume` continues from the best point in
+`<out>.jsonl`; `eq#2` is the second eq on a track, `master.limiter.Input`
 the master chain. Output: `best.toml` (comments are not kept; diff it against
 the base), its render `best.wav`, and `best.jsonl`, one line per evaluation
 with the parameter diff and every term.

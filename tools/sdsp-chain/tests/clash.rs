@@ -1,0 +1,158 @@
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+};
+use superduper_synth_core::wav::write_mono_f32_wav;
+
+const H: usize = 2048;
+
+struct Set(PathBuf);
+
+impl Set {
+    fn new(label: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("sdsp-clash-{}-{label}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn tone(&self, file: &str, n: usize, active: std::ops::Range<usize>, gain: f32) {
+        // Bin 144 at 48 kHz, well inside the 1500–1861 Hz band.
+        let x: Vec<_> = (0..n * H)
+            .map(|i| {
+                if active.contains(&(i / H)) {
+                    gain * (i as f64 * std::f64::consts::TAU * 144. / 4096.).sin() as f32
+                } else {
+                    0.
+                }
+            })
+            .collect();
+        write_mono_f32_wav(&self.0.join(file), &x, 48000).unwrap();
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_sdsp-chain"))
+            .args(args)
+            .current_dir(&self.0)
+            .output()
+            .unwrap()
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        let out = self.run(args);
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+}
+
+impl Drop for Set {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn exact_shares_stable_ranking_no_scratch_files() {
+    let s = Set::new("rank");
+    s.tone("key.wav", 101, 0..60, 0.1);
+    s.tone("late.wav", 101, 70..90, 0.1);
+    s.tone("short.wav", 101, 0..3, 0.1);
+    s.tone("long.wav", 101, 0..40, 0.1);
+    let mut cmd = vec!["clash", "key.wav", "late.wav", "short.wav", "long.wav"];
+    let text = String::from_utf8(s.run(&cmd).stdout).unwrap();
+    assert_eq!(text.lines().count(), 3);
+    assert!(text.contains("short.wav") && text.contains("no overlap"));
+    cmd.push("--json");
+    let rows = s.json(&cmd)["suspects"].take();
+    // 100 frames. The last half-filled window is within 6 dB of the full tone.
+    for (i, (name, share)) in [("long.wav", 0.40), ("short.wav", 0.03), ("late.wav", 0.)]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(rows[i]["name"], *name);
+        assert_eq!(rows[i]["share"], *share);
+    }
+    assert_eq!(rows[0]["band_hz"], json!([1500, 1861]));
+    assert_eq!(rows[2]["score"], 0.);
+    assert!(rows[2]["worst"].is_null() && rows[2]["band_hz"].is_null());
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 4);
+}
+
+#[test]
+fn six_second_peak_and_original_file_levels() {
+    let s = Set::new("time");
+    s.tone("a.wav", 300, 0..300, 0.1);
+    s.tone("b.wav", 300, 150..300, 0.1);
+    s.tone("quiet.wav", 300, 150..300, 0.01);
+    let p = s.json(&["clash", "a.wav", "quiet.wav", "b.wav", "--json"]);
+    let w = &p["suspects"][0]["worst"];
+    assert!((w[0].as_f64().unwrap() - 6.4).abs() < 0.05);
+    assert!((w[1].as_f64().unwrap() - w[0].as_f64().unwrap() - 6.).abs() < 1e-9);
+    assert_eq!(p["suspects"][1]["score"], 0.);
+    let r = s.json(&["clash", "a.wav", "b.wav", "--span", "8:9", "--json"]);
+    assert_eq!(r["suspects"][0]["share"], 1.);
+    assert_eq!(r["suspects"][0]["worst"], json!([8., 9.]));
+
+    // The best final frame can fit even when the nominal six seconds
+    // would run a fraction of a hop past the end.
+    s.tone("end.wav", 300, 170..300, 0.1);
+    let p = s.json(&["clash", "a.wav", "end.wav", "--json"]);
+    let end = p["suspects"][0]["worst"][1].as_f64().unwrap();
+    assert!((end - 12.8).abs() < 1e-9, "{end}");
+}
+
+#[test]
+fn alignment_and_span_errors_do_not_look_like_silence() {
+    let s = Set::new("alignment");
+    s.tone("a.wav", 10, 0..10, 0.1);
+    s.tone("b.wav", 11, 0..10, 0.1);
+    let cmd = ["clash", "a.wav", "b.wav"];
+    assert!(s.run(&cmd).status.success());
+    for span in ["42:48", "0:1", "1:1", "-1:1", "NaN:0.2"] {
+        let out = s.run(&["clash", "a.wav", "b.wav", "--span", span, "--json"]);
+        assert!(!out.status.success() && out.stdout.is_empty());
+        if span == "42:48" {
+            let msg = String::from_utf8(out.stderr).unwrap();
+            assert!(msg.contains("a.wav ends") && msg.contains("nothing to compare in 42:48"));
+        }
+    }
+    s.tone("b.wav", 11, 0..11, 0.1);
+    assert!(!s.run(&cmd).status.success());
+    write_mono_f32_wav(&s.0.join("b.wav"), &vec![0.; 10 * H], 44100).unwrap();
+    assert!(!s.run(&cmd).status.success());
+    let stamp = |file, origin: u64| {
+        let mut data = fs::read(s.0.join("a.wav")).unwrap();
+        let mut chunk = [0u8; 602];
+        chunk[338..346].copy_from_slice(&origin.to_le_bytes());
+        data.extend(b"bext");
+        data.extend(602u32.to_le_bytes());
+        data.extend(chunk);
+        let size = (data.len() - 8) as u32;
+        data[4..8].copy_from_slice(&size.to_le_bytes());
+        fs::write(s.0.join(file), data).unwrap();
+    };
+    stamp("b.wav", 88);
+    assert!(!s.run(&cmd).status.success());
+    stamp("c.wav", 89);
+    assert!(!s.run(&["clash", "b.wav", "c.wav"]).status.success());
+    stamp("c.wav", 88);
+    assert!(s.run(&["clash", "b.wav", "c.wav"]).status.success());
+}
+
+#[test]
+fn mono_gain_uses_the_stereo_render_level() {
+    let s = Set::new("mono");
+    s.tone("m.wav", 50, 0..50, 0.1);
+    let p = s.json(&["check", "m.wav", "--json"]);
+    let stereo = p["lufs_as_stereo"].as_f64().unwrap();
+    assert!((stereo - p["lufs_integrated"].as_f64().unwrap() - 3.0103).abs() < 0.001);
+    assert!(String::from_utf8(s.run(&["check", "m.wav"]).stdout)
+        .unwrap()
+        .contains("mono: as stereo"));
+    fs::write(s.0.join("flat.toml"), "[[stage]]\nplugin = \"eq\"\n").unwrap();
+    assert!(s.run(&["flat.toml", "m.wav", "out.wav"]).status.success());
+    let out = s.json(&["check", "out.wav", "--json"]);
+    assert!(out.get("lufs_as_stereo").is_none());
+    assert!((out["lufs_integrated"].as_f64().unwrap() - stereo).abs() < 0.05);
+}

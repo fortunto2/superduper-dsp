@@ -14,7 +14,7 @@ scripts. Two skills also need REAPER and a REAPER MCP server. Each skill checks 
 
 | Skill | What it does |
 |---|---|
-| `sdsp-mix` | Mix and master by measurement: band balance against a reference, sidechain ducking, mono low end, loudness targets. Measures with `sdsp-chain check`, `verify` and `opt`; the `mixcheck.py`, `mixverify.py`, `mixopt.py` and `mixmap.py` sources ship as fallback for older installs. |
+| `sdsp-mix` | Mix and master by measurement: band balance against a reference, sidechain ducking, mono low end, loudness targets. Measures with `sdsp-chain check`, `clash`, `verify` and `opt`. The `mixcheck.py`, `mixverify.py`, `mixopt.py` and `mixmap.py` sources ship as fallback for older installs. |
 | `sdsp-chain` | Render plugin chains headlessly from a TOML file (no DAW), with per-stage LUFS and true peak. |
 | `superduper-song` | Build songs in REAPER on the SuperDuper instruments through a REAPER MCP server: parameter maps, presets, MIDI CC. |
 | `audio-to-midi` | Turn a recording into MIDI with a local model, and check the result before trusting it. |

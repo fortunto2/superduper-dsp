@@ -12,12 +12,23 @@ DSP REAPER would load, in one process: no DAW, no plugin scan, no GUI. This is t
 engine a future GUI app is meant to sit on.
 
 > **Needs** the `sdsp-chain` command-line tool; this plugin does not include it.
-> macOS (Apple Silicon): the `.pkg` from the repository's GitHub releases page
-> puts `sdsp-chain` and `sdsp-bus` in `/usr/local/bin`. Elsewhere, from a checkout of the repo:
-> `cargo build --release -p sdsp-chain`. Check first with `command -v sdsp-chain`; if it is missing,
-> tell the user which of the two routes applies instead of running the commands below blind.
+> The release installers for macOS (Apple Silicon),
+> Windows x64 and Linux x64 offer the agent tools. If missing, point to that option.
 > The `cargo run` lines below assume a checkout; with the installed binary, drop `cargo run --release -p sdsp-chain --`
 > and call `sdsp-chain` directly.
+
+## Installed tools
+
+On Windows, if needed, replace `sdsp-chain` in PowerShell with `& "$env:ProgramFiles\SuperDuperAI\SuperDuper DSP\bin\sdsp-chain.exe"`.
+Run `sdsp-chain check --help`. If it fails on an older install, look for `check` in `sdsp-chain --help`.
+Work in a new directory. Use `sdsp-chain --list` and `sdsp-chain --params limiter` to find the controls.
+Measure `sdsp-chain check input.wav --json`, render `sdsp-chain chain.toml input.wav take.wav`,
+then run `sdsp-chain check take.wav --ref input.wav --json`. Compare `lufs_integrated`,
+`true_peak_dbtp` (between samples too), `peak_db` (samples only) and `crest_db`.
+For a mono source use `lufs_as_stereo` to plan the gain on a stereo render.
+Use `sdsp-chain clash kick.wav bass.wav chords.wav` to rank overlap on aligned exports.
+For a listening copy turn the louder take down by the LUFS difference and check again.
+The CLI writes files. For instant switching, align the takes in a player that shares a playhead.
 
 ## Invocation
 

@@ -359,7 +359,10 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
     Ok(o)
 }
 
-pub const USAGE: &str = "Usage: sdsp-chain check <mix.wav> [--ref ref.wav] [--start S --end E] [--ref-start S --ref-end E]\n                          [--bpm B --bars 8,16,32] [--target profile.json|dir ...] [--json]";
+pub const USAGE: &str = "Usage: sdsp-chain check <mix.wav> [--ref ref.wav] [--start S --end E] [--ref-start S --ref-end E]\n                          [--bpm B --bars 8,16,32] [--target profile.json|dir ...] [--json]
+  JSON includes peak_db (samples), true_peak_dbtp (oversampled), mono_loss_db by band,
+  reference.delta_db with --ref and section RMS in bars with --bpm and --bars.
+  For mono, lufs_as_stereo is the integrated level when rendered on both channels.";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let o = parse_args(args)?;
@@ -367,6 +370,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if o.json {
         let (a, tp) = read(mix, o.span.0, o.span.1, true)?;
         let mut p = audio_profile(mix, o.span.0, o.span.1, &a, tp);
+        if a.mono {
+            p["lufs_as_stereo"] = json!(lufs(&a.l, &a.r, a.sr).0);
+        }
         if let Some(rf) = &o.reference {
             let (ri, bands) = reference(rf, o.ref_span)?;
             let mut levels = Map::new();
@@ -425,6 +431,14 @@ fn report(o: &Opts) -> Result<(), String> {
     println!("   peak {:+6.2} dBFS    true peak {:+6.2} dBTP    rms {:+6.2} dB    crest {:5.1} dB{note}", db(peak), tp, db(rms(&mono)), crest);
     let (integrated, short_max) = file_lufs(l, r, a.sr, a.mono);
     println!("   loudness {integrated:6.1} LUFS integrated    {short_max:6.1} LUFS loudest 3 s");
+    if a.mono {
+        let stereo = lufs(l, r, a.sr).0;
+        if stereo.is_finite() && integrated.is_finite() {
+            println!("   mono: as stereo it reads {:.1} LU louder ({stereo:.2} LUFS)", stereo - integrated);
+        } else {
+            println!("   mono: as stereo {stereo:.2} LUFS");
+        }
+    }
     let corr = correlation(l, r);
     println!("   correlation {corr:+.2}{}", if corr < 0.2 { "   ← sides cancel in mono" } else { "" });
     print_mono(l, r, a.sr);

@@ -180,7 +180,6 @@ fn refine_tau(
 /// [`new`]: YinPitchTracker::new
 pub struct YinPitchTracker {
     ring: Box<[f32]>,
-    scratch: Box<[f32]>,
     cmnd: Box<[f32]>,
     write: usize,
     filled: usize,
@@ -244,7 +243,6 @@ impl YinPitchTracker {
             fft,
             ifft,
             ring: vec![0.0; window_len].into_boxed_slice(),
-            scratch: vec![0.0; window_len].into_boxed_slice(),
             cmnd: vec![1.0; max_period + 1].into_boxed_slice(),
             write: 0,
             filled: 0,
@@ -284,14 +282,6 @@ impl YinPitchTracker {
     }
 
     fn analyze(&mut self) {
-        let n = self.ring.len();
-        // Unwrap the ring buffer oldest→newest into the contiguous scratch.
-        let start = self.write; // oldest sample sits at the write cursor
-        for i in 0..n {
-            let idx = start + i;
-            let idx = if idx >= n { idx - n } else { idx };
-            self.scratch[i] = self.ring[idx];
-        }
         if let Some(hz) = self.yin_fft() {
             self.last_hz = hz;
             self.hold_hops = 0;
@@ -301,20 +291,31 @@ impl YinPitchTracker {
         }
     }
 
-    /// FFT-accelerated YIN over `scratch`. The scalar difference function is
-    /// O(max_period · window) per analysis — ~800k f64 mul-adds at a vocal
-    /// range, and it was the whole CPU story of the pitch-tracked plugins
-    /// (Tune runs TWO trackers and burned ~25% of a core). Same estimate,
-    /// same valley logic: d(τ) = Σx²[0..W−τ] + Σx²[τ..W] − 2·autocorr(τ),
+    /// FFT-accelerated YIN over the input ring.
+    /// d(τ) = Σx²[0..W−τ] + Σx²[τ..W] − 2·autocorr(τ),
     /// with the autocorrelation from one forward/inverse real-FFT pair over
     /// the zero-padded window (M ≥ 2W keeps the correlation linear, not
     /// circular). Float FFT noise perturbs the CMND floor by ~1e-4, far
     /// below the 0.15 valley threshold.
     fn yin_fft(&mut self) -> Option<f32> {
-        let w = self.scratch.len();
+        let w = self.ring.len();
         let n = self.max_period + 1;
         let m = self.fft_in.len();
-        self.fft_in[..w].copy_from_slice(&self.scratch);
+        // A silent window has no valley. Keep exactly the same hold and
+        // continuity state without transforming a disconnected sidechain.
+        if self.ring.iter().all(|&x| x == 0.) {
+            self.pull_streak = 0;
+            return None;
+        }
+        // Unwrap oldest first, straight into the transform input.
+        let (tail, head) = self.ring.split_at(self.write);
+        self.fft_in[..head.len()].copy_from_slice(head);
+        self.fft_in[head.len()..w].copy_from_slice(tail);
+        self.energy[0] = 0.0;
+        for i in 0..w {
+            let x = self.fft_in[i] as f64;
+            self.energy[i + 1] = self.energy[i] + x * x;
+        }
         self.fft_in[w..].fill(0.0);
         self.fft
             .process_with_scratch(&mut self.fft_in, &mut self.spec, &mut self.fft_scratch)
@@ -326,11 +327,6 @@ impl YinPitchTracker {
             .process_with_scratch(&mut self.spec, &mut self.ac, &mut self.fft_scratch)
             .ok()?;
         let scale = 1.0 / m as f32;
-        self.energy[0] = 0.0;
-        for i in 0..w {
-            let x = self.scratch[i] as f64;
-            self.energy[i + 1] = self.energy[i] + x * x;
-        }
         let total = self.energy[w];
         self.cmnd[0] = 1.0;
         let mut acc = 0.0f64;
@@ -1019,9 +1015,12 @@ mod tests {
         for _ in 0..(sr as usize) {
             tracker.push(0.0);
         }
-        let held = tracker.current_hz();
-        assert!(held.is_finite(), "held pitch went non-finite");
-        assert!((held - f).abs() < 3.0, "silence should hold last pitch, got {held}");
+        tracker.pull_streak = 1;
+        tracker.fft_in[0] = 42.;
+        tracker.analyze();
+        assert!((tracker.current_hz() - f).abs() < 3.0);
+        assert_eq!(tracker.pull_streak, 0);
+        assert_eq!(tracker.fft_in[0], 42., "transformed silence");
     }
 
     #[test]

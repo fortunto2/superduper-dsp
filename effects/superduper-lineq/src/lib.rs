@@ -308,25 +308,17 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // un-bypass) and the output is the dry signal, equally late.
         superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |bypassed, l_read, l_write, r| {
             let fade = shared.scope.fade(bypassed, l_read.len());
-            let run = |i, x: f32, conv: &mut DirectFirConvolver, dry: &mut LatencyDelay| {
-                let wet = conv.process(x);
-                let d = dry.process(x);
-                fade.mix(i, d, wet)
+            let run = |input: &[f32], output: &mut [f32], conv: &mut DirectFirConvolver, dry: &mut LatencyDelay| {
+                let mut wet = [0.; 64];
+                for (tile, (x, y)) in input.chunks(64).zip(output.chunks_mut(64)).enumerate() {
+                    conv.process_block(x, &mut wet[..x.len()]);
+                    for (j, (src, dst)) in x.iter().zip(y).enumerate() {
+                        *dst = fade.mix(tile * 64 + j, dry.process(*src), wet[j]);
+                    }
+                }
             };
-            match r {
-                Some((r_read, r_write)) => {
-                    let n = l_read.len().min(r_read.len());
-                    for i in 0..n {
-                        l_write[i] = run(i, l_read[i], conv_l, dry_l);
-                        r_write[i] = run(i, r_read[i], conv_r, dry_r);
-                    }
-                }
-                None => {
-                    for i in 0..l_read.len() {
-                        l_write[i] = run(i, l_read[i], conv_l, dry_l);
-                    }
-                }
-            }
+            run(l_read, l_write, conv_l, dry_l);
+            if let Some((read, write)) = r { run(read, write, conv_r, dry_r); }
         })
     }
 

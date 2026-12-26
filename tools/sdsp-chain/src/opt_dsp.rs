@@ -1,4 +1,4 @@
-//! Meters for `sdsp-chain opt`: the bus bands the plugins publish, masking shares between stems, the
+//! Meters for `sdsp-chain opt` and `clash`: the bus bands the plugins publish, masking shares between stems, the
 //! level-free band balance, and the broadband drop. Port of the meter half of tools/mixopt.py.
 //! AI-NOTE: masking mirrors synth-core/src/mixmap.rs + gui.rs::scope_spectrum (Hann 4096,
 //! 16/(3N^2) Parseval, 32 log bands).
@@ -115,29 +115,40 @@ pub fn balance_bands(mono: &[f64], sr: f64) -> Vec<f64> {
 
 pub type Pair = (String, String);
 
-/// {(a, b): 32-vector}: share of frames where both stems are > LOUD_DB in the band and within CLOSE_DB of each other.
+/// One bit per overlapping band per frame. Both commands use this exact test.
+pub fn overlap(a: &[Vec<f64>], b: &[Vec<f64>]) -> Vec<u32> {
+    a.iter().zip(b).map(|(p, q)| {
+        let mut hits = 0;
+        for k in 0..BUS_BANDS {
+            if p[k] > LOUD_DB && q[k] > LOUD_DB && (p[k] - q[k]).abs() < CLOSE_DB {
+                hits |= 1 << k;
+            }
+        }
+        hits
+    }).collect()
+}
+
+pub fn band_shares(frames: &[u32]) -> Vec<f64> {
+    let mut shares = vec![0.0; BUS_BANDS];
+    for &frame in frames {
+        let mut bits = frame;
+        while bits != 0 {
+            shares[bits.trailing_zeros() as usize] += 1.0;
+            bits &= bits - 1;
+        }
+    }
+    let n = frames.len().max(1) as f64;
+    shares.iter_mut().for_each(|x| *x /= n);
+    shares
+}
+
 pub fn masking_shares(stems: &BTreeMap<String, Vec<Vec<f64>>>) -> Vec<(Pair, Vec<f64>)> {
     let names: Vec<&String> = stems.keys().collect();
     let mut out = vec![];
     for (i, a) in names.iter().enumerate() {
         for b in &names[i + 1..] {
-            let (p, q) = (&stems[*a], &stems[*b]);
-            let n = p.len().min(q.len());
-            let mut share = vec![0.0; BUS_BANDS];
-            for t in 0..n {
-                for k in 0..BUS_BANDS {
-                    if p[t][k] > LOUD_DB
-                        && q[t][k] > LOUD_DB
-                        && (p[t][k] - q[t][k]).abs() < CLOSE_DB
-                    {
-                        share[k] += 1.0;
-                    }
-                }
-            }
-            if n > 0 {
-                share.iter_mut().for_each(|s| *s /= n as f64);
-            }
-            out.push((((*a).clone(), (*b).clone()), share));
+            let frames = overlap(&stems[*a], &stems[*b]);
+            out.push((((*a).clone(), (*b).clone()), band_shares(&frames)));
         }
     }
     out
@@ -151,25 +162,21 @@ pub struct MaskRow {
     pub total: f64,
 }
 
+pub fn mask_row(a: &str, b: &str, s: &[f64]) -> MaskRow {
+    let edges = bus_band_edges();
+    let k = (0..s.len()).fold(0, |best, i| if s[i] > s[best] { i } else { best });
+    MaskRow {
+        a: a.into(),
+        b: b.into(),
+        hz: (round_even(edges[k]), round_even(edges[k + 1])),
+        worst_share: s[k],
+        total: s.iter().sum(),
+    }
+}
+
 /// Pairs sorted worst first: worst band (Hz) and its share, and the total.
 pub fn masking_report(shares: &[(Pair, Vec<f64>)]) -> Vec<MaskRow> {
-    let edges = bus_band_edges();
-    let mut rows: Vec<MaskRow> = shares
-        .iter()
-        .map(|((a, b), s)| {
-            let k = s
-                .iter()
-                .enumerate()
-                .fold(0, |best, (i, v)| if *v > s[best] { i } else { best });
-            MaskRow {
-                a: a.clone(),
-                b: b.clone(),
-                hz: (round_even(edges[k]), round_even(edges[k + 1])),
-                worst_share: s[k],
-                total: s.iter().sum(),
-            }
-        })
-        .collect();
+    let mut rows: Vec<_> = shares.iter().map(|((a, b), s)| mask_row(a, b, s)).collect();
     rows.sort_by(|x, y| {
         y.total
             .partial_cmp(&x.total)

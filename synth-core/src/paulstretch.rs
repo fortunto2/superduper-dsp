@@ -99,6 +99,10 @@ impl Default for StretchParams {
     }
 }
 
+// One slot every 1/64 hop, finishing halfway through the hop so
+// Freeze can re-seat the head. Each FFT plan call is indivisible.
+const SLOTS: usize = 32;
+
 pub struct PaulStretch {
     sr: f32,
     cap: usize,
@@ -116,6 +120,10 @@ pub struct PaulStretch {
     scratch_inv: Box<[Complex<f32>]>,
     time_l: Box<[f32]>,
     time_r: Box<[f32]>,
+    // The inverse destroys its input. Keep the original analysis available
+    // until commit so spectral edits never have to repeat either forward FFT.
+    input_l: Box<[Complex<f32>]>,
+    input_r: Box<[Complex<f32>]>,
     spec_l: Box<[Complex<f32>]>,
     spec_r: Box<[Complex<f32>]>,
     mag_l: Box<[f32]>,
@@ -131,6 +139,19 @@ pub struct PaulStretch {
     /// `ready`/`position` pair that has to be kept complementary by hand.
     out_pos: usize,
     rng: Xorshift,
+    // Build in time/spec while draining accum. Publish both phase
+    // sequence and overlap only at the hop boundary.
+    slot: usize,
+    edits: u8,
+    #[cfg(test)]
+    eager: bool,
+    priming: usize,
+    pending_rng: Xorshift,
+    params: StretchParams,
+    #[cfg(test)]
+    work: usize,
+    #[cfg(test)]
+    forwards: usize,
     /// Window size in use — a change forces the accumulator to be rebuilt.
     cur_window: usize,
     was_frozen: bool,
@@ -185,6 +206,8 @@ impl PaulStretch {
             scratch_inv,
             time_l: vec![0.0; MAX_WINDOW].into_boxed_slice(),
             time_r: vec![0.0; MAX_WINDOW].into_boxed_slice(),
+            input_l: vec![Complex::new(0., 0.); half].into_boxed_slice(),
+            input_r: vec![Complex::new(0., 0.); half].into_boxed_slice(),
             spec_l: vec![Complex::new(0.0, 0.0); half].into_boxed_slice(),
             spec_r: vec![Complex::new(0.0, 0.0); half].into_boxed_slice(),
             mag_l: vec![0.0; half].into_boxed_slice(),
@@ -192,10 +215,21 @@ impl PaulStretch {
             smooth_l: vec![0.0; half].into_boxed_slice(),
             smooth_r: vec![0.0; half].into_boxed_slice(),
             smooth_prefix: vec![0.0; half + 1].into_boxed_slice(),
-            accum_l: vec![0.0; MAX_WINDOW * 2].into_boxed_slice(),
-            accum_r: vec![0.0; MAX_WINDOW * 2].into_boxed_slice(),
+            accum_l: vec![0.0; MAX_WINDOW].into_boxed_slice(),
+            accum_r: vec![0.0; MAX_WINDOW].into_boxed_slice(),
             out_pos: 0,
             rng: Xorshift::new(0x9E37_79B9),
+            slot: 0,
+            edits: 0,
+            #[cfg(test)]
+            eager: false,
+            priming: 0,
+            pending_rng: Xorshift::new(0x9E37_79B9),
+            params: StretchParams::default(),
+            #[cfg(test)]
+            work: 0,
+            #[cfg(test)]
+            forwards: 0,
             cur_window: usize::MAX,
             was_frozen: false,
             frozen: false,
@@ -221,9 +255,17 @@ impl PaulStretch {
         p.freeze && self.primed_samples >= self.freeze_region(p)
     }
 
+    /// A seek keeps a completed frozen take but never an unfinished FFT.
+    pub fn discard_frame(&mut self) {
+        self.slot = 0;
+        self.edits = 0;
+        self.priming = 0;
+    }
+
     pub fn reset(&mut self) {
         // Invalidate in constant time. Until the first wrap, only indices
         // below primed_samples are valid. The next frame replaces overlap.
+        self.discard_frame();
         self.bypassed = false;
         self.write = 0;
         self.read = 0.0;
@@ -272,25 +314,40 @@ impl PaulStretch {
         mag[i] * (1.0 - f) + mag[i + 1] * f
     }
 
-    /// Render one frame into the overlap-add accumulator and advance the read
-    /// head by `hop / stretch` input samples.
-    fn render_frame(&mut self, p: &StretchParams) {
-        let wi = p.window.min(WINDOW_SIZES.len() - 1);
-        let n = WINDOW_SIZES[wi];
-        let hop = n / 2;
-        let half = n / 2;
-
-        // A window-size change invalidates the accumulator's overlap state.
-        let replace = self.cur_window != n;
-        if replace {
-            if n > self.cur_window && !self.frozen {
-                self.read = self.write as f64 - n as f64;
-            }
-            self.out_pos = 0;
-            self.cur_window = n;
+    // The first half of the first window is unwritten. Window the second
+    // as it arrives. For fully random phase even the phase factors are
+    // independent of the input, and accum is still free until the first hop.
+    fn prime(&mut self, p: &StretchParams, n: usize, l: f32, r: f32) {
+        let k = self.primed_samples - 1;
+        if k == 0 {
+            self.priming = n;
+            self.pending_rng = self.rng;
         }
+        if self.priming != n || k >= n / 2 {
+            self.priming = 0;
+            return;
+        }
+        let j = k + n / 2;
+        let w = self.windows[p.window.min(WINDOW_SIZES.len() - 1)][j];
+        self.time_l[k] = 0.;
+        self.time_r[k] = 0.;
+        self.time_l[j] = l * w;
+        self.time_r[j] = r * w;
+        if p.tonal.clamp(0., 1.) == 0. {
+            let rnd = self.pending_rng.next_f32() * core::f32::consts::TAU;
+            // Keep both results together like from_polar in phases.
+            // Splitting them across stores can round differently on macOS.
+            #[inline(never)]
+            fn pair(a: f32) -> (f32, f32) { a.sin_cos() }
+            let (sin, cos) = pair(rnd);
+            self.accum_l[k] = cos;
+            self.accum_r[k] = sin;
+        }
+        if j + 1 == n { self.slot = 1; }
+    }
 
-        // ---- Analysis window out of the ring ---------------------------
+    fn analyse(&mut self, wi: usize) {
+        let n = WINDOW_SIZES[wi];
         let base = self.read.floor() as isize;
         let win = &self.windows[wi];
         for k in 0..n {
@@ -303,104 +360,133 @@ impl PaulStretch {
                 self.time_r[k] = 0.;
             }
         }
-        let _ = self.fwd[wi].process_with_scratch(
-            &mut self.time_l[..n],
-            &mut self.spec_l[..half + 1],
-            &mut self.scratch_fwd,
-        );
-        let _ = self.fwd[wi].process_with_scratch(
-            &mut self.time_r[..n],
-            &mut self.spec_r[..half + 1],
-            &mut self.scratch_fwd,
-        );
+    }
 
-        // ---- Magnitudes (+ optional envelope smoothing) -----------------
-        for b in 0..=half {
-            self.mag_l[b] = self.spec_l[b].norm();
-            self.mag_r[b] = self.spec_r[b].norm();
-        }
-        let smooth = p.smooth.clamp(0.0, 1.0);
-        if smooth > 0.001 {
-            // Frequency-proportional moving average — a fixed width would erase
-            // the low end while barely touching the top.
-            let frac = 0.02 + smooth * 0.25;
-            smooth_proportional(
-                &self.mag_l[..=half],
-                &mut self.smooth_l[..=half],
-                frac,
-                &mut self.smooth_prefix,
-            );
-            smooth_proportional(
-                &self.mag_r[..=half],
-                &mut self.smooth_r[..=half],
-                frac,
-                &mut self.smooth_prefix,
-            );
-            self.mag_l[..=half].copy_from_slice(&self.smooth_l[..=half]);
-            self.mag_r[..=half].copy_from_slice(&self.smooth_r[..=half]);
-        }
-
-        // ---- Resynthesis: magnitude kept, phase randomised --------------
+    fn phases(&mut self, p: &StretchParams, half: usize, start: usize, end: usize) {
         let ratio = (p.pitch_semi / 12.0).exp2().clamp(0.03, 32.0);
         let tonal = p.tonal.clamp(0.0, 1.0);
         let shifting = (ratio - 1.0).abs() > 1e-4;
-        for b in 0..=half {
+        let (left, right) = if p.smooth.clamp(0., 1.) > 0.001 {
+            (&self.smooth_l, &self.smooth_r)
+        } else {
+            (&self.mag_l, &self.mag_r)
+        };
+        for b in start..end {
             let (m_l, m_r) = if shifting {
                 let src = b as f32 / ratio;
                 (
-                    Self::mag_at(&self.mag_l[..=half], src),
-                    Self::mag_at(&self.mag_r[..=half], src),
+                    Self::mag_at(&left[..=half], src),
+                    Self::mag_at(&right[..=half], src),
                 )
             } else {
-                (self.mag_l[b], self.mag_r[b])
+                (left[b], right[b])
             };
+            if self.priming != 0 && tonal == 0. && b < half {
+                let unit = Complex::new(self.accum_l[b], self.accum_r[b]);
+                self.spec_l[b] = unit * m_l;
+                self.spec_r[b] = unit * m_r;
+                continue;
+            }
             // Random phase, pulled back toward the analysed phase by Tonal. The
             // two channels get the SAME random phase per bin so the stereo image
             // survives (independent phases collapse it into decorrelated mush).
-            let rnd = self.rng.next_f32() * core::f32::consts::TAU;
-            let ph_l = self.spec_l[b].arg();
-            let ph_r = self.spec_r[b].arg();
+            let rnd = self.pending_rng.next_f32() * core::f32::consts::TAU;
+            let ph_l = self.input_l[b].arg();
+            let ph_r = self.input_r[b].arg();
             let a_l = ph_l * tonal + rnd * (1.0 - tonal);
             let a_r = ph_r * tonal + rnd * (1.0 - tonal);
             self.spec_l[b] = Complex::from_polar(m_l, a_l);
             self.spec_r[b] = Complex::from_polar(m_r, a_r);
         }
-        // A clean real inverse needs DC and Nyquist purely real.
-        self.spec_l[0].im = 0.0;
-        self.spec_r[0].im = 0.0;
-        self.spec_l[half].im = 0.0;
-        self.spec_r[half].im = 0.0;
+    }
 
-        let _ = self.inv[wi].process_with_scratch(
-            &mut self.spec_l[..half + 1],
-            &mut self.time_l[..n],
-            &mut self.scratch_inv,
-        );
-        let _ = self.inv[wi].process_with_scratch(
-            &mut self.spec_r[..half + 1],
-            &mut self.time_r[..n],
-            &mut self.scratch_inv,
-        );
-
-        // ---- Windowed overlap-add --------------------------------------
-        // Hann analysis × Hann synthesis at 50 % overlap sums to
-        // mean(Hann²)·osamp = 0.75, and realfft's inverse is unnormalised (×n).
-        let cola = 0.375 * (n as f32 / hop as f32);
-        let mut scale = 1.0 / (n as f32 * cola);
-        scale *= 1.0 + (INCOHERENT_MAKEUP - 1.0) * (1.0 - tonal);
-        for k in 0..n {
-            let l = self.time_l[k] * win[k] * scale;
-            let r = self.time_r[k] * win[k] * scale;
-            if replace {
-                self.accum_l[k] = l;
-                self.accum_r[k] = r;
-            } else {
-                self.accum_l[k] += l;
-                self.accum_r[k] += r;
+    fn overlap(&mut self, wi: usize, tonal: f32) {
+        let n = WINDOW_SIZES[wi];
+        let hop = n / 2;
+        let win = &self.windows[wi];
+        // Hann² at half overlap averages 0.75, inverse FFT gain is n.
+        let mut scale = 1.0 / (n as f32 * 0.75);
+        scale *= 1.0 + (INCOHERENT_MAKEUP - 1.0) * (1.0 - tonal.clamp(0., 1.));
+        for (time, prev) in [(&mut self.time_l, &self.accum_l), (&mut self.time_r, &self.accum_r)] {
+            let time = &mut time[..n];
+            for (x, w) in time.iter_mut().zip(win.iter()) {
+                *x = *x * w * scale;
+            }
+            if n == self.cur_window {
+                for (x, v) in time[..hop].iter_mut().zip(&prev[hop..n]) { *x += v; }
+                // Preserve the original zero-initialised tail, including signed zero.
+                for x in &mut time[hop..] { *x += 0.; }
+            } else if self.cur_window != usize::MAX {
+                // The new Hann starts at zero. Fade the playing tail into it,
+                // even if the edit came just one sample before the boundary.
+                for k in 0..48 {
+                    time[k] += prev[self.cur_window / 2 + k] * (1. - k as f32 / 48.);
+                }
             }
         }
-        self.out_pos = 0;
+    }
 
+    fn step(&mut self, p: &StretchParams) {
+        let wi = p.window.min(WINDOW_SIZES.len() - 1);
+        let n = WINDOW_SIZES[wi];
+        let h = n / 2;
+        #[cfg(test)]
+        { self.work += 1; }
+        match self.slot {
+            0 => {
+                self.pending_rng = self.rng;
+                self.analyse(wi);
+            }
+            1 | 2 => {
+                #[cfg(test)]
+                { self.forwards += 1; }
+                let (time, spec) = if self.slot == 1 { (&mut self.time_l, &mut self.input_l) }
+                    else { (&mut self.time_r, &mut self.input_r) };
+                let _ = self.fwd[wi].process_with_scratch(&mut time[..n], &mut spec[..=h], &mut self.scratch_fwd);
+            }
+            3 => {
+                for b in 0..=h {
+                    self.mag_l[b] = self.input_l[b].norm();
+                    self.mag_r[b] = self.input_r[b].norm();
+                }
+            }
+            4 | 5 => {
+                let smooth = p.smooth.clamp(0., 1.);
+                if smooth > 0.001 {
+                    let (mag, dst) = if self.slot == 4 { (&self.mag_l, &mut self.smooth_l) }
+                        else { (&self.mag_r, &mut self.smooth_r) };
+                    smooth_proportional(&mag[..=h], &mut dst[..=h], 0.02 + smooth * 0.25, &mut self.smooth_prefix);
+                }
+            }
+            6..=28 => {
+                let split = |i: usize| (h + 1) * (i - 6) / 23;
+                self.phases(p, h, split(self.slot), split(self.slot + 1));
+            }
+            29 | 30 => {
+                let (time, spec) = if self.slot == 29 { (&mut self.time_l, &mut self.spec_l) }
+                    else { (&mut self.time_r, &mut self.spec_r) };
+                spec[0].im = 0.;
+                spec[h].im = 0.;
+                let _ = self.inv[wi].process_with_scratch(&mut spec[..=h], &mut time[..n], &mut self.scratch_inv);
+            }
+            _ => self.overlap(wi, p.tonal),
+        }
+        self.slot += 1;
+    }
+
+    fn render_frame(&mut self, p: &StretchParams) {
+        let n = WINDOW_SIZES[p.window.min(WINDOW_SIZES.len() - 1)];
+        if n > self.cur_window && !self.frozen {
+            self.read = self.write as f64 - n as f64;
+        }
+        // A cold window needs the newest input. A late edit may also
+        // have cancelled work. Never advance the read head speculatively.
+        while self.slot < SLOTS { self.step(p); }
+        std::mem::swap(&mut self.accum_l, &mut self.time_l);
+        std::mem::swap(&mut self.accum_r, &mut self.time_r);
+        self.cur_window = n;
+        self.rng = self.pending_rng;
+        self.discard_frame();
         self.advance_read(p, n);
     }
 
@@ -448,6 +534,30 @@ impl PaulStretch {
         }
     }
 
+    fn update_frame(&mut self, p: &StretchParams) {
+        let q = self.params;
+        self.params = *p;
+        if self.frozen != self.was_frozen || p.bypassed || p.window != q.window {
+            self.discard_frame();
+            return;
+        }
+        // Stretch is read only by advance_read at commit. A tonal change
+        // during capture invalidates the precomputed cold phase factors.
+        if self.priming != 0 && p.tonal != q.tonal {
+            self.priming = 0;
+        }
+        let first = if p.smooth != q.smooth { 4 }
+            else if p.tonal != q.tonal || p.pitch_semi != q.pitch_semi { 6 }
+            else { return };
+        if self.slot > first {
+            self.slot = first;
+            self.pending_rng = self.rng;
+            // One retry per hop. After a second invalidation, finish the
+            // dependent stages once with the settings at the boundary.
+            self.edits = (self.edits + 1).min(2);
+        }
+    }
+
     /// Process one block. `write_r` may be empty for a mono track.
     pub fn process(
         &mut self,
@@ -490,6 +600,7 @@ impl PaulStretch {
             // bounded by what the ring actually holds.
             self.read = self.write as f64 - (self.cap as f64 * 0.5).min(self.max_back(n_window));
         }
+        self.update_frame(p);
         self.was_frozen = freeze;
 
         for i in 0..n_frames {
@@ -517,6 +628,9 @@ impl PaulStretch {
                 }
                 continue;
             }
+            if !self.read_seeded && !freeze {
+                self.prime(p, n_window, dry_l, dry_r);
+            }
             // No wet frame yet. Keep only the requested dry contribution.
             if !self.read_seeded && self.primed_samples < n_window / 2 {
                 write_l[i] = dry_l * (1.0 - mix) * p.output_lin;
@@ -543,24 +657,212 @@ impl PaulStretch {
                 }
             }
 
+            let hop = self.cur_window / 2;
+            let left = hop - self.out_pos;
+            let ahead = self.edits < 2 && self.slot < SLOTS && self.cur_window == n_window;
+            #[cfg(test)]
+            let ahead = ahead && !self.eager;
+            if ahead && self.out_pos > 0 && self.out_pos % (hop / 64) == 0 {
+                // Only snapshot a complete window that cannot be overwritten
+                // before its original read time, even at ring wrap.
+                let gap = (self.write as f64 - self.read.floor()).rem_euclid(self.cap as f64) as usize;
+                if self.slot > 0 || freeze || (gap >= n_window && gap + left <= self.cap) {
+                    self.step(p);
+                }
+            }
             let wet_l = self.accum_l[self.out_pos];
             let wet_r = self.accum_r[self.out_pos];
             self.out_pos += 1;
-            let n = self.cur_window;
-            let hop = n / 2;
-            if self.out_pos == hop {
-                // Frame drained: shift the accumulator down by one hop.
-                self.accum_l.copy_within(hop..n, 0);
-                self.accum_r.copy_within(hop..n, 0);
-                self.accum_l[hop..n].fill(0.);
-                self.accum_r[hop..n].fill(0.);
-                self.out_pos = 0;
-            }
+            if self.out_pos == hop { self.out_pos = 0; }
 
             write_l[i] = (dry_l * (1.0 - mix) + wet_l * mix) * p.output_lin;
             if !write_r.is_empty() && i < write_r.len() {
                 write_r[i] = (dry_r * (1.0 - mix) + wet_r * mix) * p.output_lin;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_step_per_stride_even_when_blocks_change() {
+        let mut fx = PaulStretch::new(48000.);
+        for (window, n) in WINDOW_SIZES.into_iter().enumerate() {
+            let hop = n / 2;
+            for stretch in [1., 1.01, 50.] {
+                fx.reset();
+                let p = StretchParams { window, stretch, smooth: 0.45, ..Default::default() };
+                let x = vec![0.25; hop];
+                let mut y = vec![0.; hop];
+                fx.process(&x, &[], &mut y, &mut [], &p);
+                let start = fx.work;
+                let mut left = 3 * hop;
+                for frames in [1, 32, 64, 512, 17].into_iter().cycle() {
+                    let m = frames.min(left);
+                    let before = fx.work;
+                    fx.process(&x[..m], &[], &mut y[..m], &mut [], &p);
+                    assert!(fx.work - before <= m.div_ceil(hop / 64), "size {n} block {m}");
+                    left -= m;
+                    if left == 0 { break; }
+                }
+                assert_eq!(fx.work - start, 3 * SLOTS);
+            }
+        }
+    }
+
+    #[test]
+    fn discarded_work_does_not_advance_phase_or_replay_old_samples() {
+        let mut fx = PaulStretch::new(48000.);
+        let p = StretchParams { window: 1, ..Default::default() };
+        let x = vec![0.3; 8192];
+        let mut y = vec![0.; x.len()];
+        let edit = StretchParams { window: 0, ..p };
+        fx.reset();
+        fx.process(&x[..5000], &[], &mut y, &mut [], &p);
+        assert!((7..SLOTS).contains(&fx.slot));
+        let mut next = fx.rng;
+        fx.process(&x[..1], &[], &mut y, &mut [], &edit);
+        assert_eq!(fx.slot, 0);
+        let mut actual = fx.rng;
+        assert_eq!(actual.next_u32(), next.next_u32());
+        fx.process(&x[..1024], &[], &mut y, &mut [], &p);
+        assert!(fx.slot > 0);
+        fx.process(&[0.], &[], &mut y, &mut [], &StretchParams { bypassed: true, ..p });
+        assert_eq!(fx.slot, 0);
+        fx.process(&[0.; 8192], &[], &mut y, &mut [], &p);
+        assert!(y.iter().all(|v| *v == 0.));
+        fx.process(&x[..5000], &[], &mut y, &mut [], &p);
+        fx.reset();
+        fx.process(&[0.; 8192], &[], &mut y, &mut [], &p);
+        assert!(y.iter().all(|v| *v == 0.));
+    }
+
+    #[test]
+    fn last_sample_window_edit_keeps_the_playing_tail() {
+        let mut fx = PaulStretch::new(48000.);
+        let p = StretchParams { window: 1, ..Default::default() };
+        let mut y = [0.; 8192];
+        fx.process(&[0.3; 8191], &[], &mut y, &mut [], &p);
+        let tail = fx.accum_l[4096];
+        assert!(tail.abs() > 1e-5);
+        fx.process(&[0.], &[], &mut y, &mut [], &StretchParams { window: 0, ..p });
+        assert_eq!(y[0], tail);
+    }
+    #[test]
+    fn automation_has_a_fixed_budget_per_hop() {
+        let mut fx = PaulStretch::new(48000.);
+        let x = [0.2; 64];
+        let mut y = x;
+        for block in [1, 64] {
+            for window in [0, 4] {
+                let hop = WINDOW_SIZES[window] / 2;
+                for spectral in [false, true] {
+                    fx.reset();
+                    let mut p = StretchParams { window, ..Default::default() };
+                    let mut start = fx.work;
+                    let mut forwards = fx.forwards;
+                    for i in 0..4 * hop / block {
+                        let v = (i % 23) as f32 * 0.04;
+                        p.stretch = 2. + v;
+                        if spectral {
+                            p.smooth = v;
+                            p.tonal = 1. - v;
+                            p.pitch_semi = 12. * v;
+                        }
+                        fx.process(&x[..block], &[], &mut y, &mut [], &p);
+                        if (i + 1) * block % hop == 0 {
+                            // One pass, one retry from smoothing at the earliest,
+                            // then one final suffix at the boundary.
+                            let bound = if spectral { SLOTS + 2 * (SLOTS - 4) } else { SLOTS };
+                            assert!(fx.work - start <= bound, "block {block}, window {window}");
+                            assert_eq!(fx.forwards - forwards, 2);
+                            forwards = fx.forwards;
+                            start = fx.work;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tonal_edit_at_sample_one_matches_an_unprimed_first_frame() {
+        let render = |prepare: bool| {
+            let mut fx = PaulStretch::new(48000.);
+            let mut p = StretchParams { window: 0, tonal: 0., ..Default::default() };
+            let mut out = [0.; 4096];
+            fx.process(&[0.2], &[], &mut out[..1], &mut [], &p);
+            // The reference computes the first frame from the ring at the hop.
+            if !prepare { fx.discard_frame(); }
+            p.tonal = 0.5;
+            fx.process(&[0.2; 4095], &[], &mut out[1..], &mut [], &p);
+            out
+        };
+        let (actual, reference) = (render(true), render(false));
+        assert!(reference[2048..].iter().any(|x| x.abs() > 1e-6));
+        for i in 0..4096 {
+            assert_eq!(actual[i].to_bits(), reference[i].to_bits(), "sample {i}");
+        }
+    }
+
+    #[test]
+    fn split_matches_unsplit_across_wrap_and_edits() {
+        // At 8 kHz the largest window fills half the ring. At 2.5x the
+        // writer can overwrite the start of a snapshot before it is due.
+        for window in [0, 4] {
+            for automate in [false, true] {
+                let mut a = PaulStretch::new(8000.);
+                let mut b = PaulStretch::new(8000.);
+                b.eager = true;
+                let mut p = StretchParams { window, stretch: 2.5, ..Default::default() };
+                let mut rng = Xorshift::new(987);
+                let (mut x, mut y) = ([0.; 512], [0.; 512]);
+                let (mut l, mut r, mut u, mut v) = (x, x, x, x);
+                let mut pos = 0;
+                for (i, block) in [1, 32, 64, 17, 512].into_iter().cycle().enumerate() {
+                    if automate {
+                        let val = (i % 17) as f32 / 17.;
+                        p.stretch = 1. + val;
+                        match (pos / 13000) % 3 {
+                            0 => p.smooth = val,
+                            1 => p.tonal = val,
+                            _ => p.pitch_semi = val * 7.,
+                        }
+                    }
+                    for j in 0..block {
+                        x[j] = rng.next_f32();
+                        y[j] = rng.next_f32();
+                    }
+                    a.process(&x[..block], &y[..block], &mut l, &mut r, &p);
+                    b.process(&x[..block], &y[..block], &mut u, &mut v, &p);
+                    for j in 0..block {
+                        assert_eq!([l[j].to_bits(), r[j].to_bits()], [u[j].to_bits(), v[j].to_bits()],
+                            "window {window}, automated {automate}, sample {}", pos + j);
+                    }
+                    pos += block;
+                    if pos > 2 * a.cap { break; }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rewind_keeps_the_analysis_even_after_both_inverses() {
+        let mut fx = PaulStretch::new(48000.);
+        let p = StretchParams { window: 0, ..Default::default() };
+        let mut y = [0.; 3100];
+        fx.process(&[0.2; 3100], &[], &mut y, &mut [], &p);
+        assert_eq!(fx.slot, SLOTS);
+        fx.update_frame(&StretchParams { stretch: 1., ..p });
+        assert_eq!(fx.slot, SLOTS);
+        fx.update_frame(&StretchParams { pitch_semi: 3., ..p });
+        assert_eq!(fx.slot, 6);
+        let q = StretchParams { pitch_semi: 3., smooth: 0.4, ..p };
+        fx.process(&[0.; 800], &[], &mut y, &mut [], &q);
+        assert_eq!(fx.slot, 4);
+        assert_eq!(fx.edits, 2);
     }
 }

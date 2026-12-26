@@ -1,28 +1,26 @@
 # SuperDuper DSP
 
-37 free, open-source audio plugins (CLAP, VST3, AU) written in Rust. Play them
-by hand, or let an AI agent mix with them: over MCP it hears which tracks fight,
-turns the actual knobs in your DAW, and measures again
-([how](#mix-with-an-ai-agent)). Full vocal chain (de-esser + plosive + hum + de-click + Sub-Mode
-for 2-band setups), four original synths (wavetable bass, jaw-harp
-physical model, drum machine, polyphonic sampler), Mobius-style live
-looper, BS.1770 LUFS meter, linear-phase mastering EQ, dynamic
-resonance suppressor (Soothe-style), Neural Amp Modeler (loads
-community `.nam` files), custom egui GUIs with a retro phosphor-green
-theme, factory presets, sidechain ducking, automation write, MIDI CC
-/ pitch-bend, tempo sync, and CLAP state persistence across the family.
+**37 free, open-source audio plugins** for your DAW. Turn the knobs yourself, or let Claude or Codex find clashing tracks over MCP, adjust the plugins and measure again. [Browse plugins](#the-plugins)
 
-**Download, one click:** [macOS installer (.pkg)](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-macos-arm64.pkg) · [Windows installer (.exe)](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-windows-x64-Setup.exe) · [Linux (.tar.gz)](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-linux-x64.tar.gz). CLAP + VST3 everywhere, AU on macOS. Not signed yet: [if the system refuses to open it](INSTALL.md#the-system-refuses-to-open-the-installer).
+**Download**<br>
+[macOS (Apple silicon)](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-macos-arm64.pkg) · [Windows x64](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-windows-x64-Setup.exe) · [Linux x64](https://github.com/fortunto2/superduper-dsp/releases/latest/download/SuperDuperDSP-linux-x64.tar.gz)<br>
+CLAP and VST3 on all three, plus AU on Mac. [Unsigned installer help](INSTALL.md#the-system-refuses-to-open-the-installer)
 
-**Or from a terminal:**
+Put [Spectrum](effects/superduper-spectrum/README.md) on your kick and bass. Press play. Click **mix** to see both tracks.<br>
+[Connect Claude or Codex](#mix-with-an-ai-agent) and ask “Is the bass masking my kick?” · [Watch an agent mix (30 s)](https://youtu.be/EyTziTSyjjc?t=272)
+
+<p align="center"><a href="effects/superduper-spectrum/README.md"><img src="docs/screenshots/spectrum.png" width="600" alt="Spectrum in Split view with mix switched off"></a></p>
+
+The collection includes a [vocal chain](effects/superduper-vocal/README.md) with a de-esser, a BS.1770 [LUFS meter](effects/superduper-spectrum/README.md), a [resonance suppressor](effects/superduper-soothe/README.md), a jaw-harp synth and a polyphonic sampler. Built in Rust with custom egui GUIs, a retro phosphor-green theme and CLAP state persistence.
+
+**Install from a terminal**
 
 ```bash
 brew install --cask fortunto2/tap/superduper-dsp      # macOS
 curl -fsSL https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/installer/linux/install.sh | bash   # Linux
 ```
 
-[All downloads](https://github.com/fortunto2/superduper-dsp/releases/latest)
-· [Install instructions](INSTALL.md) · [Project notes](CLAUDE.md)
+[All downloads](https://github.com/fortunto2/superduper-dsp/releases/latest) · [Install instructions](INSTALL.md) · [Project notes](CLAUDE.md)
 
 ## Mix with an AI agent
 

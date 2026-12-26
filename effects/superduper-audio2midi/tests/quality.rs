@@ -46,3 +46,5 @@ sdsp_test_kit::check_note_priority!(superduper_audio2midi, SuperDuperAudio2Midi,
         Ev { t: 81.5 / 48000., key: 60, ch: 0, vel: 0 },
     ] }));
 });
+
+sdsp_test_kit::check_hand_wins!(superduper_audio2midi, SuperDuperAudio2Midi, P_CAPO);

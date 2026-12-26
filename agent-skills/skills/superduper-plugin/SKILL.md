@@ -186,7 +186,9 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
     fn value_to_text(&mut self, id, v, w) -> _ { ParamDef::write_display(PARAMS, id, v, w) }
     fn text_to_value(&mut self, id, t) -> _    { ParamDef::parse_text(PARAMS, id, t) }
     fn flush(&mut self, ev, _) {
-        superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.inner.params, ev);
+        // The audio processor's flush does the same through `flush_audio`.
+        let s = &self.shared.inner;
+        s.dirty_params.flush_main(ev, || superduper_dsp_sdk::clap_helpers::apply_param_events(&s.params, ev));
     }
 }
 
@@ -220,7 +222,7 @@ clack_export_entry!(SinglePluginEntry<...>);
 - `ParamDef` — declare once, plug into the CLAP param-info trait.
 - `apply_param_events` — copies `ParamValueEvent` into atomics.
   **`pv.param_id()` returns `Option<ClapId>`** — destructure or you silently drop events.
-- `emit_param_edits` — GUI edits back to the host, in order. Validate first, then store parameters inside `dirty_params.restore(|| ...)` before rescan. Call `close()` on hide and destroy, `restart()` on start_processing and `flushed(input)` on both host flush paths.
+- `emit_param_edits` — GUI edits back to the host, in order. Validate first, then store parameters inside `dirty_params.restore(|| ...)` before rescan. Call `close()` on hide and destroy, `restart()` on start_processing, and wrap both host flush paths in `flush_main` / `flush_audio`.
   The GUI raises the flags in that order too (`ui_kit::Ctl` does); a value outside its range is not sent.
 - `save_simple_state` / `load_simple_state` — JSON-versioned state for CLAP `state` ext.
 - `split_io` / `output_slice` — normalise InputOutput / InPlace / OutputOnly buffers. **Synth plugins must use `output_slice`** — `split_io` returns `None` for OutputOnly and produces silence.

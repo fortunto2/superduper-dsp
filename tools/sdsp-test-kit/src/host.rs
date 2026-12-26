@@ -541,7 +541,7 @@ pub fn hand_wins<Probe: clack_plugin::prelude::DefaultPluginFactory + 'static>(i
     let mut proc = stopped.start_processing().unwrap();
     let (mut ins, mut outs) = (AudioPorts::with_capacity(2, 1), AudioPorts::with_capacity(2, 1));
     // What the host hears in one block of 64 frames, and what the control stands at after it.
-    let mut block = || {
+    let mut block = |proc: &mut StartedPluginAudioProcessor<KitHost>| {
         let mut ev = EventBuffer::new();
         ev.push(&ParamValueEvent::new(0, ClapId::new(param as u32), Pckn::match_all(), LANE as f64, Cookie::empty()));
         let (mut samples, mut chans) = ([[0f32; 64]; 2], [[0f32; 64]; 2]);
@@ -562,26 +562,31 @@ pub fn hand_wins<Probe: clack_plugin::prelude::DefaultPluginFactory + 'static>(i
         with(&|_, params| at.set(params[param].load(Ordering::Relaxed)));
         (heard, at.get())
     };
-    assert_eq!(block(), (vec![], LANE), "without an edit the host is heard");
+    assert_eq!(block(&mut proc), (vec![], LANE), "without an edit the host is heard");
     let pressed = Instant::now();
     with(&|edits, params| edits.set(params, param, HAND));
-    assert_eq!(block(), (vec!["begin".to_string()], HAND), "the hand first");
+    assert_eq!(block(&mut proc), (vec!["begin".to_string()], HAND), "the hand first");
     let mut calls = 0;
     loop {
         // An agent or a wheel goes on: the same gesture, and nothing piles up behind it.
         with(&|edits, params| edits.set(params, param, HAND));
-        let (heard, at) = block();
+        let (heard, at) = block(&mut proc);
         assert_eq!(at, HAND, "call {calls} played the lane's old value");
         calls += 1;
         if !heard.is_empty() { assert_eq!(heard, [HAND.to_string()]); break; }
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(calls >= 2 && pressed.elapsed() >= Duration::from_millis(50), "the value left after {calls} calls");
-    assert_eq!(block(), (vec![], LANE), "the host has our value: its word counts again");
+    assert_eq!(block(&mut proc), (vec![], LANE), "the host has our value: its word counts again");
     let moved = Instant::now();
-    while block().0.is_empty() { std::thread::sleep(Duration::from_millis(5)); }
+    while block(&mut proc).0.is_empty() { std::thread::sleep(Duration::from_millis(5)); }
     assert!(moved.elapsed() >= Duration::from_millis(150), "the hand left at once");
-    assert!(block().0.is_empty());
+    assert!(block(&mut proc).0.is_empty());
+    // A renderer recalls a preset between two passes and sends its own settings with the first block.
+    let stopped = proc.stop_processing();
+    with(&|edits, params| edits.set(params, param, HAND));
+    let mut proc = stopped.start_processing().unwrap();
+    assert_eq!(block(&mut proc), (vec![], LANE), "the first block after a start is newer than the edit");
     plugin.deactivate(proc.stop_processing());
 }
 

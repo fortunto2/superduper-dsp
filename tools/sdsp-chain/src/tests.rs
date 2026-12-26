@@ -406,6 +406,15 @@ fn wave_preset_changes_only_after_step() {
     assert!((saw - reese).abs() > saw * 0.2, "{saw} -> {reese}");
 }
 
+/// The recall is an edit of every control; the curve that comes with the next block is newer.
+#[test]
+fn a_curve_goes_on_after_a_preset_step() {
+    let quiet = wave_render(&wave_motion("automate={Preset=[[0,1],[0.999,1],[1,9]], Output=[[0,-30],[2,-30]]}"));
+    let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+    let (before, after) = (rms(&quiet.l[24_000..48_000]), rms(&quiet.l[72_000..]));
+    assert!(before > 0. && after < 4. * before, "{before} -> {after}: Output at -30 dB went with the preset");
+}
+
 fn wave_render(motion: &InstrumentMotion) -> Audio {
     let note = NoteEv { on: 0, off: 96_000, key: 45, vel: 0.8 };
     inst_wave(&vec![], &vec![], motion, &[note], 96_000, SR).unwrap()

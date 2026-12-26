@@ -550,7 +550,10 @@ in their display name. Released for macOS arm64 + Windows x64 via CI.
   The host gets Begin first, the value 50 ms and two calls later, End 200 ms after the last value
   (`gestures.rs`, `Timing`). Sent in one block, REAPER 7.80 in Touch lost 25 to 55 % of single edits:
   it still sent the lane's old value and then recorded that one. Until our value is sent, host
-  values for the same control are ignored. A new instrument adds `sdsp_test_kit::check_hand_wins!`.
+  values for the same control are ignored. The first block after `restart()`, or after half a second
+  without one, is the exception: there the host's value wins and the edit from before is dropped (an
+  offline render sends its settings right after a recall). A plugin that does not go through
+  `begin_events` runs `sdsp_test_kit::check_hand_wins!`; `rt_safety.rs` asks for it.
   Custom loaders validate first, then store within `dirty_params.restore(|| ...)` before rescan.
 - **CLAP state extension** — params + bypass round-trip through
   `Save FX chain preset…` and project save. Wave/Kubyz additionally
@@ -976,7 +979,7 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
     }
     fn value_to_text(&mut self, id, value, w) -> _ { ParamDef::write_display(PARAMS, id, value, w) }
     fn text_to_value(&mut self, id, text) -> _ { ParamDef::parse_text(PARAMS, id, text) }
-    fn flush(&mut self, ev, _) { superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev); }
+    fn flush(&mut self, ev, _) { let s = &self.shared; s.dirty_params.flush_main(ev, || superduper_dsp_sdk::clap_helpers::apply_param_events(&s.params, ev)); }
 }
 
 impl DefaultPluginFactory for ... {

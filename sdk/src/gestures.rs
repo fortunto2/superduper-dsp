@@ -8,19 +8,27 @@ use clack_plugin::events::event_types::{ParamGestureBeginEvent, ParamGestureEndE
 use clack_plugin::events::io::{InputEvents, OutputEvents};
 use parking_lot::{Mutex, MutexGuard};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 /// How a gesture is spread over time, as a real hand spreads it.
 ///
-/// A host in Touch or Latch notices the hand a block or two after Begin. Until then it still sends the
-/// lane's old value, and a value of ours sent before that is lost: REAPER 7.80 held the old one for the
-/// whole gesture in 25 to 55 % of single edits (2026-12-26). Hence `lead`, on the clock and in calls
-/// for hosts with long blocks. `hold` keeps the hand on the control after its last move, so wheel
+/// REAPER 7.80 in Touch noticed the hand 10 to 25 ms after Begin (2026-12-26). Until then it still sent
+/// the lane's old value, and when ours had left before that, it held the old one for the whole gesture:
+/// 25 to 55 % of single edits. Hence `lead`, on the clock and in calls for long blocks. `hold` keeps the hand on the control after its last move, so wheel
 /// steps, key repeats and an agent's quick edits are one gesture and not a queue of them.
 struct Timing { lead: Duration, calls: u32, hold: Duration }
 
 const TIMING: Timing = Timing { lead: Duration::from_millis(50), calls: 2, hold: Duration::from_millis(200) };
+
+/// No block for this long: the sound stopped. The longest usual block, 16384 at 44.1 kHz, is 372 ms.
+const ASLEEP: Duration = Duration::from_millis(500);
+
+/// What of a control the host has not heard yet, for `apply_host_value`.
+const NOTHING: u8 = 0;
+const EDIT: u8 = 1;
+/// The hand is still on it.
+const DRAG: u8 = 2;
 
 #[derive(Clone, Copy)]
 enum Event { Begin, Value(f64), Follow(f64), End }
@@ -108,8 +116,11 @@ impl History {
 pub struct Edits {
     queue: Mutex<History>,
     flushed: Vec<AtomicBool>,
-    /// An edit of this control is not sent yet: see [`apply_host_values`].
-    waiting: Vec<AtomicBool>,
+    /// `NOTHING`, `EDIT` or `DRAG` per control: see [`apply_host_value`].
+    waiting: Vec<AtomicU8>,
+    born: Instant,
+    /// The last block, in nanoseconds since `born`; 0 until the first one after a (re)start.
+    called: AtomicU64,
     invalid: AtomicBool,
     restart: AtomicBool,
 }
@@ -126,7 +137,9 @@ impl Edits {
                 params, events: VecDeque::with_capacity(5 * n + 516), latest: Vec::with_capacity(n),
             }),
             flushed: (0..n).map(|_| AtomicBool::new(false)).collect(),
-            waiting: (0..n).map(|_| AtomicBool::new(false)).collect(),
+            waiting: (0..n).map(|_| AtomicU8::new(NOTHING)).collect(),
+            born: Instant::now(),
+            called: AtomicU64::new(0),
             invalid: AtomicBool::new(false),
             restart: AtomicBool::new(false),
         }
@@ -166,11 +179,20 @@ impl Edits {
             if let Event::Value(_) = event { q.params[i].seen = true; }
         }
         for (p, waiting) in q.params.iter_mut().zip(&self.waiting) {
-            waiting.store(std::mem::take(&mut p.seen), Ordering::Release);
+            let state = if !std::mem::take(&mut p.seen) { NOTHING } else if p.drag { DRAG } else { EDIT };
+            waiting.store(state, Ordering::Release);
         }
     }
 
-    pub fn restart(&self) { self.restart.store(true, Ordering::Release); }
+    pub fn restart(&self) {
+        self.restart.store(true, Ordering::Release);
+        self.called.store(0, Ordering::Release);
+    }
+
+    fn asleep(&self) -> bool {
+        let last = self.called.load(Ordering::Acquire);
+        last == 0 || self.born.elapsed().saturating_sub(Duration::from_nanos(last)) > ASLEEP
+    }
 
     fn acquire(&self) -> Option<MutexGuard<'_, History>> {
         let mut q = self.queue.try_lock()?;
@@ -223,6 +245,7 @@ impl Edits {
     pub fn end(&self, i: usize) {
         let mut q = self.writer();
         q.end(i);
+        self.settle(&mut q);
         q.trim();
     }
 
@@ -234,6 +257,7 @@ impl Edits {
         q.generation = q.generation.wrapping_add(1);
         let n = q.params.len();
         for i in 0..n { q.end(i); }
+        self.settle(&mut q);
         q.trim();
     }
 
@@ -251,7 +275,7 @@ impl Edits {
         if !q.params[i].drag { return; }
         match q.params[i].host_value(v) {
             Some(v) => {
-                self.waiting[i].store(true, Ordering::Release);
+                self.waiting[i].store(DRAG, Ordering::Release);
                 q.events.push_back((i, Event::Value(v)));
             }
             None => { q.forget(i); self.settle(&mut q); }
@@ -268,7 +292,7 @@ impl Edits {
         q.forget(i);
         if let Some(v) = q.params[i].host_value(v) {
             if !std::mem::take(&mut q.params[i].drag) { q.open(i); }
-            self.waiting[i].store(true, Ordering::Release);
+            self.waiting[i].store(EDIT, Ordering::Release);
             q.events.push_back((i, Event::Value(v)));
             q.events.push_back((i, Event::End));
         } else {
@@ -322,8 +346,7 @@ impl Param {
     }
 }
 
-/// The host's values for this block, before `emit_param_edits`. Not for a control whose edit still
-/// waits to be sent: what the host says of it now is the value from before the hand.
+/// The host's values for this block, before `emit_param_edits`.
 pub fn apply_host_values(edits: &Edits, params: &[AtomicF32], input: &InputEvents) {
     for event in input {
         if let Some(value) = event.as_event::<ParamValueEvent>() { apply_host_value(edits, params, value); }
@@ -331,11 +354,22 @@ pub fn apply_host_values(edits: &Edits, params: &[AtomicF32], input: &InputEvent
 }
 
 /// One of them, for instruments that take each event at its own sample.
+///
+/// While an edit of the control waits to be sent, the host still speaks of the time before the hand,
+/// and is not heard. The other way round when the sound starts: what the host sends with the first
+/// block is newer than an edit from before it (an offline render after a recall), and the edit goes.
 pub fn apply_host_value(edits: &Edits, params: &[AtomicF32], value: &ParamValueEvent) {
     let Some(i) = value.param_id().map(|id| id.get() as usize) else { return };
-    if let (Some(slot), false) = (params.get(i), edits.waiting.get(i).is_some_and(|w| w.load(Ordering::Acquire))) {
-        slot.store(value.value() as f32, Ordering::Relaxed);
+    let Some(slot) = params.get(i) else { return };
+    match edits.waiting.get(i).map_or(NOTHING, |w| w.load(Ordering::Acquire)) {
+        NOTHING => {}
+        EDIT if edits.asleep() => {
+            edits.flushed[i].store(true, Ordering::Release);
+            edits.invalid.store(true, Ordering::Release);
+        }
+        _ => return,
     }
+    slot.store(value.value() as f32, Ordering::Relaxed);
 }
 
 pub fn emit_param_edits(edits: &Edits, output: &mut OutputEvents) {
@@ -351,6 +385,7 @@ pub fn emit_after_notes(edits: &Edits, output: &mut OutputEvents, frames: usize)
 /// A failed push leaves the exact event and all successors queued. An event that is early (see
 /// [`Timing`]) waits, and so does what follows it for the same control; the others go on.
 fn emit_param_edits_at(edits: &Edits, output: &mut OutputEvents, time: u32) {
+    edits.called.store((edits.born.elapsed().as_nanos() as u64).max(1), Ordering::Release);
     let Some(mut q) = edits.acquire() else { return };
     if q.events.is_empty() { return; }
     let now = Instant::now();
@@ -431,9 +466,11 @@ mod tests {
         (q, p)
     }
 
-    /// With the timing a host gets.
+    /// With the timing a host gets, and the sound running.
     fn live() -> (Edits, [AtomicF32; 2]) {
-        (Edits::new(PARAMS), [AtomicF32::new(0.5), AtomicF32::new(0.0)])
+        let q = Edits::new(PARAMS);
+        drain(&q, 9);
+        (q, [AtomicF32::new(0.5), AtomicF32::new(0.0)])
     }
 
     fn from_host(q: &Edits, p: &[AtomicF32], i: u32, v: f64) {
@@ -463,6 +500,58 @@ mod tests {
         assert_eq!(drain(&q, 9), ["end 0"], "the drag goes on");
         q.end(1);
         assert_eq!(drain(&q, 9), ["end 1"]);
+    }
+
+    #[test]
+    fn a_drag_holds_the_lane_off_at_every_step() {
+        let (q, p) = live();
+        q.begin(0);
+        q.drag_to(&p, 0, 0.25);
+        drain(&q, 9);
+        std::thread::sleep(LEAD);
+        drain(&q, 9);
+        assert_eq!(drain(&q, 9), ["0 = 0.25"], "the first value is out, the hand is still on");
+        q.drag_to(&p, 0, 0.75);
+        from_host(&q, &p, 0, 0.25);
+        assert_eq!(p[0].load(Ordering::Relaxed), 0.75, "a move the host has not heard");
+        assert_eq!(drain(&q, 9), ["0 = 0.75"]);
+    }
+
+    #[test]
+    fn when_the_sound_starts_the_host_is_newer_than_an_edit_from_before() {
+        for (heard, by_clock) in [(false, false), (true, false), (false, true)] {
+            let (mut q, p) = live();
+            q.set(&p, 0, 0.25);
+            q.set(&p, 1, 3.);
+            if heard { assert_eq!(drain(&q, 9), ["begin 0", "begin 1"]); }
+            if by_clock {
+                // A host that stops calling without a word: the last block is long ago.
+                q.born -= 2 * ASLEEP;
+            } else {
+                q.restart();
+            }
+            from_host(&q, &p, 0, 1.);
+            assert_eq!([&p[0], &p[1]].map(|p| p.load(Ordering::Relaxed)), [1., 3.]);
+            assert_eq!(drain(&q, 9), [if heard { "end 0" } else { "begin 1" }], "that edit goes, the other stays");
+            from_host(&q, &p, 1, 1.);
+            assert_eq!(p[1].load(Ordering::Relaxed), 3., "the sound runs: the lane waits again");
+        }
+    }
+
+    #[test]
+    fn a_hand_on_the_control_when_the_sound_starts_keeps_it() {
+        let (q, p) = live();
+        q.begin(0);
+        q.drag_to(&p, 0, 0.25);
+        q.restart();
+        from_host(&q, &p, 0, 1.);
+        assert_eq!(p[0].load(Ordering::Relaxed), 0.25);
+        q.drag_to(&p, 0, 0.75);
+        assert_eq!(p[0].load(Ordering::Relaxed), 0.75, "the drag is alive");
+        q.end(0);
+        q.restart();
+        from_host(&q, &p, 0, 1.);
+        assert_eq!(p[0].load(Ordering::Relaxed), 1., "let go before the start: an edit like any other");
     }
 
     #[test]

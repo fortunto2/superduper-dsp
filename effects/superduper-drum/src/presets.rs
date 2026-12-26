@@ -27,7 +27,7 @@ pub static PRESETS: &[Preset] = &[
         (v(0, 1), 0.55), (v(0, 0), -2.0),
         (v(1, 1), 0.22), (v(1, 2), 0.85),
         (v(2, 1), 0.06), (v(2, 2), 0.5),
-        (P_DRIVE, 0.3), (P_MASTER, -2.0),
+        (P_DRIVE, 0.3), (P_MASTER, -4.5),
     ]),
 
     // 808 Hip-Hop — long sub kick, clap-heavy, drive on bus.
@@ -54,7 +54,7 @@ pub static PRESETS: &[Preset] = &[
         (v(1, 0), -1.0), (v(1, 1), 0.18), (v(1, 2), 0.9),
         (v(2, 1), 0.05),
         (v(3, 1), 0.3),
-        (P_DRIVE, 0.2), (P_MASTER, -2.0),
+        (P_DRIVE, 0.2), (P_MASTER, -4.0),
     ]),
 
     // Boards of Canada — slow lo-fi shuffle, broken drive.
@@ -63,7 +63,7 @@ pub static PRESETS: &[Preset] = &[
         (v(1, 1), 0.3), (v(1, 2), 0.55),
         (v(2, 1), 0.12),
         (v(3, 1), 0.6),
-        (P_DRIVE, 0.55), (P_MASTER, -4.0),
+        (P_DRIVE, 0.55), (P_MASTER, -4.5),
     ]),
 ];
 

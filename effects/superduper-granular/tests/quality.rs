@@ -24,10 +24,11 @@ fn quality_snapshot() {
     // ignore it.
     let mut s = Suite::new("granular", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/quality.snap"))
         .default_tolerance(1.0);
-    let frames = 1 << 15;
+    let frames = 1 << 18; // Allow the default grain position to fill.
 
     let tone = probes::tone(SR as f32, 1000.0, 0.5, frames);
     let (out, _) = render_effect::<Target>(SR, &tone, &tone);
+    assert!(probes::peak(&out) > 1e-5, "silent out probe");
     s.record("tone_gain_db", probes::gain_db(&tone, &out));
     s.record("tone_peak_db", db(probes::peak(&out)));
     s.record("tone_thd_db", probes::thd_at(&out, 1000.0, SR as f32));
@@ -37,16 +38,18 @@ fn quality_snapshot() {
 
     let noise = probes::noise(frames, 0.3);
     let (nout, _) = render_effect::<Target>(SR, &noise, &noise);
+    assert!(probes::peak(&nout) > 1e-5, "silent nout probe");
     s.record("noise_gain_db", probes::gain_db(&noise, &nout));
     s.record("noise_max_step", probes::max_step(&nout));
     for (band, level) in probes::band_shape(&nout, SR as f32) {
         s.record(format!("noise_band_{band}"), level);
     }
 
-    // An impulse shows the tail: reverbs, delays and filters all differ here,
-    // and a dead tail is the classic "plugin silently stopped working".
-    let imp = probes::impulse(frames);
+    // Probe a train of impulses. A single hit can fall between grains.
+    let mut imp = vec![0.;frames];
+    for v in imp[48000..96000].iter_mut().step_by(480) { *v = 1.; }
     let (iout, _) = render_effect::<Target>(SR, &imp, &imp);
+    assert!(probes::peak(&iout) > 1e-5, "silent iout probe");
     s.record("impulse_rms_db", db(probes::rms(&iout)));
     s.record("impulse_peak_db", db(probes::peak(&iout)));
 

@@ -138,7 +138,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Reese Bass",
         frame_a: reese,
         frame_b: saw,
-        overrides: &[(P_UNISON, 5.0), (P_DETUNE, 18.0), (P_WT_POS, 0.3)],
+        overrides: &[(P_UNISON, 5.0), (P_DETUNE, 18.0), (P_WT_POS, 0.3), (crate::P_OUTPUT, 1.0)],
     },
     Preset {
         name: "FM Growl",
@@ -156,7 +156,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Fat Saw Lead",
         frame_a: fat_saw,
         frame_b: saw,
-        overrides: &[(P_UNISON, 5.0), (P_DETUNE, 24.0)],
+        overrides: &[(P_UNISON, 5.0), (P_DETUNE, 24.0), (crate::P_OUTPUT, 2.0)],
     },
     Preset {
         name: "Formant",
@@ -176,6 +176,7 @@ pub const PRESETS: &[Preset] = &[
             (P_SUB, 0.0), (P_CUTOFF, 1800.0), (P_RESONANCE, 0.35),
             (P_DRIVE, 0.25), (P_NOISE, 0.12),
             (P_ATTACK, 0.5), (P_SUSTAIN, 0.9), (P_RELEASE, 0.6),
+        (crate::P_OUTPUT, 0.0),
         ],
     },
 ];

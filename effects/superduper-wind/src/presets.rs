@@ -82,6 +82,7 @@ pub static PRESETS: &[Preset] = &[
         (P_COLOR, 0.3),
         (P_HOWL, 0.45),
         (P_GUST, 0.7),
+        (P_OUTPUT, -6.5),
     ]),
 
     // Wind (Howl) — the procedural Farnell howling-wind engine dominant:
@@ -103,7 +104,7 @@ pub static PRESETS: &[Preset] = &[
         (P_HOWL, 0.95),
         (P_GUST, 0.65),
         (P_WHISTLE, 0.6),
-        (P_OUTPUT, -3.0),
+        (P_OUTPUT, -10.0),
     ]),
 
     // Air Enhancer — Overlay mode: layers a howling wind-bed on top of
@@ -118,6 +119,7 @@ pub static PRESETS: &[Preset] = &[
         (P_HOWL, 0.55),
         (P_GUST, 0.6),
         (P_FORMANT, 2.0),
+        (P_OUTPUT, 0.0),
     ]),
 
     // Howling Gale — the Aeolian-tone whistle showcase: max Howl + Whistle
@@ -139,7 +141,7 @@ pub static PRESETS: &[Preset] = &[
         (P_HOWL, 1.0),
         (P_GUST, 0.8),
         (P_WHISTLE, 0.9),
-        (P_OUTPUT, -4.0),
+        (P_OUTPUT, -11.0),
     ]),
 ];
 

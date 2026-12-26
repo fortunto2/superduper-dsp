@@ -88,7 +88,7 @@ pub static PRESETS: &[Preset] = &[
         (P_MODULATION, 6.0),
         (P_DRIVE, 0.3),
         (P_WIDTH, 6.0),
-        (P_OUTPUT, -10.0),
+        (P_OUTPUT, -16.0),
     ]),
 ];
 

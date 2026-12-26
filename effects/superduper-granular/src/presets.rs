@@ -33,6 +33,7 @@ pub static PRESETS: &[Preset] = &[
         (P_SPRAY, 0.3),
         (P_SPREAD, 0.6),
         (P_MIX, 0.7),
+        (P_OUTPUT, 7.9),
     ]),
 
     // Octave-up sparkle layered under the dry signal.
@@ -43,6 +44,7 @@ pub static PRESETS: &[Preset] = &[
         (P_SPRAY, 0.35),
         (P_SPREAD, 0.9),
         (P_MIX, 0.45),
+        (P_OUTPUT, 4.7),
     ]),
 
     // Octave-down drone — long grains, slow, sits under everything.
@@ -52,6 +54,7 @@ pub static PRESETS: &[Preset] = &[
         (P_SIZE, 320.0),
         (P_SPRAY, 0.4),
         (P_MIX, 0.6),
+        (P_OUTPUT, 7.0),
     ]),
 
     // Pointillist: percussive windows, sparse, wide, pitch-scattered.
@@ -62,6 +65,7 @@ pub static PRESETS: &[Preset] = &[
         (P_JITTER, 5.0),
         (P_SPRAY, 0.5),
         (P_SPREAD, 1.0),
+        (P_OUTPUT, 4.7),
     ]),
 
     // Rhythmic stutter locked to the grid — grains fire on 1/16 notes, read from
@@ -74,6 +78,7 @@ pub static PRESETS: &[Preset] = &[
         (P_POSITION, 0.02),
         (P_SHAPE, SHAPE_TUKEY as f32),
         (P_SPREAD, 0.25),
+        (P_OUTPUT, 5.8),
     ]),
 
     // Everything backwards — the classic reverse-verb-ish wash.
@@ -84,6 +89,7 @@ pub static PRESETS: &[Preset] = &[
         (P_SPRAY, 0.5),
         (P_SPREAD, 0.7),
         (P_MIX, 0.65),
+        (P_OUTPUT, 7.5),
     ]),
 
     // Dense + feedback: grains granulating grains until the source dissolves.
@@ -93,6 +99,7 @@ pub static PRESETS: &[Preset] = &[
         (P_SPRAY, 0.75),
         (P_FEEDBACK, 0.55),
         (P_SPREAD, 0.8),
+        (P_OUTPUT, 8.6),
     ]),
 
     // Maximum self-feeding texture — slow bloom out of whatever you play.
@@ -103,7 +110,7 @@ pub static PRESETS: &[Preset] = &[
         (P_JITTER, 3.0),
         (P_FEEDBACK, 0.8),
         (P_SPREAD, 1.0),
-        (P_OUTPUT, -3.0),
+        (P_OUTPUT, 7.9),
     ]),
 ];
 

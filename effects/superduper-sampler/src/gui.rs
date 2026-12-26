@@ -250,12 +250,16 @@ fn draw_sample_controls(ui: &mut egui::Ui, state: &mut GuiState) {
         // Reserve space after the label for both arrows and Play.
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("Sample:").color(core_gui::GREEN_BRIGHT).monospace());
-            let selected_label = if current_idx >= 0 && (current_idx as usize) < entries.len() {
+            let missing = state.shared.missing.lock();
+            let selected_label = if let Some((_, path)) = missing.as_ref() {
+                format!("Missing: {}", path.display())
+            } else if current_idx >= 0 && (current_idx as usize) < entries.len() {
                 let e = &entries[current_idx as usize];
                 format!("{} / {}", e.0, e.1)
             } else {
                 "(pick one)".into()
             };
+            drop(missing);
             let sample_combo_w = (ui.available_size_before_wrap().x - 160.0).max(160.0);
             egui::ComboBox::from_id_salt("sampler_sample_combo")
                 .width(sample_combo_w).truncate()
@@ -272,7 +276,7 @@ fn draw_sample_controls(ui: &mut egui::Ui, state: &mut GuiState) {
                         };
                         if ui.selectable_label(current_idx as usize == i, label).clicked() {
                             match pick_sample(&state.shared, i) {
-                                Ok(name) => state.status = format!("Loaded: {}", name),
+                                Ok(name) => state.status = format!("Requested: {}", name),
                                 Err(e) => state.status = format!("Load failed: {}", e),
                             }
                         }
@@ -288,12 +292,8 @@ fn draw_sample_controls(ui: &mut egui::Ui, state: &mut GuiState) {
                     .collect();
                 drop(lib);
                 if allowed.is_empty() { return; }
-                let cur = state.shared.current_index.load(Ordering::Relaxed);
-                let pos = allowed.iter().position(|&i| i as i32 == cur).unwrap_or(0);
-                let new_pos = ((pos as i32 + delta).rem_euclid(allowed.len() as i32)) as usize;
-                let new_idx = allowed[new_pos];
-                match pick_sample(&state.shared, new_idx) {
-                    Ok(name) => state.status = format!("Loaded: {}", name),
+                match crate::step_sample(&state.shared, &allowed, delta) {
+                    Ok(name) => state.status = format!("Requested: {}", name),
                     Err(e) => state.status = format!("Load failed: {}", e),
                 }
             };

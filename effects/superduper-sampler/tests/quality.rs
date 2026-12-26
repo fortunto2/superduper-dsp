@@ -9,6 +9,11 @@
 use sdsp_test_kit::probes::{self, db};
 use sdsp_test_kit::{render_instrument, PluginUnderTest, Suite};
 
+mod common;
+
+// These renders share the process-wide library root.
+static LIBRARY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct Target;
 impl PluginUnderTest for Target {
     type Plugin = superduper_sampler::SuperDuperSampler;
@@ -25,6 +30,7 @@ const SR: f64 = 48_000.0;
 
 #[test]
 fn quality_snapshot() {
+    let _serial = LIBRARY.lock().unwrap_or_else(|e| e.into_inner());
     // Empty library: activate() now decodes the Sample param's file before
     // audio starts, so with a real HOME the snapshot would depend on what is in
     // ~/Music on the machine running it. (It used to pass because the load
@@ -32,6 +38,7 @@ fn quality_snapshot() {
     let home = std::env::temp_dir().join(format!("sdsp-sampler-quality-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&home);
     std::env::set_var("HOME", &home);
+    std::env::set_var("USERPROFILE", &home);
     let mut s = Suite::new("sampler", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/quality.snap"))
         .default_tolerance(1.5);
 
@@ -44,7 +51,14 @@ fn quality_snapshot() {
             s.record(format!("note{key}_band_{band}"), level);
         }
     }
+    // Keep the empty-library snapshot above. Give the transport checks a
+    // sustained sample, so a stuck voice cannot pass as an empty instrument.
+    let pack = home.join("Music/SuperDuper Samples");
+    std::fs::create_dir_all(&pack).unwrap();
+    let tone = pack.join("tone.wav");
+    common::write_tone_wav(&tone, 261.63, 4., SR as u32);
     sdsp_test_kit::params::record_table(&mut s, superduper_sampler::PARAMS);
+    std::fs::remove_file(tone).unwrap();
     s.finish();
 }
 
@@ -61,6 +75,7 @@ static ALLOC: sdsp_test_kit::alloc::CountingAllocator = sdsp_test_kit::alloc::Co
 
 #[test]
 fn process_does_not_allocate() {
+    let _serial = LIBRARY.lock().unwrap_or_else(|e| e.into_inner());
     // Note-on, sustain, note-off — voice allocation and stealing are where an
     // instrument is most likely to reach for the heap.
     sdsp_test_kit::alloc::reset();

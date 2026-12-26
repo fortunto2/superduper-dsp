@@ -17,6 +17,8 @@ For SFZ packs with velocity layers, use [Piano](../superduper-piano/README.md).
 
 ## Sample folders
 
+If a sample change and a note arrive in the same block, the previous sample plays until the new file is ready.
+
 Drop WAV files / packs into one of these (recursive scan, max depth 4):
 
 - `~/Music/SuperDuper Samples/`

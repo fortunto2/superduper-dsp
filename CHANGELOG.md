@@ -101,6 +101,30 @@ chords at velocity 127. Other inputs can peak higher.
 - Compressor and Limiter show reductions past the end of the bar. The
   reading decays from the transient at the same rate at different host
   block sizes. Limiter counts one channel for mono loudness.
+- Bypass switches fade between the effect and the dry signal over 48 samples
+  (1 ms at 48 kHz) in both directions. Before, 30 plugins could click with
+  raised gain. Plugins with latency fade against the input delayed by the
+  same amount. **Changes the sound of existing mixes**
+- Seek, stop and render start clear old sound in 20 plugins that went on
+  playing: Granular for 1.2 s, Tune with a peak of +2.1 dBFS, instruments
+  with a held note. Finished loops, frozen takes, Looper tracks and the
+  player's controller settings in Piano stay.
+  **Changes the sound of existing mixes**
+- A bypassed instrument other than Ambient goes on playing silently, so
+  notes are in place on return. With four held notes one core spends 0.19 %
+  on a bypassed Piano (0.03 % before) and 1.71 % on Wave (0.01 % before).
+- NAM: an old session opened over another amp gets the library model it was
+  saved with. **Changes the sound of existing mixes**
+- Mash keeps the last partial block and lines up stages by their reported
+  delay. **Changes the sound of existing mixes**
+- Sampler never replaces a missing file with a neighbour: the slot is marked
+  missing and the old sound stays until the next pick or project load. Next
+  pressed twice while a file decodes moves two files on.
+- LinEQ no longer allocates on the audio thread while its controls move.
+- `sdsp-chain check` prints the true peak in dBTP beside the sample peak. With
+  `--json` it returns the reference comparison and the bars as well.
+- `sdsp-chain` publishes track names, so `bus_list` shows them during a render.
+- Soundtrack finds `sdsp-chain` on Windows when HOME is not set.
 
 ## 0.21.3 (2026-12-26)
 

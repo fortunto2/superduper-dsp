@@ -150,6 +150,8 @@ impl GranularCloud {
         }
         self.to_spawn = 0.0;
         self.fb_l = 0.0;
+        self.dc_l = Default::default();
+        self.dc_r = Default::default();
         self.fb_r = 0.0;
         self.live_grains = 0;
         self.captured = 0;
@@ -253,6 +255,13 @@ impl GranularCloud {
         };
     }
 
+    /// Until a whole grain and at least 50 ms are in the ring, Freeze
+    /// still records live input. Reset and playback must agree on this.
+    pub fn holds_loop(&self, freeze: bool, size_ms: f32) -> bool {
+        let grain_samples = size_ms.clamp(1.0, 2000.0) * 0.001 * self.sr;
+        freeze && self.captured as f32 >= grain_samples.max(self.sr * 0.05)
+    }
+
     /// Process one block. `write_r` may be empty for a mono track.
     pub fn process(
         &mut self,
@@ -272,11 +281,7 @@ impl GranularCloud {
             return;
         }
 
-        // Freezing an empty ring would grind silence forever — which is what a
-        // fresh instance recalling the "Freeze Pad" preset used to do. Until at
-        // least one grain's worth of audio exists, Freeze is a no-op.
-        let grain_samples = p.size_ms.clamp(1.0, 2000.0) * 0.001 * self.sr;
-        let freeze = p.freeze && self.captured as f32 >= grain_samples.max(self.sr * 0.05);
+        let freeze = self.holds_loop(p.freeze, p.size_ms);
 
         let density = p.density.clamp(0.05, 400.0);
         let interval = self.sr / density;

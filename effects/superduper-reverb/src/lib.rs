@@ -210,9 +210,6 @@ pub struct PluginAudioProcessor<'a> {
     // `activate` so the audio thread never touches the allocator.
     sc: SidechainSnapshot,
     sample_rate: f32,
-    /// Bypass state of the previous block — the un-bypass edge clears the
-    /// tank so a tail frozen while bypassed does not resume.
-    was_bypassed: bool,
 }
 
 impl PluginAudioProcessor<'_> {
@@ -460,12 +457,12 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             key: key::KeyEnvelope::default(),
             sc: SidechainSnapshot::new(max_frames),
             sample_rate: audio_config.sample_rate as f32,
-            was_bypassed: false,
         })
     }
 
     /// Host reset (stop, relocate, render start): no tail from before.
     fn reset(&mut self) {
+        self.shared.scope.reset_fade();
         self.clear_state();
     }
 
@@ -481,10 +478,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
         // Hosts deliver tempo in process.transport, not as events.
         if let Some(t) = process.transport { store_host_tempo(shared, t); }
-        let bypassed = shared.bypass.load(Ordering::Relaxed);
-        if self.was_bypassed && !bypassed { self.clear_state(); }
-        self.was_bypassed = bypassed;
-
         let size_target = shared.params[P_SIZE].load(Ordering::Relaxed);
         let freeze_on = shared.params[P_FREEZE].load(Ordering::Relaxed) >= 0.5;
         // Freeze raises decay to its cap (effectively infinite tail) and
@@ -523,7 +516,9 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
         // ---- Step 2: process main port (index 0). Key signal is sidechain
         // if it carries audio, otherwise the dry input itself.
+        let resume = shared.scope.was_dry();
         superduper_synth_core::effect::run_main_port(&**shared, &mut audio, |l_read, l_write, r| {
+            if resume { self.clear_state(); }
             let sc_slice = if sc_present {
                 Some((&self.sc.l[..n_frames], &self.sc.r[..n_frames]))
             } else {

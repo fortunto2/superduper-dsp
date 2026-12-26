@@ -319,12 +319,13 @@ impl SharedParamsInner {
         self.bypass.store(state.base.bypass, Ordering::Relaxed);
         self.active_preset.store(state.base.active_preset, Ordering::Relaxed);
         *self.scope.key_track.lock() = state.base.key_track;
-        self.use_library.store(state.model_path.is_legacy(), Ordering::Relaxed);
+        let legacy = state.model_path.is_legacy();
+        let was_open = self.use_library.swap(legacy, Ordering::Relaxed);
         let path = match state.model_path {
             ModelChoice::Saved(path) => path,
             // Activation chooses the library for an old project. Replace a live
             // or queued model now, since activation would take that one first.
-            ModelChoice::Legacy if self.current_model_path.lock().is_some()
+            ModelChoice::Legacy if !was_open || self.current_model_path.lock().is_some()
                 || self.pending_net.lock().is_some() => library_default(),
             ModelChoice::Legacy => None,
         };
@@ -332,6 +333,8 @@ impl SharedParamsInner {
             // Replace a pending capture too, even if the audio thread hasn't taken it.
             if self.current_model_path.lock().is_some() {
                 self.queue_model(make_default_net(), BUILTIN_NAME.into(), None, DEFAULT_MODEL_RATE);
+                // A missing library is not an explicit choice of the built-in preamp.
+                self.use_library.store(legacy, Ordering::Relaxed);
             }
             return Ok(());
         };
@@ -560,6 +563,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
     }
 
     fn reset(&mut self) {
+        self.shared.scope.reset_fade();
         self.clear_state();
     }
 }

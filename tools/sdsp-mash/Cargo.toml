@@ -25,7 +25,7 @@ superduper-synth-core = { path = "../../synth-core" }
 superduper-restore    = { path = "../../restore", features = ["neural"] }
 superduper-dsp-sdk    = { path = "../../sdk" }
 clack-host = { version = "0.1", features = ["clack-plugin"] }
-clack-extensions = { version = "0.1", features = ["params", "audio-ports", "log", "state", "clack-host"] }
+clack-extensions = { version = "0.1", features = ["params", "latency", "audio-ports", "log", "state", "clack-host"] }
 clack-plugin = "0.1"
 clack-common = "0.1"
 serde = { version = "1", features = ["derive"] }

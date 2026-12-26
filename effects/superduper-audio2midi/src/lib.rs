@@ -264,12 +264,13 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let tempo = transport.filter(|t| t.flags.contains(TransportFlags::HAS_TEMPO)).map_or(120.0, |t| t.tempo);
         let capture_on = p(P_CAPTURE) >= 0.5;
         let thru_target = p(P_THRU).clamp(0.0, 1.0);
-        let bypassed = shared.bypass.load(Ordering::Relaxed);
+        let mut bypassed = false;
 
         let (tx, thru_gain) = (&mut self.tx, &mut self.thru_gain);
         let mut frames = 0usize;
         let mut edge = capture::Edge::None;
-        let status = superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |bypassed, l_in, l_out, r| {
+        let status = superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |off, l_in, l_out, r| {
+            bypassed = off;
             frames = l_in.len();
             let target = if bypassed { 1.0 } else { thru_target };
             let cap_pos = pos.filter(|_| capture_on && !bypassed);

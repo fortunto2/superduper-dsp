@@ -195,9 +195,10 @@ pub struct SharedParamsInner {
     /// Persisted to `~/.superduper-dsp/sampler-config.json` so the
     /// next session picks them up. Audio thread doesn't read it.
     pub sample_roots: Mutex<Vec<PathBuf>>,
-    /// Currently-loaded library index. -1 = no sample yet.
+    notified: std::sync::atomic::AtomicI32,
+    missing: Mutex<Option<(i32, PathBuf)>>,
     pub current_index: std::sync::atomic::AtomicI32,
-    /// Held for a whole load, so the loader thread, activate() and the GUI never
+    /// Held for a whole load, so the loader thread, activate() and headless callbacks never
     /// swap samples past each other. Never taken by the audio thread.
     pub load_lock: Mutex<()>,
     /// The last file that would not decode, as it was then: not read again
@@ -231,6 +232,8 @@ impl PluginShared {
                 retired: Mutex::new(Vec::with_capacity(RETIRE_CAPACITY)),
                 library: Mutex::new(Vec::new()),
                 sample_roots: Mutex::new(bank::load_folders_config()),
+                notified: std::sync::atomic::AtomicI32::new(-1),
+                missing: Mutex::new(None),
                 current_index: std::sync::atomic::AtomicI32::new(-1),
                 load_lock: Mutex::new(()),
                 failed: Mutex::new(None),
@@ -269,45 +272,37 @@ pub fn apply_preset(shared: &SharedParamsInner, preset_idx: usize) {
     shared.active_preset.store(preset_idx as u32, Ordering::Relaxed);
 }
 
-/// GUI helper: pick the i-th sample, decode it, swap the active_sample Arc
-/// and point the `Sample` param at it. Called by the GUI when the user
-/// clicks a dropdown entry.
-pub fn pick_sample(shared: &SharedParamsInner, idx: usize) -> Result<String, String> {
-    let _serial = shared.load_lock.lock();
-    let label = load_sample_index(shared, idx)?;
-    shared.params[P_SAMPLE].store(idx as f32, Ordering::Relaxed);
-    shared.dirty_params[P_SAMPLE].store(true, Ordering::Relaxed);
-    Ok(label)
-}
+mod selection;
+pub use selection::{step_sample, pick_sample, refresh_library};
 
-/// Decode library entry `idx` and make it the active sample; the caller holds `load_lock`.
-/// The `Sample` param is left alone: a clamped index written back made the value depend on
-/// which path (flush or process) delivered it (clap-validator param-set-events, 2026-10-21).
-fn load_sample_index(shared: &SharedParamsInner, idx: usize) -> Result<String, String> {
+/// Decode without holding the library lock. A rescan may move the selected
+/// path to another slot while we read. A different selection cancels the
+/// swap without marking a perfectly good file as unreadable.
+fn load_sample_index(shared: &SharedParamsInner, path: &std::path::Path) -> Result<(), String> {
+    let data = load_sample(path)?;
     let lib = shared.library.lock();
-    let entry = lib.get(idx)
-        .cloned()
-        .ok_or_else(|| format!("sample index {} out of range ({})", idx, lib.len()))?;
-    drop(lib);
-    let data = load_sample(&entry.path).map_err(|e| e.to_string())?;
-    let label = format!("{} / {}", entry.pack, data.display_name);
+    let want = shared.params[P_SAMPLE].load(Ordering::Relaxed).round() as i32;
+    if lib.is_empty() || want < 0 { return Ok(()); }
+    let idx = (want as usize).min(lib.len() - 1);
+    if lib[idx].path != path || selection::blocked(shared, want) { return Ok(()); }
     // Swap under the lock, free the old sample after releasing it: the audio
     // thread's try_lock must never wait behind a multi-MB dealloc.
     let old = std::mem::replace(&mut *shared.active_sample.lock(), Arc::new(data));
-    drop(old);
     shared.current_index.store(idx as i32, Ordering::Relaxed);
+    drop(lib);
+    drop(old);
     *shared.failed.lock() = None;
-    Ok(label)
+    Ok(())
 }
 
-/// Main-thread: if the `Sample` param points at a different library index
+/// Loader or headless main thread: if the `Sample` param points at a different library index
 /// than the one currently loaded, decode that file and swap it in. This is
 /// what makes the sampler **headless-selectable** — host automation, MCP, or
 /// producer-pal can move the Sample param and get the audio to follow with no
 /// GUI. Woken by the audio thread's `request_callback()` (→ `on_main_thread`)
 /// and also driven by the main-thread param flush, so it works whether or not
-/// the transport is running. Decoding allocates + does file I/O → main-thread
-/// only, never call from `process()`. The param index is clamped to the
+/// the transport is running. Decoding allocates and does file I/O. Never call
+/// from `process()`. The param index is clamped to the
 /// scanned library so an out-of-range automation value loads the last sample
 /// instead of silently doing nothing.
 pub fn maybe_load_pending_sample(shared: &SharedParamsInner) {
@@ -316,10 +311,11 @@ pub fn maybe_load_pending_sample(shared: &SharedParamsInner) {
     drop(freed);
     shared.retired.lock().reserve(RETIRE_CAPACITY);
     let _serial = shared.load_lock.lock();
-    let want = shared.params[P_SAMPLE].load(Ordering::Relaxed).round() as i32;
-    if want < 0 { return; }
     let (idx, path) = {
         let lib = shared.library.lock();
+        let want = shared.params[P_SAMPLE].load(Ordering::Relaxed).round() as i32;
+        if selection::blocked(shared, want) { return; }
+        if want < 0 { return; }
         let Some(last) = lib.len().checked_sub(1) else { return };
         let idx = (want as usize).min(last);
         (idx, lib[idx].path.clone())
@@ -329,25 +325,12 @@ pub fn maybe_load_pending_sample(shared: &SharedParamsInner) {
         return;
     }
     let stamp = std::fs::metadata(&path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
-    let attempt = Some((path, stamp));
+    let attempt = Some((path.clone(), stamp));
     if *shared.failed.lock() == attempt { return; }
-    match load_sample_index(shared, idx) {
-        Ok(name) => slog!("headless sample load: idx {} -> {}", idx, name),
-        Err(e) => {
-            slog!("headless sample load idx {} failed: {}", idx, e);
-            *shared.failed.lock() = attempt;
-        }
+    if let Err(e) = load_sample_index(shared, &path) {
+        slog!("headless sample load idx {} failed: {}", idx, e);
+        *shared.failed.lock() = attempt;
     }
-}
-
-/// GUI helper: rerun the folder scan using the user's edited folder
-/// list and refresh the library. Returns the new entry count.
-pub fn refresh_library(shared: &SharedParamsInner) -> usize {
-    let folders = shared.sample_roots.lock().clone();
-    let entries = scan_folders(&folders);
-    let count = entries.len();
-    *shared.library.lock() = entries;
-    count
 }
 
 /// GUI helper: add a new sample root, persist the config, and rescan.
@@ -413,7 +396,8 @@ impl<'a> clack_plugin::plugin::PluginMainThread<'a, PluginShared> for PluginMain
     /// Host main-thread callback — the audio thread calls `request_callback()`
     /// when the Sample param moved; here (off the RT thread) we decode + swap.
     fn on_main_thread(&mut self) {
-        maybe_load_pending_sample(&self.shared.inner);
+        // With a window open the background loader handles the request.
+        if self.gui_handle.is_none() { maybe_load_pending_sample(&self.shared.inner); }
     }
 }
 
@@ -476,6 +460,22 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.shared.scope.reset_fade();
+        self.sustain_down = false;
+        self.audition_release_in = 0;
+        self.next_age = 0;
+        for i in 0..self.voices.len() {
+            let voice = &mut self.voices[i];
+            voice.env = Default::default();
+            voice.key = NOTE_FREE;
+            voice.sustained = false;
+            voice.choke_remaining = 0;
+            // Keep the current sample reference. Retire a cancelled steal off-thread.
+            if let Some(old) = voice.cancel_pending() { self.retire(old); }
+        }
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -497,11 +497,21 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // decode + swap it in. load_sample allocates + reads the file, so it's
         // forbidden here — we only request the callback (cheap, lock-free).
         let want = self.shared.params[P_SAMPLE].load(Ordering::Relaxed).round() as i32;
-        if want >= 0 && want != self.shared.current_index.load(Ordering::Relaxed) {
+        if selection::should_notify(self.shared, want) {
             self.host.shared().request_callback();
         }
 
-        let bypassed = self.shared.bypass.load(Ordering::Relaxed);
+        let fade = self.shared.scope.fade(self.shared.bypass.load(Ordering::Relaxed), audio.frames_count() as usize);
+
+        // Pick up a new active sample without ever blocking on the lock.
+        if let Some(g) = self.shared.active_sample.try_lock() {
+            if !Arc::ptr_eq(&g, &self.current) {
+                let fresh = Arc::clone(&g);
+                drop(g);
+                let old = std::mem::replace(&mut self.current, fresh);
+                self.retire(old);
+            }
+        }
 
         // GUI audition — fire one NoteOn for whichever key the GUI
         // requested (waveform click or Play button), then schedule a
@@ -526,16 +536,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
         // Audio render.
         let params = self.voice_params();
-
-        // Pick up a new active sample without ever blocking on the lock.
-        if let Some(g) = self.shared.active_sample.try_lock() {
-            if !Arc::ptr_eq(&g, &self.current) {
-                let fresh = Arc::clone(&g);
-                drop(g);
-                let old = std::mem::replace(&mut self.current, fresh);
-                self.retire(old);
-            }
-        }
 
         let mut rendered = false;
         for mut port_pair in &mut audio {
@@ -569,9 +569,10 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 let start = batch.first_sample().min(frames);
                 let end = batch.next_batch_first_sample().unwrap_or(frames).min(frames);
                 if end > start {
-                    self.render(&mut out_l[start..end], &mut out_r[start..end], params, bypassed);
+                    self.render(&mut out_l[start..end], &mut out_r[start..end], params);
                 }
             }
+            self.shared.scope.instrument(fade, out_l, out_r);
         }
         if !rendered {
             // No output port this block: still apply the events.
@@ -623,7 +624,7 @@ impl<'a> PluginAudioProcessor<'a> {
         }
     }
 
-    fn render(&mut self, out_l: &mut [f32], out_r: &mut [f32], params: VoiceParams, bypassed: bool) {
+    fn render(&mut self, out_l: &mut [f32], out_r: &mut [f32], params: VoiceParams) {
         for i in 0..out_l.len().min(out_r.len()) {
             let mut l = 0.0_f32;
             let mut r = 0.0_f32;
@@ -634,10 +635,8 @@ impl<'a> PluginAudioProcessor<'a> {
                 l += vl;
                 r += vr;
             }
-            if bypassed { l = 0.0; r = 0.0; }
             out_l[i] = l;
             out_r[i] = r;
-            self.shared.scope.push((l + r) * 0.5);
         }
     }
 
@@ -839,7 +838,8 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
         // Main-thread flush (transport stopped / idle track): the audio
         // thread may never run its request_callback, so honour a Sample-param
         // change right here too, off the RT path.
-        maybe_load_pending_sample(&self.shared.inner);
+        // With a window open the background loader handles the request.
+        if self.gui_handle.is_none() { maybe_load_pending_sample(&self.shared.inner); }
     }
 }
 
@@ -849,7 +849,7 @@ impl PluginAudioProcessorParams for PluginAudioProcessor<'_> {
     }
 }
 
-superduper_dsp_sdk::simple_state_impl!(PluginMainThread<'_>);
+superduper_dsp_sdk::simple_state_impl!(PluginMainThread<'_>, selection::recalled);
 
 use clack_extensions::gui::{
     AspectRatioStrategy, GuiApiType, GuiConfiguration, GuiResizeHints, GuiSize, PluginGuiImpl,
@@ -934,6 +934,8 @@ impl DefaultPluginFactory for SuperDuperSampler {
             .with_features([INSTRUMENT, STEREO, SAMPLER])
     }
     fn new_shared(_host: HostSharedHandle<'_>) -> Result<PluginShared, PluginError> {
+        #[cfg(test)]
+        if let Some(inner) = selection::FIXTURE.take() { return Ok(PluginShared { inner }); }
         init_logging();
         let shared = PluginShared::new();
         // Scan folders eagerly so the GUI dropdown is populated the

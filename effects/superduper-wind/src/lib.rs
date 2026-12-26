@@ -530,7 +530,6 @@ fn render_instrument(
     voices: &mut [WindVoice; VOICE_COUNT],
     out_l: &mut [f32],
     out_r: &mut [f32],
-    scope: &superduper_synth_core::gui::LiveScope,
     sr: f32,
     bend_st: f32,
     harmonics: [f32; N_HARM],
@@ -619,7 +618,6 @@ fn render_instrument(
         let r = mix_r * VOICE_SCALE * out_lin;
         out_l[i] = l;
         out_r[i] = r;
-        scope.push((l + r) * 0.5);
     }
 }
 
@@ -643,7 +641,6 @@ fn render_overlay(
     in_r: &[f32],
     out_l: &mut [f32],
     out_r: &mut [f32],
-    scope: &superduper_synth_core::gui::LiveScope,
     howl_engine: &mut HowlEngine,
     env_det: &mut EnvelopeDetector,
     pitch: &mut YinPitchTracker,
@@ -707,7 +704,6 @@ fn render_overlay(
         let r = (dry_r + hr * bed_amp * mix) * out_lin;
         out_l[i] = l;
         out_r[i] = r;
-        scope.push((l + r) * 0.5);
     }
 }
 
@@ -745,6 +741,17 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.shared.scope.reset_fade();
+        for (i, voice) in self.voices.iter_mut().enumerate() { *voice = WindVoice::new(i); }
+        self.next_age = 0;
+        self.overlay_howl = HowlEngine::new(0x4A6D_5D1B);
+        self.overlay_env.reset();
+        self.overlay_pitch.reset();
+        self.duck_l.clear();
+        self.duck_r.clear();
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -774,7 +781,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
         let load = |i: usize| self.shared.params[i].load(Ordering::Relaxed);
         let mode_overlay = load(P_MODE) >= MODE_OVERLAY_THRESHOLD;
-        let bypassed = self.shared.bypass.load(Ordering::Relaxed);
+        let fade = self.shared.scope.fade(self.shared.bypass.load(Ordering::Relaxed), audio.frames_count() as usize);
 
         let Some(mut main_pair) = audio.port_pair(0) else {
             return Ok(ProcessStatus::Continue);
@@ -818,27 +825,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             None => self.in_r[..frames].fill(0.0),
         }
 
-        if bypassed || mode_overlay {
-            // No voice render here (bypass) or the voices are unused
-            // (Overlay): note state still has to follow the host.
-            self.handle_note_events(events.input);
-        }
-        if bypassed {
-            if mode_overlay {
-                write_l[..frames].copy_from_slice(&self.in_l[..frames]);
-            } else {
-                write_l[..frames].fill(0.0);
-            }
-            if let Some(wr) = write_r {
-                if mode_overlay {
-                    wr[..frames].copy_from_slice(&self.in_r[..frames]);
-                } else {
-                    wr[..frames].fill(0.0);
-                }
-            }
-            return Ok(ProcessStatus::Continue);
-        }
-
+        if mode_overlay { self.handle_note_events(events.input); }
         let sr = self.sample_rate;
         let breath = load(P_BREATH).clamp(0.0, 1.0);
         let jitter = load(P_JITTER).clamp(0.0, 1.0);
@@ -886,7 +873,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 &self.in_r[..frames],
                 &mut self.out_l_scratch[..frames],
                 &mut self.out_r_scratch[..frames],
-                &self.shared.scope,
                 &mut self.overlay_howl,
                 &mut self.overlay_env,
                 &mut self.overlay_pitch,
@@ -925,7 +911,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 &mut self.voices,
                 &mut self.out_l_scratch[start..end],
                 &mut self.out_r_scratch[start..end],
-                &self.shared.scope,
                 sr,
                 bend_st,
                 harmonics,
@@ -945,11 +930,14 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             }
         }
 
-        write_l[..frames].copy_from_slice(&self.out_l_scratch[..frames]);
-        if let Some(wr) = write_r {
-            wr[..frames].copy_from_slice(&self.out_r_scratch[..frames]);
+        let mut write_r = write_r;
+        for i in 0..frames {
+            let l = fade.mix(i, if mode_overlay { self.in_l[i] } else { 0. }, self.out_l_scratch[i]);
+            let r = fade.mix(i, if mode_overlay { self.in_r[i] } else { 0. }, self.out_r_scratch[i]);
+            write_l[i] = l;
+            if let Some(wr) = &mut write_r { wr[i] = r; }
+            self.shared.scope.push((l + r) * 0.5);
         }
-
         Ok(ProcessStatus::Continue)
     }
 }

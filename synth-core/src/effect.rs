@@ -90,8 +90,7 @@ pub fn begin_events<S: SharedHost>(shared: &S, process: &Process, events: &mut E
 }
 
 /// The audio half, every port pair. Denormals flushed for the block.
-/// Bypassed: input copied to output, DSP not called (state freezes, as every
-/// plugin here always did), the dry signal fed to the scope. Otherwise the
+/// After the fade to dry the DSP sleeps and the input feeds the scope. Otherwise the
 /// closure runs once per port and the scope gets the output. Mono ports hand
 /// the closure `None` for the right channel.
 pub fn run_ports<S, F>(shared: &S, audio: &mut Audio, mut dsp: F) -> Result<ProcessStatus, PluginError>
@@ -99,22 +98,28 @@ where
     S: SharedHost,
     F: FnMut(&[f32], &mut [f32], Option<(&[f32], &mut [f32])>),
 {
-    run_ports_with(shared, audio, |bypassed, l_in, l_out, r| {
+    let fade = shared.scope().fade(shared.bypass().load(Ordering::Relaxed), audio.frames_count() as usize);
+    run_ports_latched(shared, audio, false, |_, l, o, right| fade.render(l, o, right, |bypassed, l_in, l_out, r| {
         if bypassed { copy_dry(l_in, l_out, r) } else { dsp(l_in, l_out, r) }
-    })
+    }))
 }
 
 /// [`run_ports`] where the closure sees the bypass flag and writes the
 /// bypassed output itself — for a plugin whose bypass must keep its latency
 /// delay running (Saturator, Double, Vocoder: bypass must not move PDC).
 /// The scope is still fed from whatever the closure wrote.
-pub fn run_ports_with<S, F>(shared: &S, audio: &mut Audio, mut dsp: F) -> Result<ProcessStatus, PluginError>
+pub fn run_ports_with<S, F>(shared: &S, audio: &mut Audio, dsp: F) -> Result<ProcessStatus, PluginError>
 where
     S: SharedHost,
     F: FnMut(bool, &[f32], &mut [f32], Option<(&[f32], &mut [f32])>),
 {
+    run_ports_latched(shared, audio, shared.bypass().load(Ordering::Relaxed), dsp)
+}
+
+fn run_ports_latched<S: SharedHost, F>(shared: &S, audio: &mut Audio, bypassed: bool, mut dsp: F) -> Result<ProcessStatus, PluginError>
+where F: FnMut(bool, &[f32], &mut [f32], Option<(&[f32], &mut [f32])>),
+{
     let _denormals = superduper_dsp_sdk::denormals::Guard::new();
-    let bypassed = shared.bypass().load(Ordering::Relaxed);
     let scope = shared.scope();
     for port_pair in audio {
         one_port(scope, bypassed, port_pair, &mut dsp)?;
@@ -131,7 +136,7 @@ where
     S: SharedHost,
     F: FnMut(&[f32], &mut [f32], Option<(&[f32], &mut [f32])>),
 {
-    run_main_port_with(shared, audio, |bypassed, l_in, l_out, r| {
+    run_main_fading(shared, audio, |bypassed, l_in, l_out, r| {
         if bypassed { copy_dry(l_in, l_out, r) } else { dsp(l_in, l_out, r) }
     })
 }
@@ -150,6 +155,61 @@ where
     }
     shared.scope().end_block();
     Ok(ProcessStatus::Continue)
+}
+
+/// Stretch must keep recording dry input, even while fully bypassed.
+pub fn run_main_fading<S: SharedHost, F>(shared: &S, audio: &mut Audio, mut dsp: F) -> Result<ProcessStatus, PluginError>
+where F: FnMut(bool, &[f32], &mut [f32], Option<(&[f32], &mut [f32])>),
+{
+    run_main_port_with(shared, audio, |off, l, o, r| shared.scope().fade(off, l.len()).render(l, o, r, &mut dsp))
+}
+
+impl LiveScope {
+    /// No pre-seek weight crosses a transport boundary.
+    pub fn reset_fade(&self) { self.wet_frames.store(u8::MAX, Ordering::Relaxed); }
+
+    /// Read before the runner advances the weight. Only a full bypass restarts a path.
+    pub fn was_dry(&self) -> bool { self.wet_frames.load(Ordering::Relaxed) == 0 }
+
+    pub fn fade(&self, off: bool, frames: usize) -> crate::bypass::Fade {
+        let f = crate::bypass::Fade::new(self.wet_frames.load(Ordering::Relaxed), off);
+        if frames != 0 { self.wet_frames.store(f.after(frames), Ordering::Relaxed); }
+        f
+    }
+
+    /// Finish after all note batches so offsets are relative to the host block.
+    pub fn instrument(&self, fade: crate::bypass::Fade, l: &mut [f32], r: &mut [f32]) {
+        for (i, (a, b)) in l.iter_mut().zip(r).enumerate() {
+            *a = fade.mix(i, 0., *a);
+            *b = fade.mix(i, 0., *b);
+            self.push((*a + *b) * 0.5);
+        }
+    }
+}
+
+impl crate::bypass::Fade {
+    // Snapshot dry before the effect writes in place. Never pass a second
+    // port's sidechain through the effect or advance a ramp per channel.
+    fn render<F>(self, l: &[f32], o: &mut [f32], mut r: Option<(&[f32], &mut [f32])>, mut dsp: F)
+    where F: FnMut(bool, &[f32], &mut [f32], Option<(&[f32], &mut [f32])>),
+    {
+        use crate::bypass::FRAMES;
+        if self.wet() || self.dry() { return dsp(self.dry(), l, o, r); }
+        let k = self.active_len(l.len());
+        let n = k.min(FRAMES);
+        let mut dl = [0.; FRAMES];
+        let mut dr = [0.; FRAMES];
+        dl[..n].copy_from_slice(&l[..n]);
+        if let Some((ri, _)) = &r { dr[..n].copy_from_slice(&ri[..n]); }
+        dsp(false, &l[..k], &mut o[..k], r.as_mut().map(|(a,b)| (&a[..k], &mut b[..k])));
+        for i in 0..n { o[i] = self.mix(i, dl[i], o[i]); }
+        if let Some((_, ro)) = &mut r {
+            for i in 0..n { ro[i] = self.mix(i, dr[i], ro[i]); }
+        }
+        // The dry edge is an event even when the last ramp frame ends the block.
+        // Stretch starts a fresh live take here, including for an empty dry slice.
+        if self.going_dry() && self.after(k) == 0 { dsp(true, &l[k..], &mut o[k..], r.map(|(a,b)| (&a[k..], &mut b[k..]))); }
+    }
 }
 
 fn copy_dry(l_in: &[f32], l_out: &mut [f32], r: Option<(&[f32], &mut [f32])>) {
@@ -180,6 +240,16 @@ mod tests {
     use clack_plugin::events::io::{EventBuffer, OutputEventBuffer, TryPushError};
     use clack_plugin::events::UnknownEvent;
     use clack_plugin::utils::ClapId;
+
+    #[test]
+    fn empty_return_does_not_restart_the_dry_take() {
+        let mut edges = 0;
+        for (start, off, n) in [(48, true, 48), (0, false, 0)] {
+            crate::bypass::Fade::new(start, off).render(&[0.;48][..n], &mut [0.;48][..n], None,
+                |dry, _, _, _| edges += usize::from(dry));
+        }
+        assert_eq!(edges, 1);
+    }
 
     const PARAMS: &[ParamDef] = &[
         ParamDef { id: 0, name: b"Mix", min: 0.0, max: 1.0, default: 0.5, unit: "" },

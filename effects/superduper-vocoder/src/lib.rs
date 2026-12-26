@@ -144,7 +144,7 @@ impl SharedParamsInner {
             output_lin: 10f32.powf(load(P_OUTPUT) / 20.0),
             mode: load(P_MODE).round() as u32,
             detail: load(P_DETAIL).round() as u32,
-            bypassed: self.bypass.load(Ordering::Relaxed),
+            bypassed: false,
         }
     }
 
@@ -329,6 +329,12 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.all_notes_off();
+        self.steal = 0;
+        self.voc.reset();
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -341,7 +347,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
         self.handle_note_events(events.input);
 
-        let params = shared.dsp_params(self.held);
+        let mut params = shared.dsp_params(self.held);
 
         // ---- Snapshot the sidechain carrier (input port 1) -----------------
         let frames = audio.frames_count() as usize;
@@ -368,7 +374,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // Bypass stays the DSP's own (params.bypassed): it runs at Mix 0, so the
         // dry keeps its latency delay and bypass never moves PDC.
         let (voc, sc_l, sc_r) = (&mut self.voc, &self.sc_l[..n_frames], &self.sc_r[..n_frames]);
-        superduper_synth_core::effect::run_main_port_with(&**shared, &mut audio, |_bypassed, read_l, write_l, r| {
+        superduper_synth_core::effect::run_main_port_with(&**shared, &mut audio, |off, read_l, write_l, r| {
+            params.bypassed = off;
             match r {
                 Some((read_r, write_r)) => voc.process_stereo(read_l, read_r, write_l, write_r, sc_l, sc_r, &params),
                 None => {

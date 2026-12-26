@@ -46,6 +46,16 @@ pub struct KeyDetector {
 }
 
 impl KeyDetector {
+    pub fn reset(&mut self) {
+        self.ring.fill(0.);
+        self.write = 0;
+        self.filled = 0;
+        self.hop_count = 0;
+        self.chroma.fill(0.);
+        self.key = KEY_NONE;
+        self.conf = 0.;
+    }
+
     pub fn new(sr: f32) -> Self {
         let mut planner = RealFftPlanner::<f32>::new();
         let fft = planner.plan_fft_forward(N);

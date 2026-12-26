@@ -179,6 +179,23 @@ fn legacy_state_uses_the_library_but_explicit_builtin_does_not() {
     let tube = make_default_net().param_count();
     let mut live = s.startup_model();
     assert_eq!(live.param_count(), if present { 2 } else { tube });
+    // Reload a legacy session over the opposite running choice.
+    let running = PluginShared::new();
+    running.load_state_json(&builtin).unwrap();
+    let mut now = running.startup_model();
+    if !present {
+        let tmp = superduper_synth_core::home_dir().join("named");
+        let file = linear_nam(&tmp);
+        let (net, name, rate) = try_load_nam(&file).unwrap();
+        running.queue_model(net, name, Some(file), rate);
+        swap_pending_model(&running, &mut now, &mut None);
+    }
+    running.load_state_json(&resaved).unwrap();
+    swap_pending_model(&running, &mut now, &mut None);
+    assert_eq!(now.param_count(), live.param_count(), "live preamp did not follow the library");
+    if !present {
+        assert!(!running.save_state_json().contains("model_path"), "legacy choice became explicit null");
+    }
     // The same over a built-in preamp that was queued and never played.
     let queued = PluginShared::new();
     queued.queue_model(make_default_net(), BUILTIN_NAME.into(), None, DEFAULT_MODEL_RATE);

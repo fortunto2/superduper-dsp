@@ -257,11 +257,17 @@ impl Engine {
         }
     }
 
+    /// Transport stop has fixed cost, independent of the file's CC list.
+    pub fn stop_notes(&mut self) {
+        for v in self.voices.iter_mut() { *v = Voice::idle(); }
+        self.keys = [KeyState::default(); 128];
+        self.cc[PEDAL_CC] = 0.;
+    }
+
     /// Silence everything and load the instrument's `<control>` CC defaults and
     /// default keyswitch. Call when a new instrument is published.
     pub fn reset(&mut self, inst: &Instrument) {
-        for v in self.voices.iter_mut() { *v = Voice::idle(); }
-        self.keys = [KeyState::default(); 128];
+        self.stop_notes();
         self.cc = [0.0; 128];
         for &(n, v) in &inst.def.cc_defaults {
             if let Some(slot) = self.cc.get_mut(n as usize) { *slot = v; }
@@ -598,6 +604,21 @@ mod tests {
         let (mut l, mut r) = (vec![0.0; n], vec![0.0; n]);
         e.render(i, &mut l, &mut r);
         (l, r)
+    }
+
+    #[test]
+    fn transport_keeps_expression_but_releases_pedal() {
+        let i = inst("<control> set_cc11=4 <region> sample=a.wav");
+        let mut e = Engine::new(48000., 4);
+        e.reset(&i);
+        e.cc(&i, 11, 0.75);
+        e.cc(&i, 64, 1.);
+        e.note_on(&i, 60, 0.8);
+        assert!(e.active_voices() > 0);
+        e.stop_notes();
+        assert_eq!(e.active_voices(), 0);
+        assert!(!e.pedal_is_down());
+        assert_eq!(e.cc_value(11), 0.75);
     }
 
     #[test]

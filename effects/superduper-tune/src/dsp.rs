@@ -146,6 +146,16 @@ fn new_sc_tracker(sr: f32) -> YinPitchTracker {
 }
 
 impl Tune {
+    pub fn reset(&mut self) {
+        self.engine.reset();
+        self.sc_tracker.reset();
+        self.swift_tracker.reset();
+        self.swift_sc_tracker.reset();
+        self.smoothed_corr = 0.;
+        self.last_in_hz = 0.;
+        self.last_corr_st = 0.;
+    }
+
     pub fn new(sr: f32, max_frames: usize) -> Self {
         Self {
             sr,
@@ -264,19 +274,9 @@ impl Tune {
         self.last_corr_st = self.smoothed_corr;
 
         // 4. Apply via the shared PSOLA shifter.
-        let pp = if p.bypassed {
-            // Latency-matched dry, Mix slewed by the engine (no click).
-            PitchParams { pitch_st: 0.0, formant_st: 0.0, mix: 0.0, output_lin: 1.0, bypassed: false }
-        } else {
-            PitchParams {
-                pitch_st: self.smoothed_corr,
-                formant_st: p.formant_st,
-                mix: p.mix,
-                output_lin: p.output_lin,
-                bypassed: false,
-            }
-        };
+        let pp = PitchParams { pitch_st: self.smoothed_corr, formant_st: p.formant_st,
+            mix: p.mix, output_lin: p.output_lin, bypassed: false };
         self.engine.set_mode(p.engine);
-        self.engine.process(in_l, in_r, out_l, out_r, &pp);
+        self.engine.process_host(in_l, in_r, out_l, out_r, &pp, p.bypassed);
     }
 }

@@ -34,15 +34,13 @@
 //!    `Sensitivity`-controlled release (3 - 30 ms). Apply broadband to
 //!    L+R so the click disappears uniformly.
 //!
-//! This is **not** AR/LSAR-style interpolation (the academic state of
-//! the art) — that's offline-only. Real-time de-clicking with a fast
-//! ducker is the JST Gain Reduction / accusonus approach and works
-//! well for the kind of mouth noise that shows up in rap vocals.
+//! The de-clicker uses a fast ducker rather than offline interpolation.
 
 #![allow(clippy::missing_safety_doc)]
 
 pub mod gui;
 pub mod key;
+mod reset;
 pub mod presets;
 pub mod rider;
 
@@ -470,6 +468,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             rider: rider::Rider::default(),
         })
     }
+
+    fn reset(&mut self) { self.clear_signal(); }
 
     fn process(
         &mut self,

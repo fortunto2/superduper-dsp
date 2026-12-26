@@ -8,38 +8,12 @@
 //! param flush) closes that gap. This test drives the exact off-GUI path.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+mod common;
+use common::write_tone_wav;
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use superduper_sampler::{bank::PackedSample, maybe_load_pending_sample, pick_sample, refresh_library, PluginShared, P_SAMPLE};
-
-/// Write a minimal 16-bit PCM mono WAV (a short sine) the sampler can decode.
-fn write_tone_wav(path: &Path, hz: f32, secs: f32, sr: u32) {
-    let n = (secs * sr as f32) as usize;
-    let mut pcm = Vec::with_capacity(n * 2);
-    for i in 0..n {
-        let t = i as f32 / sr as f32;
-        let s = (2.0 * std::f32::consts::PI * hz * t).sin() * 0.5;
-        pcm.extend_from_slice(&((s * i16::MAX as f32) as i16).to_le_bytes());
-    }
-    let data_len = pcm.len() as u32;
-    let byte_rate = sr * 2; // channels(1) * bits(16)/8
-    let mut f = std::fs::File::create(path).unwrap();
-    f.write_all(b"RIFF").unwrap();
-    f.write_all(&(36 + data_len).to_le_bytes()).unwrap();
-    f.write_all(b"WAVE").unwrap();
-    f.write_all(b"fmt ").unwrap();
-    f.write_all(&16u32.to_le_bytes()).unwrap(); // fmt chunk size
-    f.write_all(&1u16.to_le_bytes()).unwrap(); // PCM
-    f.write_all(&1u16.to_le_bytes()).unwrap(); // mono
-    f.write_all(&sr.to_le_bytes()).unwrap();
-    f.write_all(&byte_rate.to_le_bytes()).unwrap();
-    f.write_all(&2u16.to_le_bytes()).unwrap(); // block align
-    f.write_all(&16u16.to_le_bytes()).unwrap(); // bits
-    f.write_all(b"data").unwrap();
-    f.write_all(&data_len.to_le_bytes()).unwrap();
-    f.write_all(&pcm).unwrap();
-}
 
 fn unique_tmp() -> PathBuf {
     std::env::temp_dir().join(format!("sdsp_sampler_headless_{}", std::process::id()))
@@ -175,4 +149,116 @@ fn a_late_load_does_not_replace_the_current_sample() {
     assert_eq!(shared.active_sample.lock().source_path, good, "the late load of the old slot won");
     assert_eq!(shared.current_index.load(Ordering::Relaxed), 1);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rescan_follows_the_loaded_file() {
+    let root = unique_tmp().with_extension("rescan");
+    std::fs::create_dir_all(&root).unwrap();
+    let original = root.join("b.wav");
+    write_tone_wav(&original, 440., 0.1, 48000);
+    let s = PluginShared::new().shared_handle();
+    *s.sample_roots.lock() = vec![root.clone()];
+    refresh_library(&s);
+    maybe_load_pending_sample(&s);
+    write_tone_wav(&root.join("a.wav"), 110., 0.1, 48000);
+    refresh_library(&s);
+    maybe_load_pending_sample(&s);
+    let i = s.current_index.load(Ordering::Relaxed) as usize;
+    assert_eq!(s.library.lock()[i].path, original);
+    assert_eq!(s.params[P_SAMPLE].load(Ordering::Relaxed), i as f32);
+    assert_eq!(s.active_sample.lock().source_path, original);
+    std::fs::remove_file(&original).unwrap();
+    refresh_library(&s);
+    maybe_load_pending_sample(&s);
+    refresh_library(&s);
+    maybe_load_pending_sample(&s);
+    assert_eq!(s.current_index.load(Ordering::Relaxed), -1);
+    assert_eq!(s.active_sample.lock().source_path, original);
+    pick_sample(&s, 0).unwrap();
+    maybe_load_pending_sample(&s);
+    assert_eq!(s.current_index.load(Ordering::Relaxed), 0);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_window_pick_does_not_wait_for_decode() {
+    let root = unique_tmp().with_extension("pick");
+    std::fs::create_dir_all(&root).unwrap();
+    write_tone_wav(&root.join("a.wav"), 110., 0.1, 48000);
+    let s = PluginShared::new().shared_handle();
+    *s.sample_roots.lock() = vec![root.clone()];
+    refresh_library(&s);
+    write_tone_wav(&root.join("b.wav"), 220., 0.1, 48000);
+    write_tone_wav(&root.join("c.wav"), 440., 0.1, 48000);
+    refresh_library(&s);
+    let busy = s.load_lock.lock();
+    let gui = s.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let t = std::thread::spawn(move || tx.send(pick_sample(&gui, 0)).unwrap());
+    let picked = rx.recv_timeout(std::time::Duration::from_secs(2));
+    drop(busy);
+    t.join().unwrap();
+    picked.expect("picker waited on the decoder").unwrap();
+    assert_eq!(s.current_index.load(Ordering::Relaxed), -1);
+    maybe_load_pending_sample(&s);
+    assert_eq!(s.current_index.load(Ordering::Relaxed), 0);
+    let busy = s.load_lock.lock();
+    for _ in 0..2 { superduper_sampler::step_sample(&s, &[0, 1, 2], 1).unwrap(); }
+    drop(busy);
+    maybe_load_pending_sample(&s);
+    assert_eq!(s.current_index.load(Ordering::Relaxed), 2);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[test]
+fn rescan_during_decode_publishes_the_new_index() {
+    let root = unique_tmp().with_extension("moving");
+    std::fs::create_dir_all(&root).unwrap();
+    let slow = root.join("b.wav");
+    let other = root.join("a.wav");
+    assert!(std::process::Command::new("mkfifo").arg(&slow).status().unwrap().success());
+    let shared = PluginShared::new().shared_handle();
+    *shared.sample_roots.lock() = vec![root.clone()];
+    assert_eq!(refresh_library(&shared), 1);
+    let s = shared.clone();
+    let loader = std::thread::spawn(move || maybe_load_pending_sample(&s));
+    let mut feed = std::fs::File::options().write(true).open(&slow).unwrap();
+    write_tone_wav(&other, 220., 0.1, 44100);
+    assert_eq!(refresh_library(&shared), 2);
+    feed.write_all(&std::fs::read(&other).unwrap()).unwrap();
+    drop(feed);
+    loader.join().unwrap();
+    assert_eq!(shared.current_index.load(Ordering::Relaxed), 1);
+    assert_eq!(shared.active_sample.lock().source_path, slow);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[test]
+fn late_decode_cannot_take_a_missing_files_slot() {
+    let root = unique_tmp().with_extension("vanished");
+    std::fs::create_dir_all(&root).unwrap();
+    let (a, b, c) = (root.join("a.wav"), root.join("b.wav"), root.join("c.wav"));
+    write_tone_wav(&a, 220., 0.1, 48000);
+    std::fs::copy(&a, &b).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&c).status().unwrap().success());
+    let s = PluginShared::new().shared_handle();
+    *s.sample_roots.lock() = vec![root.clone()];
+    refresh_library(&s);
+    maybe_load_pending_sample(&s);
+    pick_sample(&s, 2).unwrap();
+    let worker = s.clone();
+    let job = std::thread::spawn(move || maybe_load_pending_sample(&worker));
+    let mut feed = std::fs::File::options().write(true).open(&c).unwrap();
+    pick_sample(&s, 1).unwrap();
+    std::fs::remove_file(b).unwrap();
+    refresh_library(&s);
+    feed.write_all(&std::fs::read(&a).unwrap()).unwrap();
+    drop(feed);
+    job.join().unwrap();
+    maybe_load_pending_sample(&s);
+    assert_eq!(s.active_sample.lock().source_path, a);
+    let _ = std::fs::remove_dir_all(root);
 }

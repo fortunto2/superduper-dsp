@@ -35,3 +35,6 @@ fn quality_snapshot() {
 fn parameter_table_is_consistent() {
     sdsp_test_kit::params::check_table("superduper-audio2midi", superduper_audio2midi::PARAMS, &[0, 1, 2, 3, 4, 5, 9]);
 }
+
+#[global_allocator]
+static ALLOC: sdsp_test_kit::alloc::CountingAllocator = sdsp_test_kit::alloc::CountingAllocator;

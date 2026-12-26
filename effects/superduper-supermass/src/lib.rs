@@ -237,6 +237,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
     /// Host reset (stop, relocate, render start): no tail from before.
     fn reset(&mut self) {
+        self.shared.scope.reset_fade();
         self.clear_state();
     }
 

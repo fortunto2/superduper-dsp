@@ -151,7 +151,7 @@ macro_rules! define_preset {
 /// JSON impl and just don't invoke the macro.
 #[macro_export]
 macro_rules! simple_state_impl {
-    ($ty:ty) => {
+    ($ty:ty $(, $loaded:path)?) => {
         impl ::clack_extensions::state::PluginStateImpl for $ty {
             fn save(
                 &mut self,
@@ -185,6 +185,7 @@ macro_rules! simple_state_impl {
                 self.shared
                     .active_preset
                     .store(preset, ::std::sync::atomic::Ordering::Relaxed);
+                $( $loaded(&self.shared); )?
                 // The values changed under the host: tell it (CLAP state contract).
                 self.track_watch.rescan_param_values();
                 Ok(())

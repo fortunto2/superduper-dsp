@@ -798,13 +798,18 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.bypass_gain = if self.shared.bypass.load(Ordering::Relaxed) { 0. } else { 1. };
+        self.voices.fill(Voice::default());
+        self.next_age = 0;
+    }
+
     fn process(
         &mut self,
         process: Process,
         mut audio: Audio,
         events: Events,
     ) -> Result<ProcessStatus, PluginError> {
-        // Song time for the bus key frames; their flush runs when this drops.
         let _block = self.shared.scope.block(process.transport);
         // Flush denormals to zero — long decays / feedback loops
         // otherwise generate ≈10⁻³⁸ floats that murder CPU and cause

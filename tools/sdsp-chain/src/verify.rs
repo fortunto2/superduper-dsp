@@ -703,7 +703,8 @@ pub fn run_verify(args: &Args) -> Result<Value, String> {
         busr = missing(n);
     }
     let tripped = guards(&args.question, &cx, pair.as_ref(), track.as_deref());
-    let (v, reasons) = verdict(&args.question, &rend, &busr, &tripped, args.expect.as_deref());
+    let (v, mut reasons) = verdict(&args.question, &rend, &busr, &tripped, args.expect.as_deref());
+    if v == "UNKNOWN" && args.question == "mono" { reasons.push("Compare both files with sdsp-chain check and look at mono loss per band.".into()); }
     Ok(json!({
         "question": args.question, "before": args.before, "after": args.after, "labels": bus.labels,
         "section": args.section.map(|(a, b)| json!([a, b])).unwrap_or(json!([null, null])),

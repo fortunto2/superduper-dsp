@@ -3847,6 +3847,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "superduper-dsp-sdk",
  "toml",
 ]
 
@@ -4983,6 +4984,7 @@ dependencies = [
  "clack-plugin",
  "clap-sys",
  "egui",
+ "serde_json",
  "superduper-dsp-sdk",
  "superduper-synth-core",
 ]

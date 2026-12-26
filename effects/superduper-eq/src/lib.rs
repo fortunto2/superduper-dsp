@@ -193,7 +193,10 @@ impl EqDsp {
     /// One block, stereo (or mono when `r` is None). Reads params, the bus
     /// key and bypass from `shared`; writes the dynamic offset back for the GUI.
     pub fn process(&mut self, shared: &SharedParamsInner, l: Io<'_>, r: Option<Io<'_>>) {
-        let bypassed = shared.bypass.load(Ordering::Relaxed);
+        self.process_block(shared, l, r, shared.bypass.load(Ordering::Relaxed));
+    }
+
+    fn process_block(&mut self, shared: &SharedParamsInner, l: Io<'_>, r: Option<Io<'_>>, bypassed: bool) {
         let sr = self.sample_rate;
         // Clamped to the table, NaN -> default: apply_param_events and state
         // restore store raw host values, and one Mid Gain of 1000 dB or NaN
@@ -216,16 +219,22 @@ impl EqDsp {
             mid_g: p(P_MID_GAIN),
             mid_q: p(P_MID_Q),
         };
-        // HP at 0 Hz = off; we still feed identity coefs to keep state moving.
+        // At zero gain, b0 * (1/a0) can round one bit below unity.
+        // Feed exact identity coefficients through the static flat bands.
+        let dyn_gain = p(P_DYN_GAIN);
+        let flat = lo_g == 0. && hi_g == 0. && b.mid_g == 0. && dyn_gain >= 0. && self.dynamic.is_idle();
         for chain in [&mut self.chain_l, &mut self.chain_r] {
             if b.hp_on { chain[0].set_hpf(sr, hp, 0.707); }
-            chain[1].set_low_shelf(sr, lo_f, 1.0, lo_g);
-            chain[2].set_peaking(sr, b.mid_f, b.mid_q, b.mid_g);
-            chain[3].set_high_shelf(sr, hi_f, 1.0, hi_g);
+            if flat {
+                for f in &mut chain[1..4] { f.normalise(1., 0., 0., 1., 0., 0.); }
+            } else {
+                chain[1].set_low_shelf(sr, lo_f, 1.0, lo_g);
+                chain[2].set_peaking(sr, b.mid_f, b.mid_q, b.mid_g);
+                chain[3].set_high_shelf(sr, hi_f, 1.0, hi_g);
+            }
             if b.lp_on { chain[4].set_lpf(sr, lp, 0.707); }
         }
 
-        let dyn_gain = p(P_DYN_GAIN);
         if bypassed || (dyn_gain >= 0.0 && self.dynamic.is_idle()) {
             // The static EQ, exactly as it was before the dynamic band.
             self.process_static(shared, l, &b, bypassed, 0);
@@ -323,6 +332,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.shared.scope.reset_fade();
+        self.dsp = EqDsp::new(self.dsp.sample_rate, self.shared.params[P_OUTPUT].load(Ordering::Relaxed));
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -334,7 +348,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // is this plugin's.
         let (dsp, shared) = (&mut self.dsp, self.shared);
         superduper_synth_core::effect::stereo_block(&**shared, &process, &mut audio, &mut events, |l_in, l_out, r| {
-            dsp.process(shared, (l_in, l_out), r);
+            dsp.process_block(shared, (l_in, l_out), r, false);
         })
     }
 }

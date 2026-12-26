@@ -44,10 +44,14 @@ fn effects_dir() -> PathBuf {
 
 /// Extract the body of every `fn process(` in `src`, by brace matching.
 fn process_bodies(src: &str) -> Vec<(usize, String)> {
+    bodies(src, "fn process(")
+}
+
+fn bodies(src: &str, signature: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let bytes = src.as_bytes();
     let mut from = 0;
-    while let Some(rel) = src[from..].find("fn process(") {
+    while let Some(rel) = src[from..].find(signature) {
         let start = from + rel;
         // Find the opening brace of the body (skip the signature).
         let Some(brace_rel) = src[start..].find('{') else { break };
@@ -182,4 +186,27 @@ fn process_bodies_obey_the_rt_rules() {
          main thread via request_callback(), or hand it over with try_lock.",
         violations.join("\n  ")
     );
+}
+
+/// Reset can silence both paths for longer than the fade (Denoise, LinEQ).
+/// Supplement the kit's output comparison without instrumenting shipped DSP.
+#[test]
+fn runner_fades_are_reset() {
+    let mut checked = 0;
+    for entry in std::fs::read_dir(effects_dir()).unwrap() {
+        let dir = entry.unwrap().path().join("src");
+        let Ok(src) = std::fs::read_to_string(dir.join("lib.rs")) else { continue };
+        let code = strip_comments(&src);
+        let runners = ["scope.fade(", "stereo_block(", "run_ports(", "run_main_port(", "run_main_fading("];
+        if !runners.iter().any(|call| code.contains(call)) { continue; }
+        let reset = bodies(&code, "fn reset(").into_iter().any(|(_, body)| {
+            if body.contains(".scope.reset_fade(") { return true; }
+            let helper = std::fs::read_to_string(dir.join("reset.rs")).unwrap_or_default();
+            body.contains("self.clear_signal()") && bodies(&strip_comments(&helper), "fn clear_signal(")
+                .iter().any(|(_, b)| b.contains(".scope.reset_fade("))
+        });
+        assert!(reset, "{}: host reset must settle the shared fade", dir.display());
+        checked += 1;
+    }
+    assert!(checked >= 28, "only {checked} runner fades found");
 }

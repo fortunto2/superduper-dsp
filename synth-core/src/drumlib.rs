@@ -345,7 +345,10 @@ pub struct SampleHit {
 pub const SAMPLE_DECAY_SCALE: f32 = 6.0;
 
 impl SampleHit {
-    pub fn is_active(&self) -> bool { self.sample.is_some() }
+    /// Silence a hit without dropping its sample on the reset callback.
+    pub fn stop(&mut self) { self.env = 0.0; }
+
+    pub fn is_active(&self) -> bool { self.env > 0.0 && self.sample.is_some() }
 
     pub fn start(&mut self, s: std::sync::Arc<crate::sfz::SampleBuf>, host_sr: f32, tune_st: f32, decay_s: f32, gain: f32) {
         self.step = 2f64.powf(tune_st as f64 / 12.0) * s.sample_rate as f64 / host_sr as f64;
@@ -370,6 +373,7 @@ impl SampleHit {
 
     #[inline]
     pub fn process(&mut self) -> (f32, f32) {
+        if self.env == 0.0 { return (0.0, 0.0); }
         let (frames, a0, b0, a1, b1) = {
             let Some(s) = self.sample.as_ref() else { return (0.0, 0.0) };
             let i = self.pos.floor() as isize;

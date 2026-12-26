@@ -138,6 +138,8 @@ fn quality_snapshot() {
         s.record(format!("note{key}_peak_db"), db(probes::peak(&l)));
         s.record(format!("note{key}_max_step"), probes::max_step(&l));
     }
+    // The transition renders also increment LOADS_COMPLETED.
+    let _serial = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     sdsp_test_kit::params::record_table(&mut s, superduper_piano::PARAMS);
     s.finish();
 }

@@ -274,6 +274,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
     }
 
     fn reset(&mut self) {
+        self.shared.scope.reset_fade();
         self.restorer.reset();
     }
 
@@ -288,10 +289,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
         let sr = self.sample_rate;
         let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
-        // Bypass keeps the restorer running at Mix 0: its dry line is the
-        // latency delay, so PDC stays put and un-bypass plays no stale audio.
-        let bypassed = shared.bypass.load(Ordering::Relaxed);
-        self.restorer.set(settings_for(load, bypassed));
+        self.restorer.set(settings_for(load, false));
         let learn = load(P_LEARN) >= 0.5;
         if learn != self.restorer.denoiser().is_learning() {
             self.restorer.learn(learn);
@@ -320,23 +318,29 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
         let (restorer, output) = (&mut self.restorer, &mut self.output);
         superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |bp, l_read, l_write, r| {
+            let fade = shared.scope.fade(bp, l_read.len());
+            // Fixed scratch even if the host exceeds its advertised block size.
+            const N: usize = 512;
+            let mut dry = [[0.; N]; 2];
+            let mut render = |start: usize, ch: &mut [&mut [f32]]| {
+                restorer.process_tapped(ch, |c, at, x| {
+                    if !fade.wet() { dry[c][at..at+x.len()].copy_from_slice(x); }
+                });
+                output.apply(output_db_t, ch);
+                if !fade.wet() {
+                    for (buf, d) in ch.iter_mut().zip(&dry) {
+                        for (i, y) in buf.iter_mut().enumerate() { *y = fade.mix(start+i, d[i], *y); }
+                    }
+                }
+            };
             l_write.copy_from_slice(l_read);
-            match r {
-                Some((r_read, r_write)) => {
-                    r_write.copy_from_slice(r_read);
-                    let mut ch = [&mut *l_write, &mut *r_write];
-                    restorer.process(&mut ch);
-                    if !bp {
-                        output.apply(output_db_t, &mut ch);
-                    }
+            if let Some((rr, rw)) = r {
+                rw.copy_from_slice(rr);
+                for (i,(l,r)) in l_write.chunks_mut(N).zip(rw.chunks_mut(N)).enumerate() {
+                    render(i*N, &mut [l,r]);
                 }
-                None => {
-                    let mut ch = [&mut *l_write];
-                    restorer.process(&mut ch);
-                    if !bp {
-                        output.apply(output_db_t, &mut ch);
-                    }
-                }
+            } else {
+                for (i,l) in l_write.chunks_mut(N).enumerate() { render(i*N, &mut [l]); }
             }
         })?;
         Ok(ProcessStatus::Continue)

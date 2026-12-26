@@ -200,11 +200,18 @@ impl Restorer {
     pub fn reset(&mut self) {
         self.denoise.reset();
         self.dereverb.reset();
-        self.reset_neural();
+        // The idle network may not have a thread-local FFT cache yet.
+        // Switching into Neural already flushes it in set().
+        if self.settings.mode == Mode::Neural { self.reset_neural(); }
         self.dry.reset();
     }
 
     pub fn process(&mut self, channels: &mut [&mut [f32]]) {
+        self.process_tapped(channels, |_, _, _| {});
+    }
+
+    /// Expose the aligned dry samples before the next chunk reuses the scratch.
+    pub fn process_tapped(&mut self, channels: &mut [&mut [f32]], mut tap: impl FnMut(usize, usize, &[f32])) {
         let mix = (self.settings.mix_pct / 100.0).clamp(0.0, 1.0);
         let nch = channels.len().min(self.scratch.len());
         let len = channels.iter().take(nch).map(|c| c.len()).min().unwrap_or(0);
@@ -218,6 +225,7 @@ impl Restorer {
                 dry[..n].copy_from_slice(&src[at..at + n]);
             }
             self.mix_chunk(channels, nch, at, n, mix);
+            for (ch, dry) in self.scratch.iter().take(nch).enumerate() { tap(ch, at, &dry[..n]); }
             at += n;
         }
     }

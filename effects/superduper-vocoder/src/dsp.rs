@@ -711,7 +711,7 @@ pub struct Vocoder {
     /// Last-block per-band envelope levels for the Classic activity meter.
     viz_bars: [f32; MAX_BANDS],
 }
-
+mod reset;
 impl Vocoder {
     pub fn new(sr: f32) -> Self {
         let dl = || LatencyDelay::new(STFT_LATENCY);

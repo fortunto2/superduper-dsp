@@ -51,6 +51,7 @@ fn denoise_is_in_the_chain_and_lowers_the_noise_between_bursts() {
         &vec![(0, 0.0), (1, 20.0)],
         &learn,
         StageIo {
+            track: "",
             input: &input,
             sidechain: None,
             bpm: None,
@@ -81,6 +82,7 @@ fn a_dry_denoise_comes_out_sample_aligned_with_its_input() {
         &vec![(8, 0.0)],
         &Vec::new(),
         StageIo {
+            track: "",
             input: &input,
             sidechain: None,
             bpm: None,
@@ -114,7 +116,7 @@ fn level(a: &Audio, from: f64, to: f64) -> f64 {
 /// One stage, written as TOML, over `input`.
 fn through(stage: &str, input: &Audio, sidechain: Option<&Audio>) -> Result<Audio, String> {
     let st = resolve_stage(&toml::from_str(stage).unwrap())?;
-    (st.spec.render)(&st.params, &st.auto, StageIo { input, sidechain, bpm: None })
+    (st.spec.render)(&st.params, &st.auto, StageIo { track: "", input, sidechain, bpm: None })
 }
 
 #[test]
@@ -161,7 +163,7 @@ fn a_broken_sample_stops_the_render_where_it_appears() {
     }
     let broken: &'static PluginSpec = Box::leak(Box::new(PluginSpec { key: "broken", render: breaks, ..*spec("eq") }));
     let chain = |input: Audio, stages: &[ResolvedStage]| {
-        render::run_chain("", input, stages, None, &mut render::SidechainCache::new(), None, false)
+        render::run_chain("", "", input, stages, None, &mut render::SidechainCache::new(), None, false)
     };
     let stage = |spec| ResolvedStage { spec, params: vec![], auto: vec![], sidechain: None };
     assert!(chain(tone(440.0, 0.3, 1.0), &[stage(spec("eq"))]).is_ok());
@@ -362,7 +364,7 @@ fn space_is_stereo_by_default_and_distance_moves_the_source_away() {
         let cfg: StageCfg = toml::from_str(&format!("plugin = \"space\"\nparams = {{ {extra} }}")).unwrap();
         let st = resolve_stage(&cfg).unwrap();
         let a = tone(1.0);
-        let out = (st.spec.render)(&st.params, &st.auto, StageIo { input: &a, sidechain: None, bpm: None }).unwrap();
+        let out = (st.spec.render)(&st.params, &st.auto, StageIo { track: "", input: &a, sidechain: None, bpm: None }).unwrap();
         let rms = |x: &[f32]| (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
         20.0 * ((rms(&out.l) + rms(&out.r)) / (rms(&a.l) + rms(&a.r))).log10()
     };
@@ -671,7 +673,7 @@ fn a_morph_without_a_target_is_an_error() {
         let st = resolve_stage(&toml::from_str(&format!("plugin='morph'\n{stage}")).unwrap()).unwrap();
         let mut keys = render::SidechainCache::new();
         keys.publish("target", &tone(110.0, 0.4, 0.3));
-        render::run_chain("", tone(220.0, 0.4, 0.3), &[st], sidechain, &mut keys, None, false)
+        render::run_chain("", "", tone(220.0, 0.4, 0.3), &[st], sidechain, &mut keys, None, false)
     };
     assert!(morph("params={Source=0}", None).err().expect("no sidechain, render passed").contains("sidechain"));
     assert!(morph("automate={Source=[[0,2],[0.1,0]]}", None).is_err());
@@ -743,4 +745,32 @@ fn the_registry_knows_every_sidechain_input() {
         let ports = handle.get_extension::<clack_extensions::audio_ports::PluginAudioPorts>().unwrap();
         assert_eq!(spec.sidechain, ports.count(&mut handle, true) > 1, "{}", spec.key);
     }
+}
+
+#[test]
+fn track_name_reaches_the_plugin_bus() {
+    // Each process owns its bus. Do not change the bus of concurrent tests.
+    if std::env::var_os("SDSP_TRACK_TEST_CHILD").is_none() {
+        let dir = std::env::temp_dir().join(format!("sdsp-track-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("track_name_reaches_the_plugin_bus")
+            .env("SDSP_TRACK_TEST_CHILD", "1").env("SUPERDUPER_BUS", dir.join("test.bus"))
+            .env("HOME", &dir).env("USERPROFILE", &dir).status().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(status.success());
+        return;
+    }
+    let reader = superduper_dsp_sdk::bus::Reader::open().unwrap();
+    let entry = PluginEntry::load_from_clack::<SinglePluginEntry<superduper_eq::SuperDuperEq>>(
+        c"/sdsp-chain/eq").unwrap();
+    let (_plugin, _) = instantiate(&entry, c"co.superduperai.eq", "Bass DI").unwrap();
+    for _ in 0..100 {
+        if reader.read_all().iter().any(|s| s.track == "Bass DI" && !s.is_bus()) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let tracks: Vec<_> = reader.read_all().into_iter().map(|s| s.track).collect();
+    panic!("expected Bass DI, published {tracks:?}");
 }

@@ -448,6 +448,20 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.shared.scope.reset_fade();
+        self.engine.stop_notes();
+        self.key_map = std::array::from_fn(|i| i as u8);
+        self.midi_pedal = 0.;
+        self.pedal_sent = -1.;
+        self.audition_key = None;
+        self.audition_blocks = 0;
+        self.gui_playing = None;
+        self.activity.fill(0);
+        self.tilt_l = Tilt::default();
+        self.tilt_r = Tilt::default();
+    }
+
     fn process(&mut self, process: Process, mut audio: Audio, events: Events) -> Result<ProcessStatus, PluginError> {
         // Song time for the bus key frames; their flush runs when this drops.
         let _block = self.shared.scope.block(process.transport);
@@ -492,7 +506,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             }
         }
 
-        let bypassed = shared.bypass.load(Ordering::Relaxed);
+        let fade = shared.scope.fade(shared.bypass.load(Ordering::Relaxed), audio.frames_count() as usize);
         let out_gain = 10f32.powf(p(P_OUTPUT) / 20.0);
         let tilt = (p(P_TONE) / 6.0).clamp(-1.0, 1.0);
         let width = p(P_WIDTH);
@@ -515,7 +529,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 }
                 let start = batch.first_sample().min(frames);
                 let end = batch.next_batch_first_sample().unwrap_or(frames).min(frames);
-                if end > start && !bypassed {
+                if end > start {
                     self.engine.render(&self.inst, &mut out_l[start..end], &mut out_r[start..end]);
                 }
             }
@@ -532,8 +546,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                     l = m + s;
                     r = m - s;
                 }
-                out_l[i] = l * out_gain;
-                out_r[i] = r * out_gain;
+                out_l[i] = fade.mix(i, 0., l * out_gain);
+                out_r[i] = fade.mix(i, 0., r * out_gain);
                 shared.scope.push(0.5 * (out_l[i] + out_r[i]));
             }
         }

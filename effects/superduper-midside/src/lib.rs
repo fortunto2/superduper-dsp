@@ -208,6 +208,12 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.shared.scope.reset_fade();
+        self.side_hp.clear();
+        self.side_hp2.clear();
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -246,9 +252,9 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             self.side_hp_freq = mono_below_t;
         }
 
-        // Encode/Decode and bypass skip the filters: clear them so coming
+        // Encode/Decode skip the filters: clear them so coming
         // back to Width does not replay a stale low-frequency history.
-        if mode == 1 || mode == 2 || shared.bypass.load(Ordering::Relaxed) {
+        if mode == 1 || mode == 2 || shared.scope.was_dry() {
             self.side_hp.clear();
             self.side_hp2.clear();
         }

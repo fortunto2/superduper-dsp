@@ -15,6 +15,7 @@ pub fn home_dir() -> std::path::PathBuf {
 }
 
 pub mod analysis;
+pub mod bypass;
 pub mod dsp_blocks;
 pub mod peak_limit;
 pub mod formant;

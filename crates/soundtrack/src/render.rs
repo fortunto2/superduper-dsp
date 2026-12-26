@@ -30,13 +30,13 @@ pub struct Rendered {
     pub tracks: Vec<String>,
 }
 
-/// `sdsp-chain` on PATH, else the shared release build.
+/// Explicit override, shared release build, then PATH.
 pub fn chain_bin() -> PathBuf {
     if let Ok(p) = std::env::var("SDSP_CHAIN") {
         return PathBuf::from(p);
     }
-    let home = std::env::var("HOME").unwrap_or_default();
-    let built = PathBuf::from(home).join(".cargo-target/release/sdsp-chain");
+    let built = superduper_dsp_sdk::home_dir().join(".cargo-target/release")
+        .join(format!("sdsp-chain{}", std::env::consts::EXE_SUFFIX));
     if built.exists() {
         return built;
     }
@@ -520,4 +520,24 @@ mod toml_str_tests {
             Some(r"\\?\C:\Users\kid\Temp\lv\kick.wav")
         );
     }
+}
+
+#[test]
+fn chain_under_userprofile_without_home() {
+    if std::env::var_os("SDSP_CHAIN_HOME_CHILD").is_some() {
+        let profile = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+        assert_eq!(chain_bin(), profile.join(".cargo-target/release")
+            .join(format!("sdsp-chain{}", std::env::consts::EXE_SUFFIX)));
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("soundtrack-profile-{}", std::process::id()));
+    let release = dir.join(".cargo-target/release");
+    std::fs::create_dir_all(&release).unwrap();
+    std::fs::write(release.join(format!("sdsp-chain{}", std::env::consts::EXE_SUFFIX)), []).unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("chain_under_userprofile_without_home")
+        .env("SDSP_CHAIN_HOME_CHILD", "1").env_remove("HOME").env_remove("SDSP_CHAIN")
+        .env("USERPROFILE", &dir).status().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(status.success());
 }

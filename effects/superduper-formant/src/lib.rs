@@ -181,7 +181,7 @@ impl SharedParamsInner {
             drive: load(P_DRIVE),
             mix: load(P_MIX),
             output_lin: 10f32.powf(load(P_OUTPUT) / 20.0),
-            bypassed: self.bypass.load(Ordering::Relaxed),
+            bypassed: false,
         }
     }
 
@@ -393,6 +393,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.shared.scope.reset_fade();
+        self.fx.reset();
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -433,10 +438,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         }
 
         // ---- Main port ----------------------------------------------------
-        // Bypass stays the DSP's own (params.bypassed): its latency delay keeps
-        // running, so bypass never moves PDC. The runner feeds the bus scope.
         let (sc_l, sc_r) = (&self.sc_l[..n_frames], &self.sc_r[..n_frames]);
-        superduper_synth_core::effect::run_main_port_with(&**shared, &mut audio, |_bypassed, read_l, write_l, r| {
+        superduper_synth_core::effect::run_main_port(&**shared, &mut audio, |read_l, write_l, r| {
             match r {
                 Some((read_r, write_r)) => self.fx.process_stereo(read_l, read_r, write_l, write_r, sc_l, sc_r, &params),
                 None => {

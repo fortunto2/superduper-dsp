@@ -226,6 +226,16 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         Ok(Self::new(shared, sr))
     }
 
+    fn reset(&mut self) {
+        self.shared.scope.reset_fade();
+        self.delay_l.clear();
+        self.delay_r.clear();
+        self.dc_l = Default::default();
+        self.dc_r = Default::default();
+        self.fb_l = 0.;
+        self.fb_r = 0.;
+    }
+
     fn process(
         &mut self,
         process: Process,

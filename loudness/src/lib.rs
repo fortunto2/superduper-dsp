@@ -403,7 +403,7 @@ impl TruePeakDetector {
 
     #[inline]
     pub fn process_stereo(&mut self, l: f32, r: f32) {
-        self.feed(l, r, false)
+        self.feed(l, r, false, true, true)
     }
 
     /// Mono feed — same interpolator, half the MACs of `process_stereo(x, x)`.
@@ -411,20 +411,21 @@ impl TruePeakDetector {
     /// convolutions of the same sample.
     #[inline]
     pub fn process_mono(&mut self, x: f32) {
-        self.feed(x, 0.0, true)
+        self.feed(x, 0.0, true, true, true)
     }
 
     #[inline]
-    fn feed(&mut self, l: f32, r: f32, mono: bool) {
+    fn feed(&mut self, l: f32, r: f32, mono: bool, sample: bool, interpolate: bool) {
         // Raw-sample peak (phase 0 of the interpolator).
         let raw = if mono { l.abs() } else { l.abs().max(r.abs()) };
-        if raw > self.peak {
+        if sample && raw > self.peak {
             self.peak = raw;
         }
         // Push into the ring history.
         self.hist_l[self.pos] = l;
         self.hist_r[self.pos] = if mono { 0.0 } else { r };
         self.pos = (self.pos + 1) % TP_TAPS;
+        if !interpolate { return; }
         // Inter-sample estimates at t = 1/4, 2/4, 3/4 between history
         // samples via the polyphase FIR. Read order: m = 0 is the newest.
         for phase in &self.phases {
@@ -442,6 +443,28 @@ impl TruePeakDetector {
                 self.peak = p;
             }
         }
+    }
+
+    /// End of a finite stream. Complete delayed intervals with silence.
+    pub fn finish(mut self) -> f32 {
+        for _ in 0..TP_TAPS / 2 { self.process_stereo(0., 0.); }
+        self.dbtp()
+    }
+
+    /// Score [start, end) in a file. A phase emitted at frame t belongs to
+    /// the interval starting at t - delay. Neither shoulder contributes raw peaks.
+    pub fn section(l: &[f64], r: &[f64], start: usize, end: usize) -> f32 {
+        let mut tp = Self::new();
+        let delay = TP_TAPS / 2;
+        if start == 0 && end == l.len() && end == r.len() {
+            for (&a, &b) in l.iter().zip(r) { tp.process_stereo(a as f32, b as f32); }
+            return tp.finish();
+        }
+        for i in start.saturating_sub(delay - 1)..end + delay {
+            let at = |x: &[f64]| x.get(i).copied().unwrap_or_default() as f32;
+            tp.feed(at(l), at(r), false, (start..end).contains(&i), start == 0 || i >= start + delay);
+        }
+        tp.dbtp()
     }
 
     /// Current true-peak in dBTP (decibels relative to full scale,

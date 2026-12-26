@@ -100,11 +100,12 @@ impl DirectFirConvolver {
     /// mismatch keeps the old FIR instead of panicking — a panic here would
     /// take down the host's audio callback, and the rule against panicking in
     /// `process()` does not have an exception for "this should never happen".
-    pub fn replace_fir(&mut self, fir: Vec<f32>) -> bool {
+    pub fn replace_fir(&mut self, fir: impl AsRef<[f32]>) -> bool {
+        let fir = fir.as_ref();
         if fir.len() != self.fir.len() {
             return false;
         }
-        self.fir = fir;
+        self.fir.copy_from_slice(fir);
         // Don't clear history — would click. Coefficient swap is
         // generally smooth as long as the response shape is similar.
         true

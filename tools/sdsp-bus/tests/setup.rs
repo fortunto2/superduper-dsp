@@ -51,6 +51,15 @@ fn json_clients_merge_and_uninstall() {
 #[test]
 fn the_plugins_and_the_gateway_agree_on_the_home_folder() {
     assert_eq!(superduper_dsp_sdk::home_dir(), superduper_synth_core::home_dir());
+    let profile = std::env::temp_dir().join("sdsp-test-profile");
+    if std::env::var_os("SDSP_PROFILE_CHILD").is_some() {
+        assert_eq!(superduper_dsp_sdk::home_dir(), profile);
+        return;
+    }
+    assert!(std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "the_plugins_and_the_gateway_agree_on_the_home_folder"])
+        .env("SDSP_PROFILE_CHILD", "1").env_remove("HOME").env("USERPROFILE", profile)
+        .status().unwrap().success());
 }
 
 #[test]

@@ -4,7 +4,7 @@
 
 Vocal cleanup chain — de-esser + plosive killer + hum remover +
 de-clicker + body cut, with frequency-tracking sibilance detection
-and a 2-band Sub Mode.
+and a Sub Mode for a second instance in a two-band setup.
 
 | | |
 |---|---|
@@ -15,16 +15,16 @@ and a 2-band Sub Mode.
 
 ## What it does
 
-Five independent stages, each toggleable:
+Five cleanup stages and a level rider.
 
-1. **De-Esser** — phase-coherent peaking-EQ cut at `Ess Freq` with
-   bandwidth controlled by `Ess Range`. When `Ess Track` is on, the
+1. **De-Esser** — peaking cut at Ess Freq with Q 2.5. Ess Range
+   scales the cut depth. When Ess Track is on, the
    centre frequency steers between 4.5 kHz (`s`) and 9 kHz (`sh`)
    based on which sub-band carries more energy (Sibalance-style).
-2. **Plosive Killer** — sub-200 Hz transient detector → dynamic HPF
-   cut when a `p`/`b` pop crosses the threshold.
-3. **Hum Remover** — adaptive notch bank on the 50/60 Hz fundamental
-   + 5 harmonics. Tame mains hum without notching the voice.
+2. **Plosive Killer** — turns down the low band when its level exceeds
+   Plos Thr. Plos Freq sets the split from 40 to 250 Hz.
+3. **Hum Remover** — six notches at Hum Freq (50–60 Hz) and its
+   next five harmonics.
 4. **De-Clicker** — short/long envelope ratio detector for mouth
    noise between phrases.
 5. **Lo body cut** — peaking-EQ in the 300-3000 Hz region for
@@ -32,7 +32,7 @@ Five independent stages, each toggleable:
 
 ## Parameters
 
-23 params total. Groups:
+26 parameters in these groups.
 
 | Group | Params |
 |---|---|
@@ -42,20 +42,21 @@ Five independent stages, each toggleable:
 | Hum | Hum On, Hum Freq, Hum Str |
 | De-Click | Clk Sens, Clk Amt, Clk Floor |
 | Sidechain | Ext Key |
+| Bus key | Rider, Rider Target, Rider Max |
 | Output | Output, Mix, Sub Mode |
 
 ## Workflow
 
-1. Engage **Listen** to monitor only the sibilance the de-esser cuts.
+1. Turn on **Ess Listen** to hear the cuts. Set Lo Amt to 0 to isolate the de-esser.
 2. Set **Ess Freq** to the centre of the harshness (4-9 kHz).
 3. Lower **Ess Thr** until the GR meter ducks 4-8 dB on loud `s`.
-4. Turn Listen off — the cut is in place.
-5. **Ess Range** narrows the peaking-EQ Q (1.0 = wide, 0.3 = surgical).
+4. Turn Ess Listen off to hear the result.
+5. **Ess Range** scales the cut from zero to full depth. Q stays at 2.5.
 
 ## Sub Mode (2-band de-esser)
 
-When ON, only the de-esser core runs — Plosive Killer, Hum Remover,
-De-Click, and Lo body cut are bypassed in the audio thread. Use as the
+Sub Mode bypasses the plosive, hum, click and Lo stages. The rider
+can still run. Use this as the
 **2nd instance in a 2-band chain**:
 
 - First instance: full Vocal, any preset (e.g. `Bright Vocal`).
@@ -68,29 +69,30 @@ double-processing the shared cleanup stages.
 
 ## Presets
 
+- **Init** — default settings
 - **Rap Vocal** — moderate de-ess at 6 kHz, light de-click
 - **Bright Vocal** — pop/female, sibilance at 7 kHz
 - **Heavy De-Ess** — aggressive for over-bright recordings
 - **Click Only** — clean dry takes without touching tone
 - **Podcast** — gentle transparent cleanup
-- **Sib 1 (s)** — first band of 2-band chain (5.5 kHz, narrow)
-- **Sib 2 (sh)** — second band, Sub Mode (8 kHz, narrow)
-- **Sib Master** — broadband sibilance on master bus
+- **Sib 1 (s)** — 5.5 kHz, Ess Range 0.3
+- **Sib 2 (sh)** — 8 kHz, Ess Range 0.3, Sub Mode
+- **Sib Master** — Ess Track and Sub Mode on
 
 ## Spectrum overlays
 
 The spectrum strip shows colour-coded markers for each stage:
 
 - **Green** dashed line — de-esser cut (Ess Freq, tracked or static),
-  with translucent zone showing Ess Range bandwidth
-- **Red** — Plosive HPF cutoff + tinted zone below
+  with shading driven by Ess Range. The shading does not show filter bandwidth.
+- Red — Plos Freq and the band below it
 - **Violet** — Hum fundamental + 5 harmonic markers
 - **Cyan** — Lo band centre (only when Lo Amt > 0)
 
 ## Sidechain (Ext Key)
 
 When `Ext Key` is on, the de-esser detector listens to the sidechain
-input (port 2) instead of the dry signal. Route a separate trigger
+input (second input, index 1) instead of the dry signal. Route a separate trigger
 track via REAPER's pin connector — useful when the lead vocal is
 already heavily processed and the unprocessed take is on a hidden
 track.

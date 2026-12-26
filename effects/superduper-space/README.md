@@ -23,7 +23,7 @@ smoothed, so a move never clicks. No latency.
 
 ## Layouts
 
-Stereo (L −30°, R +30°) · Quad (±45°, ±135°) · 5.1 (L R C LFE Ls ±110°) ·
+Stereo (L −30°, R +30°) · Quad (±45°, ±135°) · 5.1 (L R C LFE Ls Rs ±110°) ·
 7.1 (Ls ±90°, Lb ±150°) · 7.1.4 (+ Tfl Tfr ±45°, Tbl Tbr ±135° overhead).
 The default stereo output folds every layout onto channels 1–2 automatically.
 In hosts supporting CLAP audio-ports-config, select **12 speakers** and turn
@@ -42,8 +42,8 @@ azimuth, to hear the placement on headphones or a stereo track).
 
 `plugin_get(track, "Space", "position")` → `{x, y, z, spread, distance,
 azimuth_deg, layout, layouts[], speakers[{channel, name, azimuth_deg, height,
-gain}]}` — the gains are what the last block used, so the agent sees the
-placement as sound. `plugin_set(track, "Space", "position", {"x": 0.6, "y":
+gain}]}` — the gain for each speaker averages its left and right panning
+targets. `plugin_set(track, "Space", "position", {"x": 0.6, "y":
 -0.3, "layout": "7.1.4", "z": 0.5})` moves it; `plugin_params` /
 `plugin_set_params` reach every parameter. The bus scope carries the stereo
 fold, so the mix map still shows the track.
@@ -54,5 +54,6 @@ fold, so the mix map still shows the track.
 that speaker (every layout); between two is equal-power and only those two;
 height moves energy to the top ring and nowhere else on 7.1; Spread 1 is every
 speaker alike; distance cues; azimuth from the map; the `position` document
-round-trips; through a real CLAP host the default placement lands on the
-centre speaker alone, hard right on Rs, and Monitor folds onto channels 1–2.
+round-trips. With 12 outputs and Monitor off, the front-centre test uses
+Width 0 to isolate the centre speaker. At the default Width 1 a stereo
+input also feeds left and right.

@@ -22,25 +22,21 @@ filter sweeps on the master bus.
 | BP | Band-pass — telephone / radio |
 | Notch | Band-reject — pull a resonance out |
 
-Resonance ranges up to self-oscillation. Crank it close to 1 for the
-characteristic shriek; modulate `Cutoff` with the LFO or by hand for
-build-up filters.
+Raise Reso for a peak near Cutoff. Modulate Cutoff with the LFO or by hand.
 
 ## Drive
 
-Saturator after the filter:
+Drive runs before the filter.
 
 | Mode | Curve |
 |---|---|
 | Tanh | Soft symmetric — clean overdrive |
-| Tape | Asymmetric — 2nd-harmonic warmth |
-| Tube | Odd harmonics — honk |
-
-Drive + Resonance interact: high drive softens the resonant peak.
+| Tape | Symmetric soft clip |
+| Tube | Asymmetric clip |
 
 ## LFO
 
-- **Shape** — Sine / Tri / Square / Saw / Random S+H
+- **LFO Shp** — Sine / Tri / Saw / Square
 - **Free mode** — Rate in Hz
 - **Sync mode** — locks Rate to host BPM via tempo division
   (1/1 down to 1/16t, dotted + triplet variants)
@@ -50,24 +46,26 @@ Drive + Resonance interact: high drive softens the resonant peak.
 Sidechain-style envelope from the input signal modulates Cutoff:
 
 - Positive **Env Dpt** opens the filter on transients ("wah" on drum hits)
-- **Atk** / **Rel** shape the follower curve
+- Env Atk and Env Rel set the follower times
 
 ## Parameters
 
 | Param | Range | Default |
 |---|---|---|
 | Type | LP / HP / BP / Notch | LP |
-| Cutoff | 20 Hz..20 kHz (log) | 1000 |
-| Reso | 0..1 | 0.3 |
-| Drive Mode | Tanh / Tape / Tube | Tanh |
+| Cutoff | 0..127 (20 Hz..20 kHz, log) | 90 |
+| Reso | 0..0.97 | 0.4 |
+| DrvType | Off / Tanh / Tape / Tube | Tanh |
 | Drive | 0..1 | 0 |
-| LFO Shape | Sine / Tri / Sq / Saw / S+H | Sine |
+| LFO Shp | Sine / Tri / Saw / Square | Sine |
 | LFO Sync | bool | off |
 | LFO Rate | 0.05..20 Hz | 0.5 |
-| LFO Div | 1/1..1/16t | 1/4 |
-| LFO Dpt | 0..1 | 0 |
-| Env Dpt | -1..+1 | 0 |
-| Env Atk | 0.5..50 ms | 5 |
-| Env Rel | 10..500 ms | 100 |
-| Output | -24..+24 dB | 0 |
+| LFO Div | 0..16 (1/1 to 1/16t, indices 11–16 use 1/16t) | 6 (1/4t) |
+| LFO Dpt | -60..+60 semitones | 0 |
+| Env Dpt | -60..+60 semitones | 0 |
+| Env Atk | 0.1..200 ms | 5 |
+| Env Rel | 5..1000 ms | 120 |
+| Output | -24..+12 dB | 0 |
 | Mix | 0..1 | 1 |
+| Key Mod | -4..+4 octaves | 0 |
+| Key Range | 6..40 dB | 24 |

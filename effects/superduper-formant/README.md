@@ -50,8 +50,8 @@ speak.
 `Drive` — saturates **before** the resonators. Matters more than it looks: a pure
 sine has nothing for a formant to pick out, so add Drive when the input is too
 clean to articulate.
-`Mix` `Output` — wet/dry and trim. `Preset` — stepped selector, so a host or an
-MCP agent can recall a vowel without opening the GUI.
+`Mix` `Output` — wet/dry and trim. `Preset` displays the selection.
+Use host preset loading or the MCP `preset` document to recall a vowel.
 
 ## MIDI CC
 

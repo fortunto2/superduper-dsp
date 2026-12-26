@@ -15,9 +15,8 @@ chorus → reverb (50 m / 28 s). Massive, modulated, dreamy tails.
 ## What it does
 
 Long-tail texture reverb. Two large reverbs in series with a stereo
-chorus between them. Output is naturally wide and modulated. Tail can
-sustain up to ~28 s. Use for pad atmospherics, vocal washes, ambient
-drone beds — not for natural-room emulation.
+chorus between them. The second reverb is set to 28 s. The combined
+tail can last longer. Use for pad atmospherics, vocal washes and drones.
 
 ## Parameters
 
@@ -25,11 +24,10 @@ drone beds — not for natural-room emulation.
 |---|---|
 | Mix | Wet/dry |
 | Width | Stereo spread |
-| Drive | Soft-clip on the wet path |
+| Drive | Soft clip before the reverb |
 | (Tilt, Duck Amount, Duck Attack, Duck Release) | Tone + sidechain duck |
 
 ## DSP
 
 Built on fundsp `Net` — built once at `activate()`, geometry never
-changes. Mix / Width / Drive / Tilt are post-process knobs on top of
-the static Net.
+changes. Drive feeds the network. Mix, Width and Tilt act on its output.

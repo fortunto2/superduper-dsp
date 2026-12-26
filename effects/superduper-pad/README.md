@@ -2,7 +2,7 @@
 
 ![SuperDuper Pad](../../docs/screenshots/pad.png)
 
-Polyphonic MIDI pad synth. 8 voices, TPT/ZDF SVF + tanh, click-free
+Polyphonic MIDI pad synth. 2–16 voices (default 8), TPT/ZDF SVF + tanh, click-free
 voice steal, soft-fade choke, MIDI CC + pitch-bend.
 
 | | |
@@ -14,19 +14,17 @@ voice steal, soft-fade choke, MIDI CC + pitch-bend.
 ## Engine
 
 Per voice: 4-partial oscillator + TPT/ZDF SVF lowpass + tanh
-saturation + ADSR envelope. 8-voice pool with age-based stealing —
-oldest voice (or first-released, if any) gets re-assigned on overflow.
-
-Voice steal preserves SVF integrator state + oscillator phases so
-there's **no click** on overflow. Envelope re-gates via `gate_on()`
-which resumes from the current level (no zero-attack jump).
+saturation and an envelope with delay, attack, hold, decay, sustain
+and release. At the polyphony limit the quietest releasing voice is
+chosen first, otherwise the oldest. It fades before the new note starts.
 
 ## Parameters
 
 | Group | Params |
 |---|---|
-| Tone | Cutoff, Resonance, Drive |
-| Envelope | Attack, Decay, Sustain, Release |
+| Tone | Cutoff, Resonance, Drive, Width |
+| Envelope | Env Delay, Attack, Env Hold, Decay, Sustain, Release |
+| Voices | Polyphony |
 | Modulation | Modulation depth (CC 1 routing) |
 | Pitch | Bend Range (semitones) |
 | Output | Output |

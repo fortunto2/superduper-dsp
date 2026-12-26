@@ -18,18 +18,19 @@ input, M/S mode, and an oversampled ceiling clipper.
 | Mode | Character |
 |---|---|
 | **Clean** | Giannoulis-Massberg-Reiss soft-knee — transparent, SSL-style |
-| **Pump** | FET 1176 attack character — adds punch on drum bus / parallel |
-| **Smooth** | Optical LA-2A-style — slow, gentle, sustained material (vocals, bass) |
+| **Pump** | More gain reduction over the first 6 dB above the knee |
+| **Smooth** | Smoothstep interpolation across the knee |
 
 ## Parameters
 
 | Group | Params |
 |---|---|
 | Compression | Threshold, Ratio, Knee, Curve |
-| Envelope | Attack, Hold, Release, Range, Auto Release |
-| Detector | SC HPF, Link, M/S mode |
+| Envelope | Attack, Hold, Release, Range, Auto Rel |
+| Detector | Detector, SC HPF, Link, M/S, Peak Crest, Release Peak, Release RMS |
+| Bus key | Key, Key Lo, Key Hi |
 | Lookahead | Lookahead |
-| Output | Makeup, Ceiling, Mix, Oversampling |
+| Output | Makeup, Ceiling, Mix, OS |
 
 ## Lookahead
 
@@ -40,14 +41,14 @@ keeps parallel buses phase-aligned.
 ## Sidechain HPF
 
 Detector-only HPF so kick / sub-bass doesn't pump the comp on a full
-mix. Off / 60 / 100 / 150 / 200 Hz. The audio path is untouched —
+mix. Off / 80 (default) / 150 / 300 Hz. The audio path is untouched —
 this only shapes what the envelope follower sees.
 
 ## M/S mode
 
-When ON the comp operates in Mid/Side: detector hears the **Mid**
-channel, GR applies to both M and S equally. Use to compress the
-centre without squashing reverb tails in the sides.
+M/S feeds both Mid and Side into the internal detector. Link blends
+their mean absolute level with the larger one. The same gain reduction
+applies to both channels.
 
 ## External sidechain
 

@@ -2,7 +2,8 @@
 
 ![SuperDuper Drum](../../docs/screenshots/drum.png)
 
-6 analog-synthesis drum voices on consecutive white keys C-D-E-F-G-A.
+Six drum pads plus GM toms. Note Map defaults to Auto, which checks GM
+first and uses the white keys for unmapped notes.
 Kick / Snare / HH closed / HH open / Clap / Cowbell. On-screen
 mini-keyboard, mouse-click pads, MIDI passthrough.
 
@@ -14,14 +15,17 @@ mini-keyboard, mouse-click pads, MIDI passthrough.
 
 ## Voice map
 
-| MIDI Note | Voice | Synthesis |
+Choose White Keys for this mapping across MIDI notes 12–108. GM and
+Auto also play toms on 41, 43, 45, 47, 48 and 50.
+
+| Key | Voice | Synthesis |
 |---|---|---|
-| C3 | Kick | Sine + pitch envelope + click |
-| D3 | Snare | Noise band-pass + tone oscillator |
-| E3 | HH closed | Square ring-mod + HP |
-| F3 | HH open | HH closed + longer decay |
-| G3 | Clap | Multi-tap noise burst |
-| A3 | Cowbell | Square ring-mod + BP |
+| C | Kick | Sine + pitch envelope + click |
+| D | Snare | Band-pass noise + two tones |
+| E | HH closed | Six square waves + band-pass |
+| F | HH open | HH closed + longer decay |
+| G | Clap | Multi-tap noise burst |
+| A | Cowbell | Two square waves + band-pass |
 
 ## Parameters per voice
 
@@ -30,6 +34,9 @@ mini-keyboard, mouse-click pads, MIDI passthrough.
 | Level | Voice output gain |
 | Tune | Pitch offset (kick boom, snare body, …) |
 | Decay | Tail length |
+| Pan | Left/right position |
+
+The six pads also have Src and Smp controls for sample playback.
 
 Plus master:
 
@@ -37,11 +44,11 @@ Plus master:
 |---|---|
 | Drive | Tanh saturation on the mix |
 | Master | Output gain |
-| Note Out | Pass MIDI through to downstream synths (Wave/Kubyz can play in unison) |
+| Note Out | Pass unmapped notes to downstream synths |
 
 ## Workflow
 
-- MIDI clips trigger the 6 pads via standard notes
+- MIDI clips trigger the pads and toms according to Note Map
 - `Note Out` lets a single MIDI clip drive both Drum and a melodic
   layer (bass synth on Wave / monophonic lead on Kubyz)
 - Mouse-click pads for live performance / programming without a

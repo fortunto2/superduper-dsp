@@ -4,7 +4,7 @@
 
 Linear-phase 3-band FIR mastering EQ. Same target curve as the
 parametric [EQ](../superduper-eq/README.md) but with **zero phase
-distortion** — no transient smearing, no phase rotation on bus.
+distortion** after delay compensation. Sharp cuts can cause pre-ringing.
 
 | | |
 |---|---|
@@ -27,27 +27,26 @@ aligned.
 
 ## Parameters
 
-Same layout as parametric EQ:
+Uses the static controls of the parametric EQ.
 
 | Group | Params |
 |---|---|
-| Low | Freq, Gain |
-| Mid | Freq, Gain, Q |
-| High | Freq, Gain |
+| Low | Low Freq, Low Gain |
+| Mid | Mid Freq, Mid Gain, Mid Q |
+| High | High Freq, High Gain |
+| Filters | HP, LP |
 | Output | Output |
 
 ## When to use LinEq vs EQ
 
-- **LinEq** — mastering. Surgical cuts that don't pre-ring or smear
-  transients. Linear-phase preserves the time-domain shape.
+- **LinEq** — mastering when the phase response matters.
 - **EQ (parametric)** — tracking, mixing. Lower latency (0 vs 21 ms).
   Phase-rotation can actually help "glue" — minimum-phase is more
   natural on individual sources.
 
 ## Linear-phase tradeoffs
 
-- **Pro** — no phase distortion, parallel bus stays in phase, no
-  transient time-smearing
+- **Pro** — constant group delay across frequencies
 - **Pro** — A/B against EQ is a fair magnitude-only comparison
 - **Con** — 21 ms latency (PDC handles it for offline, but live
   monitoring needs lookahead)

@@ -14,9 +14,11 @@ saturation, Stereo / Ping-Pong / Slap modes, and sidechain ducking.
 
 ## Modes
 
-- **Stereo** — L and R independent
+- **Stereo** — each feedback loop uses 80% of its own channel and 20% of the other.
 - **Ping-Pong** — repeats bounce L↔R
-- **Slap (Haas)** — 25-40 ms single tap, sub-ITD short delay (vocal width)
+- **Slap (Haas)** — Both wet taps use the left input without feedback.
+  The left tap follows Time and the right targets 25 ms.
+  Haas Width sets both to 25 ms.
 
 ## Parameters
 
@@ -25,6 +27,7 @@ saturation, Stereo / Ping-Pong / Slap modes, and sidechain ducking.
 | Time | Time, Width, Time Sync, Time Div, Mode |
 | Feedback | Feedback, Tone, Drive |
 | Output | Mix |
+| Ducking | Duck Amount, Duck Attack, Duck Release, Key Duck, Key Range |
 
 ## Sync
 
@@ -42,5 +45,5 @@ mode gives milliseconds via the Time knob.
 
 ## Sidechain
 
-Wet path runs through a Ducker — route the dry signal into the SC
-port for "delay only between phrases" effect.
+Route the trigger to the sidechain and raise Duck Amount above 0 dB
+to turn down the repeats during phrases.

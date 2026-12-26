@@ -39,9 +39,11 @@ R'   = Mid × MidGain - Side × SideGain × Width
 |---|---|---|
 | Mode | Width / Encode / Decode | Width |
 | Width | 0..2 | 1 |
-| Mid Gain | -12..+12 dB | 0 |
-| Side Gain | -12..+12 dB | 0 |
-| Output | -12..+12 dB | 0 |
+| Mid Gain | -24..+24 dB | 0 |
+| Sid Gain | -24..+24 dB | 0 |
+| Output | -24..+12 dB | 0 |
+| Mono Below | 0..400 Hz | 0 (off) |
+| MB Slope | 12 / 24 dB per octave | 12 |
 
 ## Encode/Decode workflow
 

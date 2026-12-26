@@ -27,8 +27,8 @@ Both honest answers are here:
 
 - **Live** — the read head trails the write head and, when it would fall off the
   end of the 12-second ring, skips forward to half a buffer behind. You hear a
-  continuous smear of the recent past with an occasional jump. Good for a pad
-  under a live source.
+  smear of the recent past with an occasional jump. On a fresh start,
+  dry audio can be followed by a gap while the stretch builds up.
 - **Freeze** — capture stops and the read head circles the last `Length` seconds
   forever. Sing one note, hit Freeze (or a sustain pedal, CC 64), and it becomes
   an infinite pad.
@@ -36,7 +36,7 @@ Both honest answers are here:
 ## Parameters
 
 `Stretch` — the ratio, 1× to 50×.
-`Window` — how much time each frame sees, 85 ms to 1.37 s. **This is the "how
+`Window` — how much time each frame sees, 85 ms to 1.37 s at 48 kHz. **This is the "how
 smeared" control**: short keeps rhythm and identity, long is pure wash. It's
 stepped rather than continuous so every value has a pre-built FFT plan and
 changing it never allocates on the audio thread; the display shows ms, because

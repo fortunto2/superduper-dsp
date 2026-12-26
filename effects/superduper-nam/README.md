@@ -9,14 +9,14 @@ through a pure-Rust inference port of [Steven Atkinson's NeuralAmpModelerCore](h
 | | |
 |---|---|
 | Category | Effect (audio-in → audio-out) |
-| Stereo | yes (independent per-channel network state) |
+| Stereo | Stereo dry path, mono wet path |
 | Sidechain | no |
 | Latency | 0 samples (causal inference) |
 
 ## What it does
 
-Runs a small WaveNet (4-50 layers, 8-16 channels) or LSTM (1-3 layers,
-8-40 hidden units) per sample on each channel. A trained `.nam` file
+The network processes the average of left and right once per sample.
+Both wet channels use that result. A trained `.nam` file
 captures the non-linear behaviour of a hardware preamp, tube amp, or
 overdrive pedal. Drop one on the plugin window or paste its URL — the
 plugin loads it on the fly. Built-in tube preamp default model if no
@@ -30,7 +30,7 @@ plugin loads it on the fly. Built-in tube preamp default model if no
 | Drive | 0..12 dB | 3 | Pushes the network further into non-linear range |
 | Output | -24..+24 dB | 0 | Post-network gain |
 | Mix | 0..1 | 1 | Wet/dry blend |
-| Tone | -1..+1 | 0 | Post-network tone tilt (low-shelf ±6 dB) |
+| Tone | -1..+1 | 0 | Post-network tone tilt (opposing low and high gains up to 6 dB) |
 
 ## Where to find models
 
@@ -95,8 +95,7 @@ code non-zero on failure so CI can gate on it.
   successfully.
 - Inference is sample-by-sample with per-layer ring-buffer history —
   no batched matmuls, no allocations in `process()`.
-- Lock-free model swap via `parking_lot::Mutex::try_lock` on a
-  pending box; audio thread never blocks while a new model loads.
+- The audio thread uses `try_lock` and defers a model swap if the lock is busy.
 
 ## Sample rate
 

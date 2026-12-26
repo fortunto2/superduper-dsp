@@ -16,6 +16,10 @@ set -u
 ROOT="$(git rev-parse --show-toplevel)"
 # the structure sensor first: a named place for every file (scripts/entropy.toml)
 out=$(python3 "$ROOT/scripts/entropy.py" --check) || { echo "$out" | grep -v "^  ok"; exit 1; }
+# the documents against the code: counts, ranges and defaults (0.3 s)
+if git diff --cached --name-only | grep -qE '\.md$|/src/lib\.rs$|tools/test_docs\.py$' && [ -f "$ROOT/tools/test_docs.py" ]; then
+    out=$(cd "$ROOT" && python3 -m pytest -q tools/test_docs.py 2>&1) || { echo "$out" | tail -25; exit 1; }
+fi
 if ! command -v clap-validator >/dev/null 2>&1; then
     echo "pre-commit: UNCHECKED — clap-validator not on PATH (tools/validate_claps.py has the install line)"
     exit 0

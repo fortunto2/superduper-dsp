@@ -25,7 +25,7 @@ The mastering tool: see what's actually happening on the bus.
 - **LUFS-M** — momentary (400 ms window, K-weighted)
 - **LUFS-S** — short-term (3 s window)
 - **LUFS-I** — integrated (gated per ITU-R BS.1770-4)
-- **dBTP** — true peak via 4× linear-interp oversampler. Goes red above
+- **dBTP** — true peak via 4× windowed-sinc interpolation. Goes red above
   -1 dBTP.
 
 Calibrated against a 1 kHz sine — readings within 0.1 LU of reference.
@@ -37,10 +37,10 @@ Update rate ~10 Hz.
 |---|---|
 | Mode | Spectrum / Spectrogram / Split |
 | Palette | Phosphor / Heat / Mono |
-| FFT Size | 256..8192 |
+| FFT Size | 1024, 2048, 4096 or 8192 (default 2048) |
 | Smoothing | Inter-frame averaging |
-| Tilt | Pre-display ±6 dB tilt |
-| Window | Hann / Hamming / Blackman / Rect |
+| Tilt | −6..+6 dB/oct (default +4.5) |
+| Window | Spectrogram duration, 0.5..30 s (default 5) |
 
 ## Use cases
 

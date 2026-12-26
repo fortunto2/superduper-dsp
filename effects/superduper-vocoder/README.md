@@ -8,7 +8,7 @@ patches. Sing or talk into it and your voice drives a synthesized carrier
 through a matched analysis/synthesis filter bank; the result is the timbre of
 the carrier articulated by the words of your voice.
 
-Ships as a `.clap` bundle with VST3 + AU wrappers (macOS arm64, Windows x64).
+Ships as CLAP and VST3 on macOS arm64, Windows x64 and Linux x64, plus AU on macOS.
 Part of the [SuperDuper DSP](../../README.md) suite.
 
 | | |
@@ -17,7 +17,7 @@ Part of the [SuperDuper DSP](../../README.md) suite.
 | CLAP id | `co.superduperai.vocoder` |
 | Inputs | Main stereo (modulator) + `Carrier` sidechain stereo (port 1) |
 | Latency | **2048 samples** (42.7 ms at 48 kHz) — one STFT window, reported the same in Classic and Spectral so switching Mode never re-triggers the host's delay compensation; the dry path is delayed by exactly that (pinned by `tests/latency_align.rs`) |
-| Params | 13 (see below) · 20 factory presets |
+| Params | 15 (see below) · 20 factory presets |
 
 ---
 
@@ -43,7 +43,8 @@ formants — that is the whole trick.
 
 ### DSP design
 
-- **Analysis / synthesis banks** — 16 constant-Q band-pass channels, mel-spaced
+- **Classic analysis and synthesis** — Q follows band spacing (1.5–9).
+  The default is 16 band-pass channels, mel-spaced
   from ~80 Hz to ~8 kHz (denser through the 300 Hz–3 kHz formant region). Each
   channel is **two cascaded RBJ band-pass biquads** (4th-order, unity peak
   gain). The band count is switchable — **11 / 16 / 20** — which is really a
@@ -61,8 +62,8 @@ formants — that is the whole trick.
     pitch is stabilised by a **median window + portamento glide**, so a
     harmonic-rich, plucky source (a jaw-harp strike) can't make the carrier
     octave-jump into a squeak on the attack — it locks to the fundamental.
-  - **Sidechain**: the stereo `Carrier` input (port 1) is used directly as the
-    carrier — feed it a synth, pad, drum loop, or a live/sampled kubyz.
+  - **Sidechain** — the Carrier input (port 1) averages left and right
+    before synthesis.
 - **Unvoiced path** — consonants (s / t / k / sh) are noise, not tone, and a
   pure-tone carrier loses them. `Unvoiced` cross-fades the upper (sibilant)
   bands of the carrier into **band-filtered white noise**, gated by the same
@@ -74,9 +75,8 @@ formants — that is the whole trick.
   without changing pitch.
 - **Drive** — `tanh` saturation on the summed wet signal for analog-vocoder
   grit (symmetric → no DC blocker needed).
-- **Stereo** — the modulator analysis is mono-summed (a formant envelope is a
-  mono quantity); the carrier and wet path are stereo (osc detune spread, or
-  the stereo sidechain), so the robot has width without smearing the analysis.
+- **Stereo** — analysis uses the mono sum. Detune can spread the
+  internal carrier across the stereo field.
 
 ---
 
@@ -97,6 +97,8 @@ formants — that is the whole trick.
 | 10 | Output | −24…+24 dB | 0 | Output trim |
 | 11 | Bands | 11 / 16 / 20 | 16 | Channel count = tinny ↔ intelligible character |
 | 12 | Pitch Src | Auto / MIDI / Voice | Auto | Internal carrier pitch source (see below) |
+| 13 | Mode | Classic / Spectral | Classic | Filter bank or FFT cross-synthesis |
+| 14 | Detail | Low / Mid / High / Ultra | Mid | Spectral envelope resolution |
 
 **Pitch Src** — `Auto`: use held MIDI notes if any, otherwise track the voice
 (YIN). `MIDI`: keyboard only (carrier is silent with no notes held, like a
@@ -163,9 +165,8 @@ The saw carrier is genuinely wearing the voice's formants.
 
 ![Vowels — modulator vs vocoded output](docs/audit/daftpunk_vowels.png)
 
-**Pitch tracking works** — on a 110→330 Hz glide, the output harmonic comb
-rises in lock-step with the input; the internal carrier's YIN tracker follows
-the voice with no keyboard.
+On a 110→330 Hz glide, the internal carrier follows the rising pitch
+with a delay.
 
 ![Pitch tracking on a glide](docs/audit/pitchtrack_glide.png)
 
@@ -183,17 +184,14 @@ thin, tonal consonants into full noise bursts.
 
 **Kubyz makes a talking bass** — a real jaw-harp recording as the modulator
 yields genuine low end plus the transferred mouth formants — a bass that
-articulates. `Kubyz Bass` defaults to Pitch −12, dropping the fundamental an
-octave into true sub territory (measured 218 Hz → 78 Hz).
+articulates. `Kubyz Bass` sets Pitch to −12, one octave below the tracked carrier pitch.
 
 ![Kubyz talking bass](docs/audit/kubyz1000_bass.png)
 
 ### Tuning applied after the audit
 
-- **Band-count loudness matched.** The makeup-gain compensation was scaling the
-  wrong way (`sqrt(16/n)` left 20-band output ~5 dB quiet). It is now linear in
-  band count — measured loudness across 11 / 16 / 20 matches within ~0.2 dB, so
-  switching band counts live no longer jumps level.
+- **Band count.** Classic scales makeup gain in proportion to the number
+  of bands. Output level can still change when switching counts.
 - **Kubyz Bass → real sub.** Default Pitch set to −12 (the carrier locks to a
   low kubyz harmonic, not the weak 73 Hz fundamental, so it needed the octave
   down).
@@ -220,7 +218,7 @@ octave into true sub territory (measured 218 Hz → 78 Hz).
    the words dissolve into the jaw-harp.
 
 ### Live MIDI chords
-Route a MIDI keyboard to the vocoder's FX track, set **Pitch Source = Auto**,
+Route a MIDI keyboard to the vocoder's FX track, set **Pitch Src = Auto**,
 and play chords under your voice — the robot sings the notes you play (6-voice
 polyphonic). One window of latency (42.7 ms at 48 kHz), denormal-safe.
 
@@ -242,8 +240,8 @@ To use the `Carrier` sidechain input:
 3. Route the carrier source (synth / kubyz) into track channels 3–4, and pin
    those to the plugin's sidechain pins (3–4).
 
-If nothing is routed to the sidechain, the internal oscillator is used instead
-(so `Source = Internal` presets work out of the box).
+With Source set to Sidechain, an empty input supplies no carrier.
+Unvoiced noise can still pass. Select Internal to use the oscillators.
 
 ---
 
@@ -252,7 +250,7 @@ If nothing is routed to the sidechain, the internal oscillator is used instead
 ```bash
 # from the workspace root
 ./scripts/build_plugin_bundle.sh vocoder          # builds + installs the .clap
-cargo test --release -p superduper-vocoder # 17 test functions
+cargo test --release -p superduper-vocoder
 ```
 
 Installs to `~/Library/Audio/Plug-Ins/CLAP/SuperDuperVocoder.clap`. In REAPER,

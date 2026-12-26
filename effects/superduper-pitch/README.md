@@ -2,7 +2,7 @@
 
 ![SuperDuper Pitch](../../docs/screenshots/pitch.png)
 
-A pitch + **independent formant** shifter with **two engines** (`Mode`):
+A pitch and formant shifter with two engines and three modes.
 
 - **Voice** — TD-PSOLA, best on a solo monophonic voice, with fully independent
   formant ("manual auto-tune"): shift up (Masyanya / chipmunk) or down (bass /
@@ -11,8 +11,10 @@ A pitch + **independent formant** shifter with **two engines** (`Mode`):
 - **Track** — a phase vocoder that transposes **polyphonic** material: whole
   mixes, chords, drums, a full song. Use it to **change the key of a track**.
 
-Pick Voice for a single voice; pick Track to transpose anything with more than
-one note at a time.
+- **Auto** — switches between the two engines according to the input.
+
+Use Voice on a solo voice, Track on chords or pure tones, and Auto
+when the material changes.
 
 ## How Voice mode works — TD-PSOLA
 
@@ -33,36 +35,29 @@ one note at a time.
 4. Grains are weighted-overlap-added and blended with the latency-matched dry
    signal (`Mix`).
 
-Tuned for **monophonic voice** (or a solo instrument) — it tracks the pitch of
-what you feed it, so clean single-note input works best.
+Voice works best when the sound has a clear pulse each period.
 
 ## How Track mode works — phase vocoder
 
-An STFT phase vocoder (smbPitchShift-style, 2048-point FFT, 75 % overlap). Each
-window is analysed into per-bin magnitude + *true* frequency (from the phase
-advance across hops); the bins are moved to `bin × 2^(Pitch/12)` positions, the
-synthesis phase is re-accumulated, and an inverse FFT + overlap-add rebuilds the
-signal. Because every spectral component is re-pitched independently, it
-transposes **any** input — a chord, a drum loop, a full mix — which is exactly
-what "change the key of a track" needs. `Formant` optionally warps the spectral
-envelope (less meaningful on a full mix; default 0 = leave it).
+Track uses a 2048-point FFT with 75% overlap. It shifts each spectral
+peak and the bins around it together, keeping their phase relationships.
+Use it for chords, drum loops or a full mix. Formant shifts the spectral
+envelope. Leave it at 0 for no formant shift.
 
 ## Latency
 
-Both engines report the **same** fixed latency (~43 ms at 48 kHz) via the CLAP
-`latency` extension, so switching Mode never disturbs the host's delay
-compensation. Mix through it freely; for the lowest-latency live monitoring keep
-shifts modest.
+All modes report the same latency at a given sample rate. At 48 kHz
+it is 2744 samples (57.2 ms), regardless of the pitch shift.
 
 ## Parameters
 
 | Param | Range | Notes |
 |---|---|---|
-| Pitch | −24…+24 st | Pitch shift (works in both modes) |
+| Pitch | −24…+24 st | Pitch shift in all modes |
 | Formant | −12…+12 st | Formant/timbre shift, independent of pitch (Voice) |
 | Mix | 0–1 | Dry/Wet |
 | Output | −24…+24 dB | Output trim |
-| Mode | Voice / Track | PSOLA (solo voice) or phase vocoder (polyphony) |
+| Mode | Voice / Track / Auto | PSOLA, phase vocoder or automatic selection |
 | Target | None / C…B maj/min | Target key for the **Match** button |
 
 ## Key detection & Match
@@ -81,6 +76,7 @@ vocal's key. (Use Track mode for full mixes.)
 
 | Preset | Mode | Pitch | Formant | For |
 |---|---|---|---|---|
+| Default | Voice | 0 | 0 | No shift |
 | Chipmunk | Voice | +12 | 0 | Octave up, formants preserved |
 | Masyanya | Voice | +8 | +4 | Nasal cartoon (pitch + formant up) |
 | Bass | Voice | −12 | 0 | Octave down, natural timbre |
@@ -88,9 +84,9 @@ vocal's key. (Use Track mode for full mixes.)
 | Gender Flip | Voice | 0 | +5 | Change the body, keep the melody |
 | Deeper | Voice | −4 | −2 | Subtle deepening |
 | Key +2 | Track | +2 | 0 | Transpose a whole track up a tone |
-| Key −2 | Track | −2 | 0 | ...down a tone |
+| Key -2 | Track | −2 | 0 | ...down a tone |
 | Key +5 | Track | +5 | 0 | Up a fourth |
-| Key −5 | Track | −5 | 0 | Down a fourth |
+| Key -5 | Track | −5 | 0 | Down a fourth |
 
 ## Verified
 

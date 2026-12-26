@@ -10,13 +10,13 @@ tilt and 2×/4× polyphase oversampling.
 | Category | Effect (audio-in → audio-out) |
 | Stereo | yes (independent per-channel state) |
 | Sidechain | yes (port, currently unused — placeholder for future dynamic drive) |
-| Latency | 0 samples |
+| Latency | 41 samples at every OS setting |
 
 ## Signal chain (per sample, per channel)
 
 ```
-in → DcBlock → Drive (linear gain from dB knob) → saturate(curve)
-   → Tilt (one-pole high-shelf, ±6 dB at ±1.0)
+in → Drive → saturate(curve) → latency compensation → DC removal
+   → Tilt (low and high bands, opposite gains up to 6 dB)
    → Output gain → Mix with dry
 ```
 
@@ -27,7 +27,7 @@ in → DcBlock → Drive (linear gain from dB knob) → saturate(curve)
 | **Tape** | Algebraic soft-clip, soft top | Subtle, broad-spectrum warmth |
 | **Tube** | Asymmetric, strong 2nd harmonic | Glassy / horn-y / vintage |
 | **Soft** | tanh | Classic clean limiter-like |
-| **Inflate** | Polynomial loudness curve (Curve −50..+50) | Lifts quiet parts, full scale stays full scale. Its input gain is **Drive − 6 dB**, so the default Drive is unity and a master at −3 dBFS keeps its peaks |
+| **Inflate** | Polynomial loudness curve (Curve −50..+50) | Lifts quiet parts, full scale stays full scale. Its input gain is **Drive − 6 dB**, so the default Drive is unity |
 
 ## Oversampling
 
@@ -35,7 +35,7 @@ in → DcBlock → Drive (linear gain from dB knob) → saturate(curve)
 |---|---|
 | 1× | Off — cheap, aliasing at high drive |
 | 2× | Polyphase halfband — good for most cases (default) |
-| 4× | Cascaded 2× × 2× — mastering-grade, ≥80 dB aliasing rejection |
+| 4× | Cascaded 2× × 2× |
 
 ## Parameters
 
@@ -44,7 +44,7 @@ in → DcBlock → Drive (linear gain from dB knob) → saturate(curve)
 | Drive | 0..+36 dB (Inflate: Drive − 6 dB into the curve) | +6 |
 | Type | Tape / Tube / Soft / Inflate | Tape |
 | Curve | −50..+50 (Inflate only) | 0 |
-| Tone | -1..+1 (low-shelf tilt) | 0 |
+| Tone | -1..+1 (tilt around 1.5 kHz) | 0 |
 | Output | -24..+12 dB | 0 |
 | Mix | 0..1 | 1 |
 | OS | 1× / 2× / 4× | 2× |

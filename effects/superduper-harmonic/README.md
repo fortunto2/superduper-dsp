@@ -18,8 +18,8 @@ period. So the plugin:
 
 1. **Tracks f0** on the mono sum with a YIN pitch tracker
    (`synth_core::pitch::YinPitchTracker`, range 40–600 Hz).
-2. Runs a **period-synchronous comb** per channel — it averages the input with
-   delay-line taps at `T, 2T, …, (K-1)T`:
+2. Runs a period-synchronous comb per channel. In Mean mode it averages
+   the input with taps at T, 2T, …, (K-1)T.
    `h[n] = (x[n] + x[n-T] + … + x[n-(K-1)T]) / K`. Periodic content adds
    coherently (`h ≈ x` at every harmonic), noise averages down (÷√K). The
    output subtracts a fraction of the between-harmonic residual:
@@ -34,35 +34,34 @@ period. So the plugin:
    contact-pickup material (piezo rustle *is* clicks) actually *adds*
    between-harmonic noise. The **median** discards that single-tap outlier — the
    pluck lives in one tap, the periodic content is the median across taps — so it
-   cleans the hiss and never echoes the plucks. `Mode = Mean` is available for
-   pure steady hiss (~2 dB better there, but it echoes transients).
+   reduces pluck echoes. Mean can remove more steady hiss.
 
 ## Parameters
 
 | Param | What it does |
 |---|---|
-| **Amount** | Between-harmonic rejection depth (0 = bypass, 1 = max noise cut). |
-| **Bandwidth** | Keep-width around each harmonic → comb tap count `K` (2..8). Low = narrow = **aggressive**; high = wide = **gentle**. |
+| **Amount** | Between-harmonic rejection depth (0 = no cut, 1 = max noise cut). |
+| **Bandwidth** | Keep-width around each harmonic → comb tap count `K` (Median 3..8, Mean 2..8). Low = narrow = **aggressive**; high = wide = **gentle**. |
 | **Transient** | Attack preservation — how far the comb re-opens on plucks. Up = sharper plucks. |
 | **Mix** | Dry/Wet. |
 | **Output** | Output trim (dB). |
-| **Range** | Lowest fundamental to lock (Hz) — raise it if the tracker chases an octave-down ghost. |
-| **Mode** | Median (default, rejects transient echo — best for piezo clicks) or Mean (classic average, ~2 dB better on pure hiss). |
+| **Range** | Lower limit for the comb frequency, 40..200 Hz (default 60). |
+| **Mode** | Median (default) or Mean. |
 
 The GUI shows the live detected **f0**, a **noise-cut meter**, and the output
 spectrum so you can watch the harmonics stand out from the lowered noise floor.
 
 ## Presets
 
-Kubyz Clean · Gentle / Transparent · Aggressive · Transient Max.
+Init · Kubyz Clean · Gentle / Transparent · Aggressive · Transient Max.
 
 ## Measured
 
 On a synthetic kubyz scene (90 Hz drone + broadband noise + plucks): stationary
-between-harmonic noise **−7.4 dB** (median mode) at Amount 0.9 / Bandwidth 0.3,
+between-harmonic noise **−8.5 dB** via `sdsp-chain` (median mode) at Amount 0.9 / Bandwidth 0.3,
 harmonic energy essentially untouched (**Δ −0.1 dB**), pluck peak preserved
-**100 %** at Transient 1. On a single-pluck test the median comb's echo is
-**−19.3 dB** lower than the mean comb's — i.e. the echo is effectively gone.
+**100 %** at Transient 1. On the 73 Hz single-pluck test, echo energy
+was 15.7 dB lower in Median than in Mean at Transient 0.
 
 ## Build
 

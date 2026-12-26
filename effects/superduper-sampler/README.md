@@ -19,7 +19,7 @@ Drop WAV files / packs into one of these (recursive scan, max depth 4):
 - `~/Music/SuperDuper Samples/`
 - `~/Music/Favorite 808s/`
 
-Each sub-folder becomes a **Pack** in the dropdown. Add custom roots
+Each top-level subfolder becomes a **Pack** in the dropdown. Add custom roots
 via the in-app settings (persisted to disk).
 
 ### Free WAV sources
@@ -42,8 +42,7 @@ detected pitch.
 
 Drag the green/orange markers on the waveform to set Loop Start /
 Loop End. **Loop** toggle wraps playback inside the region after the
-initial attack. **Reverse** plays the entire sample backwards (loop
-region still respected).
+initial attack. Reverse plays the trimmed section backwards once and ignores the loop.
 
 ## Filter
 
@@ -57,15 +56,15 @@ region still respected).
 | BP | Band-pass |
 | Notch | Band-reject |
 
-Cutoff in Hz, Resonance up to self-oscillation, **Env→Cutoff**
-modulates from the amp envelope (one-knob filter swell).
+Cutoff maps 0..127 to 20 Hz..20 kHz. Reso reaches 0.97.
+Env>Cutoff sets the envelope depth in semitones.
 
 ## Velocity
 
-- **Vel→Amp** — scales note loudness with MIDI velocity (1 = full,
+- **Vel>Amp** — scales note loudness with MIDI velocity (1 = full,
   0 = ignore)
-- **Vel→Cutoff** — opens the filter on harder hits (natural drum
-  dynamics)
+- **Vel>Cut** — harder hits raise cutoff at positive settings and lower it
+  at negative settings. Both cutoff depths run from −60 to +60 semitones.
 
 ## Parameters
 
@@ -75,6 +74,6 @@ modulates from the amp envelope (one-knob filter swell).
 | Loop | Loop, Loop Start, Loop End |
 | Trim | Start, End, Reverse |
 | Envelope | Attack, Decay, Sustain, Release |
-| Filter | Filter (mode), Cutoff, Reso, Env→Cutoff |
-| Velocity | Vel→Amp, Vel→Cutoff |
+| Filter | Filter (mode), Cutoff, Reso, Env>Cutoff |
+| Velocity | Vel>Amp, Vel>Cut |
 | Output | Output |

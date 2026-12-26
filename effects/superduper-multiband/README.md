@@ -2,17 +2,16 @@
 
 ![SuperDuper Multiband](../../docs/screenshots/multiband.png)
 
-2–4-band compressor that does nothing to the sound until a band actually
-compresses, and lets each band react to another track from the SuperDuper
-bus — no side-chain routing in the DAW.
+Compress or expand 2–4 bands. Each band can react to another track
+on the SuperDuper bus without sidechain routing in the DAW.
 
 ## How it is transparent
 
 The audio never passes through a crossover. Band gains are applied as a
 chain of 8th-order low shelves sitting at the crossover frequencies; a
-shelf whose two neighbours want the same gain is skipped, so with nothing
-compressing the output is the input bit for bit (measured −240 dB on 2, 3
-and 4 bands). Linkwitz-Riley crossovers only feed the detectors and Solo.
+shelf whose two neighbours want the same gain is skipped. At unity
+gain in all bands and at the output, with Solo off, the signal passes
+unchanged. Linkwitz-Riley crossovers feed the detectors and Solo.
 Because shelves overlap, a Newton solver on the exact shelf response finds
 the shelf gains that put each band's *measured* gain where its detector asks
 (−12 dB requested on a ½-octave band measures −11.99); the meter reports the
@@ -23,9 +22,9 @@ gain the audio got, not the detector's wish.
 | Param | Range | What |
 |---|---|---|
 | Bands | 2–4 | band count; crossovers (draggable on the spectrum) keep ≥ ½ octave apart (was ⅓: at ⅓ octave the shelves could not deliver a fifth of ordinary 4-band gain combinations) |
-| Xover 1–3 | Hz | crossover frequencies |
-| per band: Threshold, Ratio, Attack, Release, Knee, Makeup, Range | | the usual; **Ratio below 1:1 = upward** (quiet parts come up, limited by Range) |
-| per band: Key | 0..1 | blend the detector from the band's own signal toward the bus key's level in the band's range |
+| Xover 1–3 | 20..20000 Hz | Crossover frequencies |
+| Per band — Threshold, Ratio, Attack, Release, Knee, Makeup, Range | Ratio 0.5..20 | Ratios below 1:1 raise levels above Threshold. Range sets the limit. At Range 0, expansion is capped at +12 dB. |
+| Per band — Key | 0..100% | Blend the detector between the band and the bus key. |
 | per band: Solo, Bypass | | listen to one band; leave one band untouched |
 | Mix, Output | | parallel blend, trim |
 
@@ -49,8 +48,7 @@ detector and key level.
 
 ## Presets
 
-Mastering Glue · De-Mud Low-Mid · Vocal De-Harsh · Duck Under Key · Bass
-Control.
+Default · Mastering Glue · De-Mud Low-Mid · Vocal De-Harsh · Duck Under Key · Bass Control
 
 ## Tests
 

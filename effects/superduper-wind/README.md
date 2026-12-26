@@ -66,10 +66,10 @@ gentle formant-shaped breath layer and a procedural howling-wind engine.
 |---|---|
 | Mode | Mode (Instrument / Overlay) |
 | Tone | Tone, Formant |
-| Wind | Breath, Jitter, Shimmer, Chiff, Color, Howl, Gust |
+| Wind | Breath, Jitter, Shimmer, Chiff, Color, Howl, Gust, Whistle |
 | Envelope | Attack, Release |
 | Output | Mix (Overlay wet), Output, Bend Range |
-| Preset | Preset (stepped, host/MCP recallable) |
+| Preset | Selection label. Recall via the host preset loader or MCP preset document. |
 
 ## Presets
 
@@ -77,14 +77,15 @@ gentle formant-shaped breath layer and a procedural howling-wind engine.
   low Howl (gentle breath character). The flagship patch and the default
   landing preset.
 - **Nay** — brighter reed-flute character, faster attack, minimal howl.
-- **Wind Pad** — atmospheric drone, max jitter/shimmer, long
+- **Wind Pad** — atmospheric drone, Jitter 0.9 and Shimmer 0.85, long
   attack/release, partial howl + strong gusts.
 - **Wind (Howl)** — the procedural howling-wind engine dominant: near-
-  silent tone, max Breath + Howl, strong gusts. Actual howling wind,
+  silent tone, Breath and Howl at 0.95, strong gusts. Actual howling wind,
   still playable by MIDI note.
 - **Air Enhancer** (Overlay mode) — wind-bed + obvious gust-ducking on
   top of whatever is already on the track.
-- **Init** — PARAMS defaults, a neutral reset target.
+- **Init** — reset patch. A new instance opens on Kurai (Low Wind).
+- **Howling Gale** — Breath and Howl at 1 with Whistle.
 
 ## Workflow
 

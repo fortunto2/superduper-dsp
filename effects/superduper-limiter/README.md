@@ -38,9 +38,9 @@ distortion on quiet tails.
 | Param | Range | Default |
 |---|---|---|
 | Input | -12..+24 dB | 0 |
-| Ceiling | -6..0 dBTP | -0.3 |
+| Ceiling | -6..0 dB | -0.3 |
 | Release | 1..500 ms | 50 |
-| Lookahead (legacy, inactive) | 0.5..10 ms | 2 |
+| Lookahead (legacy, inactive) | 0.5..10 ms | 3 |
 | True Peak | bool | on |
 | Dither | bool | off |
 

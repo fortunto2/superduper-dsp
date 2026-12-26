@@ -32,9 +32,9 @@ CLAP id `co.superduperai.morph`, AU `aufx sdMo`, latency **2048 samples**
 
 Morph 0–1 (0.8) · Vowels 0–1 (0) · Breath 0–1 (0.3) · Source (Model) · Mode
 (Harmonic) · Target (Bashkir Kubyz) · Tilt ±6 dB/oct · Mix · Output.
-**Morph 0 is exactly the input delayed by the latency, bit for bit** (the wet
-path crossfades into the delayed dry below Morph 0.05). Every frame is
-loudness-matched, so Morph does not change the level.
+At unity Output, Morph 0 gives the delayed input. Below Morph 0.05
+the wet signal crossfades into the delayed dry signal. The processor
+matches power per frame. The rendered level can still change.
 
 **Vowels** swaps the target's envelope for the voice's: at 1 the target's
 harmonic fine structure carries the voice's formants, so a kubyz "speaks" the

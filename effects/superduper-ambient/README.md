@@ -14,19 +14,17 @@ beds, soundtrack underlays, idle-state DAW background.
 
 ## What it does
 
-4-voice `PadVoice` engine cycles through a slow chord progression
-chosen at instance time (one of a handful of factory progressions —
-Cm/Em/Gm/F minor, A minor pentatonic moods, etc.). Each voice has its
-own LFO drift, slowly detuning around its centre note.
+Four voices hold a chord. Root sets the pitch in Hz. Voice 2, Voice 3
+and Voice 4 set intervals in semitones above it. Modulation adds pitch
+drift and Width detunes the channels.
 
 ## Parameters
 
 | Param | What |
 |---|---|
-| Cutoff | TPT/ZDF SVF lowpass on the mix |
-| Resonance | Up to self-oscillation |
-| Drive | Tanh saturation on the mix |
-| Sustain | Master envelope sustain (defines drone tempo) |
+| Cutoff | Low-pass frequency per voice |
+| Resonance | 0..0.9 |
+| Drive | Tanh saturation per voice |
 | Output | Output gain |
 
 ## DSP

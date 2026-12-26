@@ -1,8 +1,9 @@
 # SuperDuper Piano
 
 SFZ multisample player, built for pianos (velocity layers, sustain pedal,
-release samples, keyswitches) but able to play any SFZ pack. Matches sfizz
-within 0.3 dB.
+release samples, keyswitches). Some SFZ opcodes are unsupported.
+On Salamander Grand, relative levels at velocities 20, 60, 100 and 127
+matched sfizz within 0.3 dB after accounting for a 7.35 dB level offset.
 
 | | |
 |---|---|

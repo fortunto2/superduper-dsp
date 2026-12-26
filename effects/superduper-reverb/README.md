@@ -16,7 +16,7 @@ SIZE sweeps.
 ## What it does
 
 Classic Dattorro plate topology — four delay lines + two pairs of
-allpass diffusers + cross-coupled feedback. Tail length up to ~30 s.
+allpass diffusers + cross-coupled feedback. The tail can exceed 30 s.
 The Ducker on the wet path drops the reverb level under sidechain
 peaks (typical use: route the dry vocal into the SC port so the
 plate ducks under each phrase).
@@ -25,25 +25,23 @@ plate ducks under each phrase).
 
 | Group | Params |
 |---|---|
-| Time | Decay, Predelay, PD Sync, PD Div |
+| Time | Size, Decay, Pre-Delay, PD Sync, PD Div |
 | Tone | Damping, Width, Modulation |
-| Action | Freeze (infinite hold) |
-| Ducker | Duck Amount, Duck Attack, Duck Release |
+| Action | Freeze (mute tank input, set decay to 0.99) |
+| Ducker | Duck Amount, Duck Attack, Duck Release, Key Duck, Key Range |
 | Output | Mix |
 
 ## Tips
 
 - **Predelay sync** locks the pre-delay to host BPM (8th note delay
   before the tail is a vocal classic)
-- **Freeze** — infinite reverberation; modulate Cutoff to morph the
-  frozen pad
-- **Sidechain HPF** the SC input upstream (saturator with HPF SC)
-  if you want kick to duck the reverb but not sub-bass
+- **Freeze** extends the existing tail. It still decays.
+- High-pass the trigger with an EQ before it reaches the sidechain
+  to keep sub-bass from ducking the reverb.
 
 ## DSP details
 
 - Tap reads use 3rd-order Lagrange interpolation — sweep SIZE/PD
   smoothly without aliasing clicks
 - DC blocker before the feedback loop kills drift in long tails
-- LFO-modulated allpass coefficients break up the metallic ringing of
-  pure Dattorro
+- Two LFOs vary the allpass delay times at 0.81 and 0.97 Hz.

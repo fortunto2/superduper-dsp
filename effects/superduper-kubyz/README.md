@@ -2,8 +2,8 @@
 
 ![SuperDuper Kubyz](../../docs/screenshots/kubyz.png)
 
-Physical-model jaw harp / khomus. 16-harmonic additive engine shaped
-by a 3-band formant filter, driven by an interactive IPA vowel pad
+Jaw harp / khomus. 16-harmonic additive engine shaped
+by a formant filter with 1–6 bands, driven by an interactive IPA vowel pad
 with animated mouth trajectory.
 
 | | |
@@ -15,7 +15,7 @@ with animated mouth trajectory.
 ## Engine
 
 - **Additive oscillator** — 16 user-editable harmonic amplitudes
-- **3-band bandpass formant filter** — F1 / F2 / F3 resonances
+- **Formant filter (3 bands by default)** — F1 / F2 / F3 resonances
 - **Vowel pad** — drag the cursor on the IPA grid to morph between
   Peterson-Barney male-average formants of ɑ, ɛ, i, o, u
 - **Auto-mouth motion** — Circle / Sine / Figure-8 / Triangle / Line
@@ -40,25 +40,26 @@ Different vowels = different timbres on the same fundamental note.
 
 ## Mouth motion
 
-- **Mouth Shape** — Circle / Sine / Figure-8 / Triangle / Line
-- **Mouth Rate** — Hz when M Sync off, tempo division when on
-- **Mouth Depth** — how much the trajectory moves through formant space
+- **Mouth Shp** — Circle / Sine / Figure-8 / Triangle / Line
+- **Mouth Rate** — Hz when M Sync is off. M Div sets the rate when synced.
+- **Mouth Dep** — how much the trajectory moves through formant space
 - **Mouth Stereo** — pans the motion left/right
-- **M Sync** — lock Mouth Rate to host BPM
+- **M Sync** — sync mouth motion to host BPM
 
 ## Presets
 
-- **Bashkir** — folk khomus tuning, breathy
-- **Khomus** — Yakutian metal jaw harp, hard timbre
-- **Real-D2** — analysed from a real recording in D2 (companion
-  `tools/kubyz_analyser` fits your own)
+- **Init (sine)**
+- **Bashkir Kubyz**
+- **Khomus Sample**
+- **Real D2 (sample-fit)**
+- **Aulos (Odyssey)**
 
 ## Parameters
 
 | Group | Params |
 |---|---|
-| Voice | Drive, VoxMix, Sustain |
-| Mouth | Mouth Depth, Mouth Stereo, Mouth Shape, Mouth Rate, Mouth Div, M Sync |
+| Voice | VoxMix, Vel Shift, Bright, Tongue ST, Bend Range |
+| Mouth | Mouth Dep, Mouth Stereo, Mouth Shp, Mouth Rate, M Div, M Sync |
 | Formant | F1, F2, F3 (interactive via pad) |
 | Envelope | Attack, Decay, Sustain, Release |
 | Output | Output |
@@ -67,7 +68,7 @@ Different vowels = different timbres on the same fundamental note.
 
 | CC | Param |
 |---|---|
-| CC 1 | Mouth Depth |
+| CC 1 | Mouth Dep |
 | CC 2 | Mouth Stereo |
 | CC 11 | F1 |
 | CC 71 | F3 |
@@ -78,7 +79,7 @@ morphing while playing.
 
 ## Workflow
 
-1. Pick a preset (Bashkir / Khomus / Real-D2).
+1. Pick a preset.
 2. Tweak with the Mouth pad first — drag to find the timbre you want.
 3. Adjust formant gain second to balance overtones.
 4. Shape the envelope last.

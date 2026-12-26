@@ -21,7 +21,7 @@ The input streams into a 6-second ring buffer. A scheduler spawns grains at
 (`Position` back, randomised by `Spray`), lasts `Size` ms, and gets its own pitch
 (`Pitch` ± `Jitter`), pan (`Spread`), direction (`Reverse`) and window (`Shape`).
 
-`Density × Size` is the **overlap** — the number that decides what you hear:
+**Density × Size / 1000** gives the nominal overlap when Size is in ms.
 
 | Overlap | Result |
 |---|---|
@@ -29,8 +29,8 @@ The input streams into a 6-second ring buffer. A scheduler spawns grains at
 | 1–4 | a grainy, textured version of the source |
 | above 4 | a continuous wash; individual grains stop being audible |
 
-Output is normalised by √overlap, so raising Density thickens the texture instead
-of just getting louder.
+Above one grain of overlap, the wet gain is divided by the square root
+of the overlap.
 
 ## Parameters
 
@@ -43,16 +43,16 @@ stuttery; large = a long echo of the past.
 `Pitch` / `Jitter` — transposition, and how much it scatters per grain.
 `Spread` — stereo placement range.
 `Reverse` — probability that a grain plays backwards.
-`Freeze` — stop capturing.
+**Freeze** — let audio play before freezing. An empty buffer has nothing to repeat.
 `Feedback` — the cloud's output written back into the buffer, so grains
 granulate grains. The source dissolves into texture over a few seconds. A DC
 blocker sits in that path so the loop can't build up an offset.
 `Shape` — grain window: **Hann** (smooth, never clicks), **Tukey** (flat middle,
 so each grain keeps its own attack — sampler-ish), **Perc** (instant attack +
 exponential decay — pointillist).
-`Sync` — spawn on the host grid instead of a free rate. With small Spray and
+**Sync** — spawn at the host tempo using **Div**. With small Spray and
 Position this becomes a tempo-locked beat-repeat.
-`Mix` / `Output` / `Preset`.
+**Mix / Output / Preset** — blend, trim and preset label.
 
 ## MIDI CC
 

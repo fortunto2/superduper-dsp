@@ -2,8 +2,8 @@
 
 ![SuperDuper Looper](../../docs/screenshots/looper.png)
 
-Mobius-style 4-track live looper. 60 s/track, host-BPM sync with
-bar-aligned quantize, per-track Feedback for tape-style overdub
+Mobius-style 4-track live looper. 30 s/track, host-BPM sync with
+bar-length quantization, per-track Feedback for tape-style overdub
 decay, MIDI CC control for hands-free hardware triggering.
 
 | | |
@@ -25,10 +25,10 @@ show:
 
 ## Sync
 
-**Sync** ON locks loop length to host BPM via the **Bars** setting
-(1/2, 1, 2, 4, 8 bars). Records start on the next bar boundary —
-guarantees alignment even if you press Rec slightly off-beat. Free
-mode = manual length.
+Recording starts when triggered. With Sync on, Bars sets the length in
+four-beat bars. Auto (0) rounds the stop up to a bar from the start of
+the take. Values 1–16 set a fixed length up to the buffer limit.
+With Sync off, stop recording to set the length.
 
 ## Per-track Feedback
 
@@ -43,6 +43,7 @@ echo wear), 0.5 = fast fade (each new layer dominates).
 | Rec | 20-23 (T1-T4) |
 | Play/Stop | 24-27 |
 | Overdub | 28-31 |
+| Undo | 32-35 |
 | Clear | 60-63 |
 
 Press = value ≥ 64. Wire a hardware foot controller or any DAW MIDI

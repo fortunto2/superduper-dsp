@@ -69,3 +69,7 @@ fn process_does_not_allocate() {
     let _ = render_instrument::<Target>(SR, 60, 0.3, 0.6);
     sdsp_test_kit::alloc::assert_rt_clean("superduper-drum", 56);
 }
+
+sdsp_test_kit::check_note_priority!(superduper_drum, SuperDuperDrum, P_MASTER, |s| {
+    s.params[superduper_drum::P_NOTE_MAP].store(2., std::sync::atomic::Ordering::Relaxed);
+});

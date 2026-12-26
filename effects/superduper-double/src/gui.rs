@@ -109,7 +109,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         ui.add_space(6.0);
 
         let sh = &state.shared;
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params);
         egui::ScrollArea::vertical().show(ui, |ui| {
             superduper_synth_core::ui_kit::card_columns(ui, 440.0, |ui| {
                 card(ui, "Doubles", |ui| {

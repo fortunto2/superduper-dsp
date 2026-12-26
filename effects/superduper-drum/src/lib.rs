@@ -212,9 +212,7 @@ pub struct SharedParamsInner {
     pub bypass: std::sync::atomic::AtomicBool,
     pub ab_snapshot: superduper_synth_core::gui::AbSnapshot,
     pub scope: superduper_synth_core::gui::LiveScope,
-    pub dirty_params: [std::sync::atomic::AtomicBool; PARAMS.len()],
-    pub gesture_begin: [std::sync::atomic::AtomicBool; PARAMS.len()],
-    pub gesture_end: [std::sync::atomic::AtomicBool; PARAMS.len()],
+    pub dirty_params: superduper_dsp_sdk::gestures::Edits,
     /// Currently-selected preset index — persisted via simple_state
     /// so the dropdown survives project reopens.
     pub active_preset: std::sync::atomic::AtomicU32,
@@ -239,9 +237,7 @@ impl PluginShared {
             inner: std::sync::Arc::new(SharedParamsInner {
                 params: std::array::from_fn(|i| AtomicF32::new(PARAMS[i].default as f32)),
                 bypass: std::sync::atomic::AtomicBool::new(false),
-                dirty_params: std::array::from_fn(|_| std::sync::atomic::AtomicBool::new(false)),
-                gesture_begin: std::array::from_fn(|_| std::sync::atomic::AtomicBool::new(false)),
-                gesture_end: std::array::from_fn(|_| std::sync::atomic::AtomicBool::new(false)),
+                dirty_params: superduper_dsp_sdk::gestures::Edits::new(PARAMS),
                 active_preset: std::sync::atomic::AtomicU32::new(0),
                 ab_snapshot: superduper_synth_core::gui::AbSnapshot::new(PARAMS.len()),
                 scope: superduper_synth_core::gui::LiveScope::new(4096),
@@ -276,20 +272,11 @@ pub fn apply_preset(shared: &SharedParamsInner, preset_idx: usize) {
         // Pad sources and samples belong to the session too: a factory kit
         // is a synth sound and must not throw away the samples on the pads.
         if i == P_PRESET || i == P_NOTE_MAP || i >= P_SRC0 { continue; }
-        if let Some(atom) = shared.params.get(i) {
-            atom.store(v, Ordering::Relaxed);
-            // Mark dirty so the audio thread emits the new value back to the
-            // host — otherwise the DAW's LOM/automation never sees the recall
-            // (lesson 21d), and an agent reading params can't observe it.
-            shared.dirty_params[i].store(true, Ordering::Relaxed);
-        }
+        shared.dirty_params.set(&shared.params, i, v);
     }
     // Reflect the recalled preset back into the selector param so the host
     // and producer-pal/MCP read the active index, and record the switch.
-    if let Some(atom) = shared.params.get(P_PRESET) {
-        atom.store(preset_idx as f32, Ordering::Relaxed);
-    }
-    shared.dirty_params[P_PRESET].store(true, Ordering::Relaxed);
+    shared.dirty_params.set(&shared.params, P_PRESET, preset_idx as f32);
     shared.active_preset.store(preset_idx as u32, Ordering::Relaxed);
 }
 
@@ -397,8 +384,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // periodic ticks at the buffer rate. RAII restores host CSR.
         let _denormals = superduper_dsp_sdk::denormals::Guard::new();
         superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, events.input);
-        superduper_dsp_sdk::clap_helpers::emit_param_edits(
-            PARAMS, &self.shared.params, &self.shared.dirty_params, &self.shared.gesture_begin, &self.shared.gesture_end, events.output);
 
         let fade = self.shared.scope.fade(self.shared.bypass.load(Ordering::Relaxed), audio.frames_count() as usize);
         let sr = self.sample_rate;
@@ -471,8 +456,12 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             }
         }
 
+        // Reserve output space and timestamp order for forwarded notes first.
+        superduper_dsp_sdk::gestures::emit_after_notes(&self.shared.dirty_params, events.output, audio.frames_count() as usize);
         Ok(ProcessStatus::Continue)
     }
+
+    fn start_processing(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.restart(); Ok(()) }
 }
 
 impl<'a> PluginAudioProcessor<'a> {
@@ -878,13 +867,13 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
         superduper_dsp_sdk::clap_helpers::ParamDef::text_to_value_by_display(PARAMS, id, t, |v, s| self.display_text(id, v, s))
     }
     fn flush(&mut self, ev: &InputEvents, _out: &mut OutputEvents) {
-        superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev);
+        self.shared.dirty_params.flush_main(ev, || superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev));
     }
 }
 
 impl PluginAudioProcessorParams for PluginAudioProcessor<'_> {
     fn flush(&mut self, ev: &InputEvents, _out: &mut OutputEvents) {
-        superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev);
+        self.shared.dirty_params.flush_audio(ev, || superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev));
     }
 }
 
@@ -926,12 +915,15 @@ impl PluginStateImpl for PluginMainThread<'_> {
         if state.version != superduper_dsp_sdk::clap_helpers::SIMPLE_STATE_VERSION {
             return Err(PluginError::Message("state version mismatch"));
         }
-        for (i, v) in state.params.iter().enumerate() {
-            if let Some(slot) = self.shared.params.get(i) { slot.store(*v, Ordering::Relaxed); }
-        }
+        self.shared.dirty_params.restore(|| {
+            for (i, v) in state.params.iter().enumerate() {
+                if let Some(slot) = self.shared.params.get(i) { slot.store(*v, Ordering::Relaxed); }
+            }
+            pads::mark_kit_applied(&self.shared.inner);
+            Ok::<_, PluginError>(())
+        })?;
         self.shared.bypass.store(state.bypass, Ordering::Relaxed);
         self.shared.active_preset.store(state.active_preset, Ordering::Relaxed);
-        pads::mark_kit_applied(&self.shared.inner);
         for (i, p) in state.pad_samples.into_iter().enumerate().take(pads::PADS) {
             if let Some(p) = p { *self.shared.pads.requested_path[i].lock() = Some(p); }
         }
@@ -961,7 +953,7 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         Some(GuiConfiguration { api_type, is_floating: false })
     }
     fn create(&mut self, _: GuiConfiguration) -> Result<(), PluginError> { Ok(()) }
-    fn destroy(&mut self) { self.gui_handle = None; }
+    fn destroy(&mut self) { self.gui_handle = None; self.shared.dirty_params.close(); }
     fn set_scale(&mut self, _: f64) -> Result<(), PluginError> { Ok(()) }
     fn get_size(&mut self) -> Option<GuiSize> {
         Some(GuiSize {
@@ -995,8 +987,8 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         self.gui_handle = Some(handle);
         Ok(())
     }
-    fn show(&mut self) -> Result<(), PluginError> { Ok(()) }
-    fn hide(&mut self) -> Result<(), PluginError> { Ok(()) }
+    fn show(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.open(); Ok(()) }
+    fn hide(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.close(); Ok(()) }
     fn set_transient(&mut self, _: ClapGuiWindow) -> Result<(), PluginError> { Ok(()) }
 }
 

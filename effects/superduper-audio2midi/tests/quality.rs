@@ -38,3 +38,11 @@ fn parameter_table_is_consistent() {
 
 #[global_allocator]
 static ALLOC: sdsp_test_kit::alloc::CountingAllocator = sdsp_test_kit::alloc::CountingAllocator;
+
+sdsp_test_kit::check_note_priority!(superduper_audio2midi, SuperDuperAudio2Midi, P_THRU, |s| {
+    use superduper_audio2midi::{Ev, NoteSet};
+    s.publish(None, std::sync::Arc::new(NoteSet { ev: vec![
+        Ev { t: 0., key: 60, ch: 0, vel: 100 },
+        Ev { t: 81.5 / 48000., key: 60, ch: 0, vel: 0 },
+    ] }));
+});

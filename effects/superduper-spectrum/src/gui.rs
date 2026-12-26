@@ -45,7 +45,7 @@ const MAX_HZ: f32 = 20_000.0;
 /// A GUI choice (combo click): store, mark dirty and wrap it in a gesture,
 /// so the host's parameter list, automation and "modified" flag see it.
 pub(crate) fn set_from_gui(shared: &crate::SharedParamsInner, idx: usize, v: f32) {
-    Ctl::new(&shared.params, crate::PARAMS, &shared.dirty_params, &shared.gesture_begin, &shared.gesture_end).set(idx, v);
+    Ctl::new(&shared.params, crate::PARAMS, &shared.dirty_params).set(idx, v);
 }
 
 /// The host's sample rate as `activate` stored it in the scope; the axis
@@ -309,7 +309,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             }
         });
         let sh = &state.shared;
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params);
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("fft:").color(core_gui::GREEN).monospace());
             let raw = state.shared.params[P_FFT_SIZE].load(Ordering::Relaxed) as usize;
@@ -668,15 +668,13 @@ mod host_sync_tests {
     use crate::{PluginShared, P_PALETTE};
     use std::sync::atomic::Ordering;
 
-    /// A GUI edit raises the flags begin_events turns into host events
+    /// A GUI edit queues a gesture for the host
     /// (review 2026-12-02, spectrum gui.rs:218 — they were never set).
     #[test]
     fn gui_choice_is_reported_to_the_host() {
         let shared = PluginShared::new();
         set_from_gui(&shared, P_PALETTE, 2.0);
         assert_eq!(shared.params[P_PALETTE].load(Ordering::Relaxed), 2.0);
-        assert!(shared.dirty_params[P_PALETTE].load(Ordering::Acquire));
-        assert!(shared.gesture_begin[P_PALETTE].load(Ordering::Acquire));
-        assert!(shared.gesture_end[P_PALETTE].load(Ordering::Acquire));
+        assert!(shared.dirty_params.pending(P_PALETTE));
     }
 }

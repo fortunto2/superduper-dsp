@@ -33,9 +33,7 @@ use crate::gui::LiveScope;
 pub trait SharedHost {
     fn defs(&self) -> &'static [ParamDef];
     fn params(&self) -> &[AtomicF32];
-    fn dirty_params(&self) -> &[AtomicBool];
-    fn gesture_begin(&self) -> &[AtomicBool];
-    fn gesture_end(&self) -> &[AtomicBool];
+    fn dirty_params(&self) -> &::superduper_dsp_sdk::gestures::Edits;
     fn bypass(&self) -> &AtomicBool;
     fn scope(&self) -> &LiveScope;
 }
@@ -48,9 +46,7 @@ macro_rules! impl_shared_host {
         impl $crate::effect::SharedHost for $ty {
             fn defs(&self) -> &'static [::superduper_dsp_sdk::clap_helpers::ParamDef] { PARAMS }
             fn params(&self) -> &[::atomic_float::AtomicF32] { &self.params }
-            fn dirty_params(&self) -> &[::std::sync::atomic::AtomicBool] { &self.dirty_params }
-            fn gesture_begin(&self) -> &[::std::sync::atomic::AtomicBool] { &self.gesture_begin }
-            fn gesture_end(&self) -> &[::std::sync::atomic::AtomicBool] { &self.gesture_end }
+            fn dirty_params(&self) -> &::superduper_dsp_sdk::gestures::Edits { &self.dirty_params }
             fn bypass(&self) -> &::std::sync::atomic::AtomicBool { &self.bypass }
             fn scope(&self) -> &$crate::gui::LiveScope { &self.scope }
         }
@@ -82,10 +78,17 @@ where
 /// clap-validator measured it 26–65× slower on subnormal input (2026-10-21).
 #[must_use = "hold the guard for the whole process(): let _denormals = begin_events(..)"]
 pub fn begin_events<S: SharedHost>(shared: &S, process: &Process, events: &mut Events) -> superduper_dsp_sdk::denormals::Guard {
+    let guard = begin_inputs(shared, process, events);
+    emit_param_edits(shared.dirty_params(), events.output);
+    guard
+}
+
+/// For note outputs, defer editor traffic until after the last note.
+#[must_use]
+pub fn begin_inputs<S: SharedHost>(shared: &S, process: &Process, events: &Events) -> superduper_dsp_sdk::denormals::Guard {
     let guard = superduper_dsp_sdk::denormals::Guard::new();
     shared.scope().begin_block(process.transport);
     apply_param_events(shared.params(), events.input);
-    emit_param_edits(shared.defs(), shared.params(), shared.dirty_params(), shared.gesture_begin(), shared.gesture_end(), events.output);
     guard
 }
 
@@ -258,9 +261,7 @@ mod tests {
 
     struct Shared {
         params: [AtomicF32; 2],
-        dirty_params: [AtomicBool; 2],
-        gesture_begin: [AtomicBool; 2],
-        gesture_end: [AtomicBool; 2],
+        dirty_params: superduper_dsp_sdk::gestures::Edits,
         bypass: AtomicBool,
         scope: LiveScope,
     }
@@ -308,9 +309,7 @@ mod tests {
     fn shared() -> Shared {
         Shared {
             params: [AtomicF32::new(0.25), AtomicF32::new(0.5)],
-            dirty_params: Default::default(),
-            gesture_begin: Default::default(),
-            gesture_end: Default::default(),
+            dirty_params: superduper_dsp_sdk::gestures::Edits::new(PARAMS),
             bypass: AtomicBool::new(false),
             scope: LiveScope::new(64),
         }
@@ -321,7 +320,7 @@ mod tests {
     #[test]
     fn a_click_during_a_block_is_still_a_whole_gesture() {
         let s = shared();
-        let idle = || [&s.gesture_end[1], &s.dirty_params[1], &s.gesture_begin[1]].iter().all(|f| !f.load(Ordering::Acquire));
+        let idle = || !s.dirty_params.pending(1);
         let (done, blocks) = (AtomicBool::new(false), std::sync::atomic::AtomicUsize::new(0));
         const EDITS: usize = 100_000;
         let heard = std::thread::scope(|t| {
@@ -334,14 +333,12 @@ mod tests {
                 heard.extend(block(&s));
                 heard
             });
-            let ctl = crate::ui_kit::Ctl::new(&s.params, PARAMS, &s.dirty_params, &s.gesture_begin, &s.gesture_end);
+            let ctl = crate::ui_kit::Ctl::new(&s.params, PARAMS, &s.dirty_params);
             for i in 0..EDITS {
                 // Without the wait every edit would fall at the same point of a block.
                 for _ in 0..i * 7 % 512 { std::hint::spin_loop(); }
                 ctl.set(1, (i % 4) as f32);
                 while !idle() { std::hint::spin_loop(); }
-                // The flags fall while their block is still reading. An edit begun inside it is a second click
-                // nanoseconds after the first, and its Begin would leave with the first one's End.
                 let seen = blocks.load(Ordering::Acquire);
                 while blocks.load(Ordering::Acquire) == seen { std::hint::spin_loop(); }
             }
@@ -362,10 +359,10 @@ mod tests {
         let s = shared();
         for bad in [100.0, -1.0, f32::NAN] {
             crate::gui::recall_params(&s.params, &[0.75, bad], &s.dirty_params);
-            assert_eq!(block(&s), ["0 = 0.75"]);
+            assert_eq!(block(&s), ["begin 0", "0 = 0.75", "end 0"]);
         }
         crate::gui::recall_params(&s.params, &[1.0, 3.0], &s.dirty_params);
-        assert_eq!(block(&s), ["0 = 1", "1 = 3"], "the ends of the range are in it");
+        assert_eq!(block(&s), ["begin 0", "0 = 1", "end 0", "begin 1", "1 = 3", "end 1"], "the ends of the range are in it");
     }
 
     #[test]
@@ -373,9 +370,10 @@ mod tests {
         // As f32 the first is below 0.01 and the second above 0.3.
         let defs = [ParamDef { id: 0, name: b"Decay", min: 0.01, max: 0.3, default: 0.1, unit: "" }];
         for end in [0.01f32, 0.3] {
-            let (params, dirty, idle) = ([AtomicF32::new(end)], [AtomicBool::new(true)], [AtomicBool::new(false)]);
-            let mut out = Queue(EventBuffer::new(), 1);
-            emit_param_edits(&defs, &params, &dirty, &idle, &idle, &mut OutputEvents::from_buffer(&mut out));
+            let dirty = superduper_dsp_sdk::gestures::Edits::new(&defs);
+            dirty.set(&[AtomicF32::new(end)], 0, end);
+            let mut out = Queue(EventBuffer::new(), 3);
+            emit_param_edits(&dirty, &mut OutputEvents::from_buffer(&mut out));
             let sent = out.0.iter().find_map(|e| e.as_event::<ParamValueEvent>()).expect("no value sent").value();
             assert!((0.01..=0.3).contains(&sent), "{end} went out as {sent}");
         }
@@ -384,7 +382,7 @@ mod tests {
     #[test]
     fn a_full_queue_delays_the_rest_of_the_edits_in_order() {
         let s = shared();
-        let ctl = crate::ui_kit::Ctl::new(&s.params, PARAMS, &s.dirty_params, &s.gesture_begin, &s.gesture_end);
+        let ctl = crate::ui_kit::Ctl::new(&s.params, PARAMS, &s.dirty_params);
         ctl.set(0, 1.0);
         ctl.set(1, 2.0);
         assert_eq!(block_with_room(&s, 1), ["begin 0"]);
@@ -395,19 +393,15 @@ mod tests {
     #[test]
     fn an_edit_reaches_the_host_as_begin_value_end() {
         let s = shared();
-        let raise = |f: &AtomicBool| f.store(true, Ordering::Relaxed);
-        // A click on a choice raises all three within one block.
-        raise(&s.dirty_params[1]);
-        raise(&s.gesture_begin[1]);
-        raise(&s.gesture_end[1]);
+        s.dirty_params.set(&s.params, 1, 0.5);
         assert_eq!(block(&s), ["begin 1", "1 = 0.5", "end 1"]);
         assert!(block(&s).is_empty(), "each edit is sent once");
         // A drag over several blocks.
-        raise(&s.gesture_begin[0]);
-        raise(&s.dirty_params[0]);
+        s.dirty_params.begin(0);
+        s.dirty_params.drag_to(&s.params, 0, 0.25);
         assert_eq!(block(&s), ["begin 0", "0 = 0.25"]);
-        raise(&s.dirty_params[0]);
-        raise(&s.gesture_end[0]);
+        s.dirty_params.drag_to(&s.params, 0, 0.25);
+        s.dirty_params.end(0);
         assert_eq!(block(&s), ["0 = 0.25", "end 0"]);
     }
 }

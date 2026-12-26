@@ -110,9 +110,7 @@ pub struct SharedParamsInner {
     pub bypass: AtomicBool,
     pub ab_snapshot: superduper_synth_core::gui::AbSnapshot,
     pub scope: superduper_synth_core::gui::LiveScope,
-    pub dirty_params: [AtomicBool; PARAMS.len()],
-    pub gesture_begin: [AtomicBool; PARAMS.len()],
-    pub gesture_end: [AtomicBool; PARAMS.len()],
+    pub dirty_params: superduper_dsp_sdk::gestures::Edits,
     pub pack_root: PathBuf,
     pub library: Mutex<Vec<PackEntry>>,
     /// Library index of what is loaded (or being loaded). −1 = nothing yet.
@@ -179,9 +177,7 @@ impl PluginShared {
                 bypass: AtomicBool::new(false),
                 ab_snapshot: superduper_synth_core::gui::AbSnapshot::new(PARAMS.len()),
                 scope: superduper_synth_core::gui::LiveScope::new(4096),
-                dirty_params: std::array::from_fn(|_| AtomicBool::new(false)),
-                gesture_begin: std::array::from_fn(|_| AtomicBool::new(false)),
-                gesture_end: std::array::from_fn(|_| AtomicBool::new(false)),
+                dirty_params: superduper_dsp_sdk::gestures::Edits::new(PARAMS),
                 downloads: packs::Downloads::new(&pack_root),
                 pack_root,
                 library: Mutex::new(Vec::new()),
@@ -245,8 +241,7 @@ pub fn refresh_library(shared: &SharedParamsInner) -> usize {
 pub fn pick_instrument(shared: &SharedParamsInner, idx: usize) {
     let path = shared.library.lock().get(idx).map(|e| e.path.clone());
     if let Some(p) = path {
-        shared.params[P_INSTRUMENT].store(idx as f32, Ordering::Relaxed);
-        shared.dirty_params[P_INSTRUMENT].store(true, Ordering::Relaxed);
+        shared.dirty_params.set(&shared.params, P_INSTRUMENT, idx as f32);
         shared.param_seen.store(idx as i32, Ordering::Relaxed);
         request_path(shared, p);
     }
@@ -471,8 +466,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // loader quick enough must not bring it into the block that names it.
         self.swap_in_pending();
         superduper_dsp_sdk::clap_helpers::apply_param_events(&shared.params, events.input);
-        superduper_dsp_sdk::clap_helpers::emit_param_edits(
-            PARAMS, &shared.params, &shared.dirty_params, &shared.gesture_begin, &shared.gesture_end, events.output);
+        superduper_dsp_sdk::clap_helpers::emit_param_edits(&shared.dirty_params, events.output);
 
         let p = |i: usize| shared.params[i].load(Ordering::Relaxed);
         self.engine.controls = Controls {
@@ -557,6 +551,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         shared.pedal_on.store(self.engine.pedal_is_down(), Ordering::Relaxed);
         Ok(ProcessStatus::Continue)
     }
+
+    fn start_processing(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.restart(); Ok(()) }
 }
 
 impl PluginAudioProcessor<'_> {
@@ -704,13 +700,13 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
         superduper_dsp_sdk::clap_helpers::ParamDef::text_to_value_by_display(PARAMS, id, t, |v, s| self.display_text(id, v, s))
     }
     fn flush(&mut self, ev: &InputEvents, _: &mut OutputEvents) {
-        superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev);
+        self.shared.dirty_params.flush_main(ev, || superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev));
     }
 }
 
 impl PluginAudioProcessorParams for PluginAudioProcessor<'_> {
     fn flush(&mut self, ev: &InputEvents, _: &mut OutputEvents) {
-        superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev);
+        self.shared.dirty_params.flush_audio(ev, || superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev));
     }
 }
 
@@ -741,9 +737,12 @@ impl PluginStateImpl for PluginMainThread<'_> {
     fn load(&mut self, input: &mut InputStream) -> Result<(), PluginError> {
         let state: PianoState = serde_json::from_reader(input).map_err(|_| PluginError::Message("state JSON error"))?;
         if state.version != STATE_VERSION { return Err(PluginError::Message("state version mismatch")); }
-        for (i, v) in state.params.iter().enumerate() {
-            if let Some(slot) = self.shared.params.get(i) { slot.store(*v, Ordering::Relaxed); }
-        }
+        self.shared.dirty_params.restore(|| {
+            for (i, v) in state.params.iter().enumerate() {
+                if let Some(slot) = self.shared.params.get(i) { slot.store(*v, Ordering::Relaxed); }
+            }
+            Ok::<_, PluginError>(())
+        })?;
         self.shared.bypass.store(state.bypass, Ordering::Relaxed);
         self.shared.param_seen.store(self.shared.params[P_INSTRUMENT].load(Ordering::Relaxed).round() as i32, Ordering::Relaxed);
         if let Some(p) = state.instrument_path {
@@ -778,7 +777,7 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         Some(GuiConfiguration { api_type, is_floating: false })
     }
     fn create(&mut self, _: GuiConfiguration) -> Result<(), PluginError> { Ok(()) }
-    fn destroy(&mut self) { self.gui_handle = None; }
+    fn destroy(&mut self) { self.gui_handle = None; self.shared.dirty_params.close(); }
     fn set_scale(&mut self, _: f64) -> Result<(), PluginError> { Ok(()) }
     fn get_size(&mut self) -> Option<GuiSize> {
         Some(GuiSize { width: self.gui_resize.0.load(Ordering::Relaxed), height: self.gui_resize.1.load(Ordering::Relaxed) })
@@ -802,8 +801,8 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         self.gui_handle = Some(gui::open_window(&window, self.shared.shared_handle(), self.gui_resize.clone()));
         Ok(())
     }
-    fn show(&mut self) -> Result<(), PluginError> { Ok(()) }
-    fn hide(&mut self) -> Result<(), PluginError> { Ok(()) }
+    fn show(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.open(); Ok(()) }
+    fn hide(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.close(); Ok(()) }
     fn set_transient(&mut self, _: ClapGuiWindow) -> Result<(), PluginError> { Ok(()) }
 }
 

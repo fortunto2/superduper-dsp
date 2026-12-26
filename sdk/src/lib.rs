@@ -69,6 +69,7 @@ pub mod build_meta;
 pub mod bus; // shared-memory bus: every instance publishes level + spectrum (+ key); anyone reads
 pub mod bus_frames; // the bus spectrum on the song timeline, for keys that must hold in an offline render
 pub mod clap_helpers;
+pub mod gestures;
 pub mod denormals;
 pub mod fetch; // the only network door, and only behind a click
 pub mod preset_load;
@@ -176,15 +177,16 @@ macro_rules! simple_state_impl {
                 &mut self,
                 input: &mut ::clack_common::stream::InputStream,
             ) -> Result<(), ::clack_plugin::prelude::PluginError> {
-                let (bypass, preset, key) =
-                    $crate::clap_helpers::load_simple_state_keyed(&self.shared.params, input)?;
-                *self.shared.scope.key_track.lock() = key;
+                let state = $crate::clap_helpers::read_simple_state(input)?;
+                self.shared.dirty_params.restore(|| state.restore_params(&self.shared.params))
+                    .map_err(::clack_plugin::prelude::PluginError::Message)?;
+                *self.shared.scope.key_track.lock() = state.key_track;
                 self.shared
                     .bypass
-                    .store(bypass, ::std::sync::atomic::Ordering::Relaxed);
+                    .store(state.bypass, ::std::sync::atomic::Ordering::Relaxed);
                 self.shared
                     .active_preset
-                    .store(preset, ::std::sync::atomic::Ordering::Relaxed);
+                    .store(state.active_preset, ::std::sync::atomic::Ordering::Relaxed);
                 $( $loaded(&self.shared); )?
                 // The values changed under the host: tell it (CLAP state contract).
                 self.track_watch.rescan_param_values();

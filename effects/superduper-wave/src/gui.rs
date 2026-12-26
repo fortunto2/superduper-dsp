@@ -617,12 +617,7 @@ fn load_wav_as_frame_a(path: &std::path::Path, n_frames: usize) -> Result<Loaded
 fn apply_user_preset(state: &mut GuiState, preset: &crate::user_extra::WavePreset) {
     use std::sync::atomic::Ordering;
     for (i, v) in preset.params.iter().enumerate() {
-        if let Some(slot) = state.shared.params.get(i) {
-            slot.store(*v, Ordering::Relaxed);
-        }
-        if let Some(d) = state.shared.dirty_params.get(i) {
-            d.store(true, Ordering::Relaxed);
-        }
+        state.shared.dirty_params.set(&state.shared.params, i, *v);
     }
     // Use the full N-frame array if the preset has one (new format),
     // else fall back to the legacy single `frame_a` field (v1 saves).
@@ -812,8 +807,7 @@ fn draw_mod_slot(
                 }
             });
         if src_v != prev_src {
-            state.shared.params[src_idx].store(src_v as f32, Ordering::Relaxed);
-            state.shared.dirty_params[src_idx].store(true, Ordering::Release);
+            state.shared.dirty_params.set(&state.shared.params, src_idx, src_v as f32);
         }
         // ---- Destination dropdown ----
         let mut dst_v = state.shared.params[dst_idx].load(Ordering::Relaxed) as u32;
@@ -826,8 +820,7 @@ fn draw_mod_slot(
                 }
             });
         if dst_v != prev_dst {
-            state.shared.params[dst_idx].store(dst_v as f32, Ordering::Relaxed);
-            state.shared.dirty_params[dst_idx].store(true, Ordering::Release);
+            state.shared.dirty_params.set(&state.shared.params, dst_idx, dst_v as f32);
         }
         // ---- Amount slider ----
         let mut amt = state.shared.params[amt_idx].load(Ordering::Relaxed);
@@ -838,14 +831,15 @@ fn draw_mod_slot(
                 .clamping(egui::SliderClamping::Always),
         );
         if resp.drag_started() {
-            state.shared.gesture_begin[amt_idx].store(true, Ordering::Release);
+            state.shared.dirty_params.begin(amt_idx);
         }
         if (amt - prev_amt).abs() > 1e-9 {
-            state.shared.params[amt_idx].store(amt, Ordering::Relaxed);
-            state.shared.dirty_params[amt_idx].store(true, Ordering::Release);
+            let q = &state.shared.dirty_params;
+            if resp.dragged() || resp.drag_stopped() { q.drag_to(&state.shared.params, amt_idx, amt); }
+            else { q.set(&state.shared.params, amt_idx, amt); }
         }
         if resp.drag_stopped() {
-            state.shared.gesture_end[amt_idx].store(true, Ordering::Release);
+            state.shared.dirty_params.end(amt_idx);
         }
     });
 }
@@ -1723,7 +1717,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         ui.add_space(6.0);
 
         let sh = &state.shared;
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params)
             .with_learn(&sh.midi_learn)
             .with_display(|i, v| match i {
                 P_LFO_SHAPE => Some(shape_label(v as u32).to_string()),

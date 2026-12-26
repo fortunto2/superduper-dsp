@@ -100,7 +100,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         core_gui::draw_spectrum_strip(ui, &state.shared.scope, sdsp_scope_rect, 48_000.0);
 
         let sh = &state.shared;
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params);
         egui::ScrollArea::vertical().show(ui, |ui| {
             card(ui, "Chord", |ui| ctl.knobs_lead(ui, 1, &[P_ROOT, P_VOICE2, P_VOICE3, P_VOICE4]));
             card(ui, "Filter", |ui| ctl.knobs_lead(ui, 1, &[P_CUTOFF, P_RESONANCE, P_DRIVE]));

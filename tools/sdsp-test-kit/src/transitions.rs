@@ -311,8 +311,10 @@ fn edges<P: PluginUnderTest>(name: &str, edits: &[(usize, f64)]) {
         }
     }
     {
-        let x = noise(8192);
-        let (a,delay) = render_case::<P>(48000.,16,&x,Some(&x),Some(2064),&[],|i,events| {
+        let high = matches!(name, "double" | "vocoder");
+        let x = noise(if high { 32768 } else { 8192 });
+        let sr = if high { 192000. } else { 48000. };
+        let (a,delay) = render_case::<P>(sr,16,&x,Some(&x),Some(2064),&[],|i,events| {
             if i == 2064 {
                 let key = if name == "drum" { 36u16 } else { 60 };
                 events.push(&NoteOnEvent::new(0,Pckn::new(0u16,0u16,key,0u32),0.92));
@@ -320,7 +322,7 @@ fn edges<P: PluginUnderTest>(name: &str, edits: &[(usize, f64)]) {
         },false,edits,&[(0,false),(2048,true)],16);
         let error = if matches!(name, "wave" | "wind" | "sampler" | "piano" | "drum" | "kubyz" | "pad" | "ambient") {
             peak(&a,2064,x.len())
-        } else if matches!(name, "double" | "vocoder" | "morph" | "limiter" | "audio2midi") {
+        } else if matches!(name, "morph" | "limiter" | "audio2midi") {
             return; // native smoothers
         } else {
             // Include the first real signal after a latency line restarts.

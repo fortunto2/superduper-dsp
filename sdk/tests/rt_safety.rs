@@ -89,15 +89,12 @@ fn strip_comments(body: &str) -> String {
         .join("\n")
 }
 
-/// Reading `dirty_params` after `emit_param_edits` (or `begin_events`, which
-/// calls it) has consumed them.
-///
-/// This is the LinEQ bug, and it is invisible on inspection: both lines look
-/// correct, the emit is where every plugin puts it, and the check reads a field
-/// that exists. The plugin simply never notices host automation. Anything that
-/// needs "did a parameter move this block" compares value snapshots.
+/// The queue is for host output only. Detect incoming automation from
+/// value snapshots, even if no edit is pending (the old LinEQ bug).
 #[test]
-fn edits_leave_through_one_door_and_nothing_reads_the_flags_after() {
+fn edits_leave_through_one_door_and_restore_cancels_them() {
+    let helper = include_str!("../src/lib.rs");
+    assert!(strip_comments(helper).contains("dirty_params.restore("));
     let mut offenders = Vec::new();
     let mut scanned = 0;
     for entry in std::fs::read_dir(effects_dir()).expect("effects/ exists") {
@@ -108,7 +105,30 @@ fn edits_leave_through_one_door_and_nothing_reads_the_flags_after() {
         }
         let crate_name = dir.file_name().unwrap().to_string_lossy().to_string();
         let src = std::fs::read_to_string(&lib).expect("readable lib.rs");
-        let calls = ["emit_param_edits(", "begin_events(", "stereo_block("];
+        let code = strip_comments(&src);
+        if src.contains("dirty_params") && !code.contains("simple_state_impl!") && !code.contains("dirty_params.restore(") {
+            offenders.push(format!("{crate_name} does not cancel pending edits on state load"));
+        }
+        if src.contains("dirty_params") && (code.matches("dirty_params.close()").count() != 2 || !code.contains("dirty_params.flush_main(")
+            || !code.contains("dirty_params.flush_audio(")
+            || !code.contains("dirty_params.open()") || !code.contains("dirty_params.restart()")) {
+            offenders.push(format!("{crate_name} lacks edit teardown, flush or restart"));
+        }
+        if crate_name == "superduper-drum" && !bodies(&code, "dirty_params.restore(")
+            .iter().any(|(_, store)| store.contains("pads::mark_kit_applied(")) {
+            offenders.push(format!("{crate_name} must mark the kit before releasing the restore gate"));
+        }
+        for (_, ports) in bodies(&code, "impl PluginNotePortsImpl") {
+            let count = bodies(&ports, "fn count(")[0].1.split_whitespace().collect::<String>();
+            if count == "{ifis_input{1}else{0}}" { continue; }
+            let test = std::fs::read_to_string(dir.join("tests/quality.rs")).unwrap();
+            if !strip_comments(&test).contains("check_note_priority!(")
+                || !process_bodies(&code).iter().any(|(_, body)| body.contains("emit_after_notes(")
+                    && !body.contains("begin_events(") && !body.contains("emit_param_edits(")) {
+                offenders.push(format!("{crate_name} must send notes first and run the four-slot test"));
+            }
+        }
+        let calls = ["emit_param_edits(", "emit_after_notes(", "begin_events(", "stereo_block("];
         let bodies = process_bodies(&src);
         if src.contains("dirty_params") && !bodies.iter().any(|(_, b)| calls.iter().any(|c| strip_comments(b).contains(c))) {
             offenders.push(format!("{crate_name}/src/lib.rs keeps dirty_params and process() never sends them"));
@@ -123,27 +143,16 @@ fn edits_leave_through_one_door_and_nothing_reads_the_flags_after() {
                     offenders.push(format!("{crate_name}/src/lib.rs:{line} sends its own {own}..): use emit_param_edits"));
                 }
             }
-            let Some(emit) = calls.iter().filter_map(|c| code.find(c)).min() else { continue };
-            scanned += 1;
-            // Look for an actual READ of the flags — `dirty_params[i].load(..)`
-            // or `dirty_params.iter()` — not merely the identifier appearing
-            // again, which it does in the emit call's own argument list.
-            let after = &code[emit..];
-            let reads_flags = after.split("dirty_params").skip(1).any(|tail| {
-                let head: String = tail.chars().take(60).collect();
-                head.contains(".load(") || head.contains(".iter()")
-            });
-            if reads_flags {
-                offenders.push(format!(
-                    "{crate_name}/src/lib.rs:{line} reads dirty_params after emitting them —                      the flags are already false there"
-                ));
+            if calls.iter().any(|c| code.contains(c)) { scanned += 1; }
+            if code.contains("dirty_params.") {
+                offenders.push(format!("{crate_name}/src/lib.rs:{line} accesses the edit queue directly in process"));
             }
         }
     }
     assert!(scanned > 20, "expected every plugin to emit its edits, only saw {scanned}");
     assert!(
         offenders.is_empty(),
-        "edits sent past the shared emitter, or dirty flags read after it cleared them (compare a snapshot of the values instead):\n  {}",
+        "host edit queue violations:\n  {}",
         offenders.join("\n  ")
     );
 }
@@ -192,6 +201,9 @@ fn process_bodies_obey_the_rt_rules() {
 /// Supplement the kit's output comparison without instrumenting shipped DSP.
 #[test]
 fn runner_fades_are_reset() {
+    // Require the reset as the first statement, even on latency paths
+    // where the first block of silence could hide a conditional skip.
+    let first = |body: &str, call: &str| body[1..].trim_start().starts_with(call);
     let mut checked = 0;
     for entry in std::fs::read_dir(effects_dir()).unwrap() {
         let dir = entry.unwrap().path().join("src");
@@ -200,10 +212,10 @@ fn runner_fades_are_reset() {
         let runners = ["scope.fade(", "stereo_block(", "run_ports(", "run_main_port(", "run_main_fading("];
         if !runners.iter().any(|call| code.contains(call)) { continue; }
         let reset = bodies(&code, "fn reset(").into_iter().any(|(_, body)| {
-            if body.contains(".scope.reset_fade(") { return true; }
+            if first(&body, "self.shared.scope.reset_fade();") { return true; }
             let helper = std::fs::read_to_string(dir.join("reset.rs")).unwrap_or_default();
-            body.contains("self.clear_signal()") && bodies(&strip_comments(&helper), "fn clear_signal(")
-                .iter().any(|(_, b)| b.contains(".scope.reset_fade("))
+            first(&body, "self.clear_signal();") && bodies(&strip_comments(&helper), "fn clear_signal(")
+                .iter().any(|(_, b)| first(b, "self.shared.scope.reset_fade();"))
         });
         assert!(reset, "{}: host reset must settle the shared fade", dir.display());
         checked += 1;

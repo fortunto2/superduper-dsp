@@ -546,3 +546,16 @@ impl PitchEngine {
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn reset_discards_a_partial_host_fade() {
+    let mut e = PitchEngine::new(48_000., 16);
+    let p = PitchParams { pitch_st: 0., formant_st: 0., mix: 1., output_lin: 1., bypassed: false };
+    for off in [false, true] {
+        e.process_host(&[0.; 16], &[0.; 16], &mut [0.; 16], &mut [0.; 16], &p, off);
+    }
+    assert_eq!(e.wet_frames, 32);
+    e.reset();
+    assert_eq!(e.wet_frames, u8::MAX);
+}

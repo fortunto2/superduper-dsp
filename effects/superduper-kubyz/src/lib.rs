@@ -174,13 +174,8 @@ pub struct SharedParamsInner {
     /// audio thread bumps it once per sample at MouthRate, the GUI reads
     /// it to animate the cursor on the vowel pad.
     pub mouth_phase: AtomicF32,
-    /// Per-param dirty flag — the GUI sets it whenever the user moves a
-    /// slider / drags the vowel pad / picks a preset. The audio thread
-    /// turns each `true` into a `ParamValueEvent` in the host's output
-    /// queue so REAPER records the move into the automation lane.
-    pub dirty_params: [AtomicBool; PARAMS.len()],
-    pub gesture_begin: [AtomicBool; PARAMS.len()],
-    pub gesture_end: [AtomicBool; PARAMS.len()],
+    /// Window edits waiting for the host.
+    pub dirty_params: superduper_dsp_sdk::gestures::Edits,
     /// Live pitch-bend in semitones (signed). Updated by MIDI 0xE0
     /// pitch-bend events and consumed by the audio thread when computing
     /// each voice's frequency.
@@ -252,9 +247,7 @@ impl PluginShared {
                 // D2 — the typical kubyz pitch — until the first note arrives.
                 last_key: AtomicU32::new(50),
                 mouth_phase: AtomicF32::new(0.0),
-                dirty_params: std::array::from_fn(|_| AtomicBool::new(false)),
-                gesture_begin: std::array::from_fn(|_| AtomicBool::new(false)),
-                gesture_end: std::array::from_fn(|_| AtomicBool::new(false)),
+                dirty_params: superduper_dsp_sdk::gestures::Edits::new(PARAMS),
                 pitch_bend_st: AtomicF32::new(0.0),
                 cc_volume: AtomicF32::new(1.0),
                 host_bpm: AtomicF32::new(120.0),
@@ -289,16 +282,16 @@ impl<'a> clack_plugin::plugin::PluginShared<'a> for PluginShared {}
 /// Push every field of `preset` into Shared — used by the GUI when the
 /// user picks a preset.
 pub fn apply_preset(shared: &SharedParamsInner, preset: &KubyzPreset) {
-    shared.params[P_F1].store(preset.formant.f[0], Ordering::Relaxed);
-    shared.params[P_F2].store(preset.formant.f[1], Ordering::Relaxed);
-    shared.params[P_F3].store(preset.formant.f[2], Ordering::Relaxed);
-    shared.params[P_ATTACK].store(preset.attack_s, Ordering::Relaxed);
-    shared.params[P_DECAY].store(preset.decay_s, Ordering::Relaxed);
-    shared.params[P_SUSTAIN].store(preset.sustain, Ordering::Relaxed);
-    shared.params[P_RELEASE].store(preset.release_s, Ordering::Relaxed);
-    shared.params[P_VEL_SHIFT].store(preset.velocity_formant_shift, Ordering::Relaxed);
-    shared.params[P_BRIGHT].store(1.0, Ordering::Relaxed);
-    shared.params[P_VOX_MIX].store(preset.default_vox_mix, Ordering::Relaxed);
+    shared.dirty_params.set(&shared.params, P_F1, preset.formant.f[0]);
+    shared.dirty_params.set(&shared.params, P_F2, preset.formant.f[1]);
+    shared.dirty_params.set(&shared.params, P_F3, preset.formant.f[2]);
+    shared.dirty_params.set(&shared.params, P_ATTACK, preset.attack_s);
+    shared.dirty_params.set(&shared.params, P_DECAY, preset.decay_s);
+    shared.dirty_params.set(&shared.params, P_SUSTAIN, preset.sustain);
+    shared.dirty_params.set(&shared.params, P_RELEASE, preset.release_s);
+    shared.dirty_params.set(&shared.params, P_VEL_SHIFT, preset.velocity_formant_shift);
+    shared.dirty_params.set(&shared.params, P_BRIGHT, 1.0);
+    shared.dirty_params.set(&shared.params, P_VOX_MIX, preset.default_vox_mix);
     for i in 0..N_HARMONICS {
         shared.harmonics[i].store(preset.harmonics[i], Ordering::Relaxed);
     }
@@ -309,11 +302,6 @@ pub fn apply_preset(shared: &SharedParamsInner, preset: &KubyzPreset) {
     // Factory presets are 3-band: recalling one drops any added bands (they
     // stay in their slots, silent, until the editor adds a band again).
     shared.formant_count.store(formants::DEFAULT_COUNT as u32, Ordering::Relaxed);
-    // Tell the audio thread every CLAP param changed so it emits a
-    // ParamValue event to the host — preset picks become automation too.
-    for flag in shared.dirty_params.iter() {
-        flag.store(true, Ordering::Relaxed);
-    }
 }
 
 /// Index-based wrapper around `apply_preset` so the shared SDK preset-recall
@@ -327,23 +315,14 @@ pub fn apply_preset_idx(shared: &SharedParamsInner, idx: usize) {
     let all = presets();
     let Some(preset) = all.get(idx) else { return };
     apply_preset(shared, preset);
-    // Reflect the recalled index into the selector param so host/MCP read the
-    // re-firing. apply_preset already marked every dirty flag (incl. P_PRESET).
-    if let Some(atom) = shared.params.get(P_PRESET) {
-        atom.store(idx as f32, Ordering::Relaxed);
-    }
+    shared.dirty_params.set(&shared.params, P_PRESET, idx as f32);
     shared.active_preset.store(idx as u32, Ordering::Relaxed);
 }
 
 /// GUI helper — write into a param atomic and signal that the host should
 /// be told about the change (so REAPER's automation lane records it).
 pub fn write_param(shared: &SharedParamsInner, idx: usize, value: f32) {
-    if let Some(atom) = shared.params.get(idx) {
-        atom.store(value, Ordering::Relaxed);
-        if let Some(flag) = shared.dirty_params.get(idx) {
-            flag.store(true, Ordering::Relaxed);
-        }
-    }
+    shared.dirty_params.set(&shared.params, idx, value);
 }
 
 // ---------------------------------------------------------------------------
@@ -897,8 +876,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // Flush any GUI-driven param changes into the host's output queue
         // FIRST so REAPER sees them at the start of this block and records
         // them into the automation lane.
-        superduper_dsp_sdk::clap_helpers::emit_param_edits(
-            PARAMS, &self.shared.params, &self.shared.dirty_params, &self.shared.gesture_begin, &self.shared.gesture_end, events.output);
+        superduper_dsp_sdk::clap_helpers::emit_param_edits(&self.shared.dirty_params, events.output);
         let fade = self.shared.scope.fade(self.shared.bypass.load(Ordering::Relaxed), audio.frames_count() as usize);
 
         for mut port_pair in &mut audio {
@@ -974,6 +952,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         self.shared.active_voices.store(self.count_active(), Ordering::Relaxed);
         Ok(ProcessStatus::Continue)
     }
+
+    fn start_processing(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.restart(); Ok(()) }
 }
 
 // ---------------------------------------------------------------------------
@@ -1054,13 +1034,13 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
         superduper_dsp_sdk::clap_helpers::ParamDef::text_to_value_by_display(PARAMS, id, t, |v, s| self.display_text(id, v, s))
     }
     fn flush(&mut self, ev: &InputEvents, _out: &mut OutputEvents) {
-        superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev);
+        self.shared.dirty_params.flush_main(ev, || superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev));
     }
 }
 
 impl PluginAudioProcessorParams for PluginAudioProcessor<'_> {
     fn flush(&mut self, ev: &InputEvents, _out: &mut OutputEvents) {
-        superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev);
+        self.shared.dirty_params.flush_audio(ev, || superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev));
     }
 }
 
@@ -1130,11 +1110,14 @@ impl PluginStateImpl for PluginMainThread<'_> {
         if state.version != STATE_VERSION && state.version != 1 {
             return Err(PluginError::Message("state version mismatch"));
         }
-        for (i, v) in state.params.iter().enumerate() {
-            if let Some(slot) = self.shared.params.get(i) {
-                slot.store(*v, Ordering::Relaxed);
+        self.shared.dirty_params.restore(|| {
+            for (i, v) in state.params.iter().enumerate() {
+                if let Some(slot) = self.shared.params.get(i) {
+                    slot.store(*v, Ordering::Relaxed);
+                }
             }
-        }
+            Ok::<_, PluginError>(())
+        })?;
         for (i, v) in state.harmonics.iter().enumerate() {
             if let Some(slot) = self.shared.harmonics.get(i) {
                 slot.store(*v, Ordering::Relaxed);
@@ -1177,7 +1160,7 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         Some(GuiConfiguration { api_type, is_floating: false })
     }
     fn create(&mut self, _: GuiConfiguration) -> Result<(), PluginError> { Ok(()) }
-    fn destroy(&mut self) { self.gui_handle = None; }
+    fn destroy(&mut self) { self.gui_handle = None; self.shared.dirty_params.close(); }
     fn set_scale(&mut self, _: f64) -> Result<(), PluginError> { Ok(()) }
     fn get_size(&mut self) -> Option<GuiSize> {
         Some(GuiSize {
@@ -1212,8 +1195,8 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         Ok(())
     }
     fn set_transient(&mut self, _: ClapGuiWindow) -> Result<(), PluginError> { Ok(()) }
-    fn show(&mut self) -> Result<(), PluginError> { Ok(()) }
-    fn hide(&mut self) -> Result<(), PluginError> { Ok(()) }
+    fn show(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.open(); Ok(()) }
+    fn hide(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.close(); Ok(()) }
 }
 
 pub struct SuperDuperKubyz;

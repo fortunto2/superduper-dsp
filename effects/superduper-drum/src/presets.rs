@@ -79,11 +79,7 @@ const _: () = assert!(
 );
 
 pub fn apply(shared: &crate::SharedParamsInner, preset: &Preset) {
-    use std::sync::atomic::Ordering;
     for (i, val) in preset.values.iter().enumerate() {
-        if let Some(atom) = shared.params.get(i) {
-            atom.store(*val, Ordering::Relaxed);
-            shared.dirty_params[i].store(true, Ordering::Relaxed);
-        }
+        shared.dirty_params.set(&shared.params, i, *val);
     }
 }

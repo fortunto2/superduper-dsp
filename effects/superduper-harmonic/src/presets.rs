@@ -58,13 +58,7 @@ pub static PRESETS: &[Preset] = &[
 /// Apply a preset — store each value into the matching atomic and mark dirty so
 /// the host's FX automation lane records the change (lesson 21d/24).
 pub fn apply(shared: &crate::SharedParamsInner, preset: &Preset) {
-    use std::sync::atomic::Ordering;
     for (i, v) in preset.values.iter().enumerate() {
-        if let Some(atom) = shared.params.get(i) {
-            atom.store(*v, Ordering::Relaxed);
-        }
-        if let Some(d) = shared.dirty_params.get(i) {
-            d.store(true, Ordering::Relaxed);
-        }
+        shared.dirty_params.set(&shared.params, i, *v);
     }
 }

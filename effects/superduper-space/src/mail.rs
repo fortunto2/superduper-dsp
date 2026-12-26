@@ -34,8 +34,7 @@ pub fn handle(shared: &SharedParamsInner, doc: &str, op: &str, value: Value) -> 
         }
         ("position", "set") => {
             let mut set = |i: usize, v: f32, lo: f32, hi: f32| {
-                shared.params[i].store(v.clamp(lo, hi), Ordering::Relaxed);
-                shared.dirty_params[i].store(true, Ordering::Relaxed);
+                shared.dirty_params.set(&shared.params, i, v.clamp(lo, hi));
             };
             let mut changed = Vec::new();
             for (key, idx, lo, hi) in [("x", P_X, -1.0, 1.0), ("y", P_Y, -1.0, 1.0), ("z", P_Z, 0.0, 1.0), ("spread", P_SPREAD, 0.0, 1.0), ("distance", P_DISTANCE, 0.0, 1.0)] {

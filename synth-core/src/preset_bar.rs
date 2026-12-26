@@ -7,14 +7,14 @@
 //!
 //! Factory presets stay the plugin's own static table, applied by the
 //! plugin's own `apply_preset` (the header returns the index to apply, so the
-//! selector param, `active_preset` and dirty flags keep working as before).
+//! selector param, `active_preset` and queued edits keep working as before).
 //! They are read-only: Save on one becomes Save as. User presets are JSON files
 //! in `~/.superduper-dsp/<slug>/presets/` (the folder Wave and Kubyz already
 //! use), favourites in `~/.superduper-dsp/<slug>/favourites.json`.
 //!
 //! Threading: all of it runs on the GUI thread. File I/O happens only on a
 //! click (save, delete, favourite) or once when the bar is created; loading a
-//! preset writes param atomics + dirty flags exactly like a knob move.
+//! preset writes param atomics + queued edits exactly like a knob move.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
@@ -48,7 +48,7 @@ enum Tab {
 pub struct PresetIo<'a> {
     pub params: &'a [AtomicF32],
     pub defs: &'static [ParamDef],
-    pub dirty: &'a [AtomicBool],
+    pub dirty: &'a superduper_dsp_sdk::gestures::Edits,
     pub ab: &'a AbSnapshot,
     pub bypass: &'a AtomicBool,
     /// Params that never make the sound "modified" and are never written by a
@@ -152,14 +152,11 @@ impl PresetBar {
     }
 
     fn restore(io: &PresetIo<'_>, values: &[f32]) {
-        for (i, (a, v)) in io.params.iter().zip(values).enumerate() {
+        for (i, &v) in values.iter().enumerate() {
             if Self::ignored(io, i) {
                 continue;
             }
-            a.store(*v, Ordering::Relaxed);
-            if let Some(d) = io.dirty.get(i) {
-                d.store(true, Ordering::Relaxed);
-            }
+            io.dirty.set(io.params, i, v);
         }
     }
 
@@ -795,7 +792,7 @@ mod tests {
     #[test]
     fn modified_follows_the_sound_not_the_selector_and_undo_brings_it_back() {
         let params: Vec<AtomicF32> = DEFS.iter().map(|d| AtomicF32::new(d.default as f32)).collect();
-        let dirty: Vec<AtomicBool> = DEFS.iter().map(|_| AtomicBool::new(false)).collect();
+        let dirty = superduper_dsp_sdk::gestures::Edits::new(DEFS);
         let ab = AbSnapshot::new(DEFS.len());
         let bypass = AtomicBool::new(false);
         let io = PresetIo { params: &params, defs: DEFS, dirty: &dirty, ab: &ab, bypass: &bypass, ignore: &[] };
@@ -810,10 +807,10 @@ mod tests {
         bar.push_undo(&io);
         params[1].store(7.5, Ordering::Relaxed);
         assert!(bar.is_modified(&io));
-        assert!(!dirty[1].load(Ordering::Relaxed));
+        assert!(!dirty.pending(1));
         bar.undo_step(&io);
         assert_eq!(params[1].load(Ordering::Relaxed), 2.0, "undo restores");
-        assert!(dirty[1].load(Ordering::Relaxed), "and tells the host");
+        assert!(dirty.pending(1), "and tells the host");
         assert!(!bar.is_modified(&io));
         bar.redo_step(&io);
         assert_eq!(params[1].load(Ordering::Relaxed), 7.5, "redo re-applies");
@@ -825,7 +822,7 @@ mod tests {
     #[test]
     fn clicking_next_in_the_header_returns_the_next_preset() {
         let params: Vec<AtomicF32> = DEFS.iter().map(|d| AtomicF32::new(d.default as f32)).collect();
-        let dirty: Vec<AtomicBool> = DEFS.iter().map(|_| AtomicBool::new(false)).collect();
+        let dirty = superduper_dsp_sdk::gestures::Edits::new(DEFS);
         let ab = AbSnapshot::new(DEFS.len());
         let bypass = AtomicBool::new(false);
         let io = PresetIo { params: &params, defs: DEFS, dirty: &dirty, ab: &ab, bypass: &bypass, ignore: &[] };
@@ -864,7 +861,7 @@ mod tests {
     #[test]
     fn the_first_click_on_b_keeps_the_sound() {
         let params: Vec<AtomicF32> = [0.8, 4.0, 1.0].map(AtomicF32::new).into();
-        let dirty: Vec<AtomicBool> = DEFS.iter().map(|_| AtomicBool::new(false)).collect();
+        let dirty = superduper_dsp_sdk::gestures::Edits::new(DEFS);
         let ab = AbSnapshot::new(DEFS.len());
         let bypass = AtomicBool::new(false);
         let io = PresetIo { params: &params, defs: DEFS, dirty: &dirty, ab: &ab, bypass: &bypass, ignore: &[] };
@@ -872,7 +869,7 @@ mod tests {
         crate::gui::ab_tests::click_label("B", |ui| { bar.show(ui, io); });
         assert!(ab.current_is_b.load(Ordering::Relaxed), "the click landed");
         assert_eq!(PresetBar::snapshot(&io), [0.8, 4.0, 1.0]);
-        assert!(dirty.iter().all(|d| !d.load(Ordering::Relaxed)), "no zeros into the automation lanes");
+        assert!((0..DEFS.len()).all(|i| !dirty.pending(i)), "no zeros into the automation lanes");
     }
 
     #[test]
@@ -881,7 +878,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("sdsp-bar-{}", std::process::id()));
         std::fs::remove_dir_all(&base).ok();
         let params: Vec<AtomicF32> = [0.1, 1.0, 0.0].map(AtomicF32::new).into();
-        let dirty: Vec<AtomicBool> = DEFS.iter().map(|_| AtomicBool::new(false)).collect();
+        let dirty = superduper_dsp_sdk::gestures::Edits::new(DEFS);
         let ab = AbSnapshot::new(DEFS.len());
         let bypass = AtomicBool::new(false);
         let io = PresetIo { params: &params, defs: DEFS, dirty: &dirty, ab: &ab, bypass: &bypass, ignore: &[] };
@@ -910,7 +907,7 @@ mod tests {
     #[test]
     fn stepping_wraps_and_returns_the_factory_index_to_apply() {
         let params: Vec<AtomicF32> = DEFS.iter().map(|d| AtomicF32::new(d.default as f32)).collect();
-        let dirty: Vec<AtomicBool> = DEFS.iter().map(|_| AtomicBool::new(false)).collect();
+        let dirty = superduper_dsp_sdk::gestures::Edits::new(DEFS);
         let ab = AbSnapshot::new(DEFS.len());
         let bypass = AtomicBool::new(false);
         let io = PresetIo { params: &params, defs: DEFS, dirty: &dirty, ab: &ab, bypass: &bypass, ignore: &[] };

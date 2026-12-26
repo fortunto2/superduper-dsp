@@ -116,12 +116,8 @@ pub struct SharedParamsInner {
     pub bypass: std::sync::atomic::AtomicBool,
     pub ab_snapshot: superduper_synth_core::gui::AbSnapshot,
     pub scope: superduper_synth_core::gui::LiveScope,
-    /// Per-param dirty flag — GUI sets it on user-driven change; the
-    /// audio thread emits a `ParamValueEvent` to the host on the next
-    /// process() so REAPER can record the move into the automation lane.
-    pub dirty_params: [std::sync::atomic::AtomicBool; PARAMS.len()],
-    pub gesture_begin: [std::sync::atomic::AtomicBool; PARAMS.len()],
-    pub gesture_end: [std::sync::atomic::AtomicBool; PARAMS.len()],
+    /// Window edits waiting for the host.
+    pub dirty_params: superduper_dsp_sdk::gestures::Edits,
     /// Currently-selected preset index — persisted via simple_state
     /// so the dropdown survives project reopens.
     pub active_preset: std::sync::atomic::AtomicU32,
@@ -138,9 +134,7 @@ impl PluginShared {
             inner: std::sync::Arc::new(SharedParamsInner {
                 params: std::array::from_fn(|i| AtomicF32::new(PARAMS[i].default as f32)),
                 bypass: std::sync::atomic::AtomicBool::new(false),
-                dirty_params: std::array::from_fn(|_| std::sync::atomic::AtomicBool::new(false)),
-                gesture_begin: std::array::from_fn(|_| std::sync::atomic::AtomicBool::new(false)),
-                gesture_end: std::array::from_fn(|_| std::sync::atomic::AtomicBool::new(false)),
+                dirty_params: superduper_dsp_sdk::gestures::Edits::new(PARAMS),
                 active_preset: std::sync::atomic::AtomicU32::new(0),
                 ab_snapshot: superduper_synth_core::gui::AbSnapshot::new(PARAMS.len()),
                 scope: superduper_synth_core::gui::LiveScope::new(4096),
@@ -472,7 +466,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         mut audio: Audio,
         mut events: Events,
     ) -> Result<ProcessStatus, PluginError> {
-        // Events, dirty/gesture flags, bypass (which still feeds the bus
+        // Events, queued gestures, bypass (which still feeds the bus
         // scope) and the port walk live in synth-core::effect.
         let shared = self.shared;
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
@@ -557,6 +551,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
         Ok(ProcessStatus::Continue)
     }
+
+    fn start_processing(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.restart(); Ok(()) }
 }
 
 impl PluginAudioPortsImpl for PluginMainThread<'_> {
@@ -636,13 +632,13 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
     }
 
     fn flush(&mut self, input_events: &InputEvents, _output_events: &mut OutputEvents) {
-        apply_param_events(self.shared, input_events);
+        self.shared.dirty_params.flush_main(input_events, || apply_param_events(self.shared, input_events));
     }
 }
 
 impl PluginAudioProcessorParams for PluginAudioProcessor<'_> {
     fn flush(&mut self, input_events: &InputEvents, _output_events: &mut OutputEvents) {
-        apply_param_events(self.shared, input_events);
+        self.shared.dirty_params.flush_audio(input_events, || apply_param_events(self.shared, input_events));
     }
 }
 
@@ -692,7 +688,7 @@ impl PluginGuiImpl for PluginMainThread<'_> {
 
     fn destroy(&mut self) {
         slog!("gui::destroy");
-        self.gui_handle = None;
+        self.gui_handle = None; self.shared.dirty_params.close();
     }
 
     fn set_scale(&mut self, _scale: f64) -> Result<(), PluginError> { Ok(()) }
@@ -738,8 +734,8 @@ impl PluginGuiImpl for PluginMainThread<'_> {
     }
 
     fn set_transient(&mut self, _window: ClapGuiWindow) -> Result<(), PluginError> { Ok(()) }
-    fn show(&mut self) -> Result<(), PluginError> { slog!("gui::show"); Ok(()) }
-    fn hide(&mut self) -> Result<(), PluginError> { slog!("gui::hide"); Ok(()) }
+    fn show(&mut self) -> Result<(), PluginError> { slog!("gui::show"); self.shared.dirty_params.open(); Ok(()) }
+    fn hide(&mut self) -> Result<(), PluginError> { slog!("gui::hide"); self.shared.dirty_params.close(); Ok(()) }
 }
 
 pub struct SuperDuperReverb;

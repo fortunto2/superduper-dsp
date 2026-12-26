@@ -3,17 +3,11 @@
 //! convention change lands in one place.
 
 use atomic_float::AtomicF32;
-use clack_common::events::Pckn;
-use clack_common::utils::{ClapId, Cookie};
+use clack_common::utils::ClapId;
 use clack_extensions::params::{ParamInfo, ParamInfoFlags, ParamInfoWriter};
-use clack_plugin::events::event_types::{
-    ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent,
-};
-use clack_plugin::events::io::OutputEvents;
-use clack_plugin::events::UnknownEvent;
+use clack_plugin::events::event_types::ParamValueEvent;
 use clack_plugin::prelude::{ChannelPair, InputEvents};
 use std::ffi::CStr;
-use std::sync::atomic::{AtomicBool, Ordering as SyncOrdering};
 use std::sync::atomic::Ordering;
 
 // ---------------------------------------------------------------------------
@@ -297,63 +291,16 @@ pub fn load_simple_state_keyed(
     params: &[AtomicF32],
     input: &mut clack_common::stream::InputStream,
 ) -> Result<(bool, u32, String), clack_plugin::plugin::PluginError> {
-    let state: SimpleState = serde_json::from_reader(input)
-        .map_err(|_| clack_plugin::plugin::PluginError::Message("state JSON read error"))?;
+    let state = read_simple_state(input)?;
     state.restore_params(params).map_err(clack_plugin::plugin::PluginError::Message)?;
     Ok((state.bypass, state.active_preset, state.key_track))
 }
 
-/// What the user did in the plugin window since the last block, to the host:
-/// per parameter gesture Begin, then Value, then End. Without the values a knob
-/// move is invisible to the DAW; without the gesture around them a host in
-/// touch / latch mode drops them (and never closes the latch without the End).
-///
-/// Call once near the top of every `process()`. One swap per flag, no
-/// allocation. It clears `dirty`: read those flags before, not after.
-///
-/// The GUI raises the flags in the order Begin, value + dirty, End, each with
-/// `Release` (`synth_core::ui_kit::Ctl` does). They are read here in the
-/// opposite order, so an End seen has its Value and Begin seen too, and a Value
-/// its Begin, wherever between two of the stores the block runs.
-///
-/// A value outside its declared range stays inside the plugin: a host clamps
-/// it or refuses it, and a clamped one played back is another setting.
-pub fn emit_param_edits(
-    defs: &[ParamDef],
-    params: &[AtomicF32],
-    dirty: &[AtomicBool],
-    begin: &[AtomicBool],
-    end: &[AtomicBool],
-    output: &mut OutputEvents,
-) {
-    debug_assert!([defs.len(), dirty.len(), begin.len(), end.len()].iter().all(|n| *n == params.len()));
-    // A full host queue takes nothing more this block: what is left goes back
-    // to its flag and the next block retries. A preset recall marks every
-    // parameter at once (38 in Wave), which is when that happens, and a lost
-    // End would leave the host's latch armed for good.
-    let mut full = false;
-    let mut send = |raised: bool, flag: &AtomicBool, event: &UnknownEvent| {
-        if raised && (full || output.try_push(event).is_err()) {
-            full = true;
-            flag.store(true, SyncOrdering::Release);
-        }
-    };
-    let flags = dirty.iter().zip(begin).zip(end);
-    for (i, ((def, value), ((dirty, begin), end))) in defs.iter().zip(params).zip(flags).enumerate() {
-        let id = ClapId::new(i as u32);
-        let ended = end.swap(false, SyncOrdering::AcqRel);
-        let moved = dirty.swap(false, SyncOrdering::AcqRel);
-        let v = value.load(SyncOrdering::Relaxed);
-        let began = begin.swap(false, SyncOrdering::AcqRel);
-        let legal = (def.min as f32..=def.max as f32).contains(&v);
-        let every_note = Pckn::new(0u16, 0u16, 0u16, 0u32);
-        send(began, begin, ParamGestureBeginEvent::new(0, id).as_ref());
-        // 0.01 as f32 is a hair under 0.01: the end of a range goes out as the range names it.
-        let sent = (v as f64).max(def.min).min(def.max);
-        send(moved && legal, dirty, ParamValueEvent::new(0, id, every_note, sent, Cookie::empty()).as_ref());
-        send(ended, end, ParamGestureEndEvent::new(0, id).as_ref());
-    }
+pub fn read_simple_state(input: &mut clack_common::stream::InputStream) -> Result<SimpleState, clack_plugin::plugin::PluginError> {
+    serde_json::from_reader(input).map_err(|_| clack_plugin::plugin::PluginError::Message("state JSON read error"))
 }
+
+pub use crate::gestures::emit_param_edits;
 
 // ---------------------------------------------------------------------------
 // ChannelPair → (read, write) splitter.

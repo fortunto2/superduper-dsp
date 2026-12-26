@@ -168,7 +168,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         core_gui::draw_spectrum_marker_colored(ui, sdsp_scope_rect, "Ess", tracked, ess_gr_now, col_ess, true);
 
         let sh = &state.shared;
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params);
         // Stage meters: two GR bars side by side.
         let ess_gr = state.shared.ess_gr_db.load(Ordering::Relaxed);
         let click_gr = state.shared.click_gr_db.load(Ordering::Relaxed);

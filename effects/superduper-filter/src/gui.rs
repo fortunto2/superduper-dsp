@@ -117,7 +117,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         core_gui::draw_spectrum_strip(ui, &state.shared.scope, scope_rect, state.shared.scope.sample_rate.load(std::sync::atomic::Ordering::Relaxed));
 
         let sh = &state.shared;
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params)
             .with_display(|i, v| match i {
                 P_CUTOFF => {
                     let hz = cutoff_units_to_hz(v);

@@ -105,7 +105,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         }
 
         let sh = &state.shared;
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params);
         ctl.chips_row(ui, P_LAYOUT, &LAYOUT_NAMES);
 
         let side = ui.available_width().min(ui.available_height() - 350.0).max(128.0);
@@ -160,21 +160,19 @@ fn draw_map(ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response, shared: 
     // gesture per drag so the host records a single automation move.
     if resp.drag_started() {
         *dragging = true;
-        for p in [P_X, P_Y] { shared.gesture_begin[p].store(true, Ordering::Release); }
+        for p in [P_X, P_Y] { shared.dirty_params.begin(p); }
     }
     if *dragging {
         if let Some(pos) = resp.interact_pointer_pos() {
             let nx = ((pos.x - c.x) / radius).clamp(-1.0, 1.0);
             let ny = ((c.y - pos.y) / radius).clamp(-1.0, 1.0);
-            shared.params[P_X].store(nx, Ordering::Relaxed);
-            shared.params[P_Y].store(ny, Ordering::Relaxed);
-            shared.dirty_params[P_X].store(true, Ordering::Release);
-            shared.dirty_params[P_Y].store(true, Ordering::Release);
+            shared.dirty_params.drag_to(&shared.params, P_X, nx);
+            shared.dirty_params.drag_to(&shared.params, P_Y, ny);
         }
     }
     if resp.drag_stopped() && *dragging {
         *dragging = false;
-        for p in [P_X, P_Y] { shared.gesture_end[p].store(true, Ordering::Release); }
+        for p in [P_X, P_Y] { shared.dirty_params.end(p); }
     }
     let az = crate::dsp::azimuth_deg(x, y);
     painter.text(egui::pos2(rect.right() - 6.0, rect.bottom() - 8.0), egui::Align2::RIGHT_CENTER, format!("x {x:+.2}  y {y:+.2}  {az:+.0}°"), egui::FontId::monospace(10.0), core_gui::GREEN_DIM);

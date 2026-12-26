@@ -371,7 +371,7 @@ synth-core/           — shared DSP blocks (Biquad, DelayLine, Ducker,
                         Oversampler2x, SlewLimiter2Pole, …) + analysis
                         (FFT, ASCII spectrogram, sine sweep, THD/IMD/aliasing
                         measurement) + GUI helpers (theme, section, param_row,
-                        learn_param_row_g, MidiLearnState, LiveScope,
+                        ui_kit::Ctl, MidiLearnState, LiveScope,
                         AbSnapshot, top_bar, ab_init_bar, presets)
 effects/superduper-*/ — 37 plugins (30 effects + 7 instruments)
 cmake/                — plugin_list.cmake (VST3/AU build manifest)

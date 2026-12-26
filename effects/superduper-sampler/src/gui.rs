@@ -238,8 +238,7 @@ fn draw_sample_controls(ui: &mut egui::Ui, state: &mut GuiState) {
                         P_VEL_AMP, P_VEL_CUTOFF,
                     ];
                     for &pid in &reset_ids {
-                        state.shared.params[pid].store(PARAMS[pid].default as f32, Ordering::Relaxed);
-                        state.shared.dirty_params[pid].store(true, Ordering::Relaxed);
+                        state.shared.dirty_params.set(&state.shared.params, pid, PARAMS[pid].default as f32);
                     }
                     state.status = "Reset to default values".into();
                 }
@@ -358,12 +357,9 @@ fn draw_sample_controls(ui: &mut egui::Ui, state: &mut GuiState) {
                 {
                     let midi_f = 69.0 + 12.0 * (hz / 440.0).log2();
                     let midi = midi_f.round().clamp(0.0, 127.0);
-                    state.shared.params[P_ROOT].store(midi, Ordering::Relaxed);
-                    state.shared.dirty_params[P_ROOT].store(true, Ordering::Relaxed);
-                    state.shared.params[P_FINE].store(0.0, Ordering::Relaxed);
-                    state.shared.dirty_params[P_FINE].store(true, Ordering::Relaxed);
-                    state.shared.params[P_TUNE].store(0.0, Ordering::Relaxed);
-                    state.shared.dirty_params[P_TUNE].store(true, Ordering::Relaxed);
+                    state.shared.dirty_params.set(&state.shared.params, P_ROOT, midi);
+                    state.shared.dirty_params.set(&state.shared.params, P_FINE, 0.0);
+                    state.shared.dirty_params.set(&state.shared.params, P_TUNE, 0.0);
                     state.status = format!("Root = {} ({:.1} Hz)", n_name, hz);
                 }
             }
@@ -464,7 +460,7 @@ fn draw_sample_controls(ui: &mut egui::Ui, state: &mut GuiState) {
         ui.add_space(8.0);
 
         let sh = &state.shared;
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params)
             .with_display(|i, v| match i {
                 P_CUTOFF => {
                     let hz = cutoff_units_to_hz(v);
@@ -762,8 +758,12 @@ fn handle_marker_drag(
     loop_on: bool,
     loop_start: f32, loop_end: f32,
 ) {
+    let param = |m| match m {
+        Marker::TrimStart => P_TRIM_START, Marker::TrimEnd => P_TRIM_END,
+        Marker::LoopStart => P_LOOP_START, Marker::LoopEnd => P_LOOP_END,
+    };
     if resp.drag_stopped() {
-        state.dragging = None;
+        if let Some(m) = state.dragging.take() { state.shared.dirty_params.end(param(m)); }
     }
     if resp.drag_started() {
         // Pick the closest marker to the press point.
@@ -779,19 +779,19 @@ fn handle_marker_drag(
             }
             candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
             state.dragging = Some(candidates[0].0);
+            state.shared.dirty_params.begin(param(candidates[0].0));
         }
     }
     if resp.dragged() {
         if let (Some(marker), Some(pos)) = (state.dragging, resp.interact_pointer_pos()) {
             let frac = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-            let (idx, clamped) = match marker {
-                Marker::TrimStart => (P_TRIM_START, frac.min(trim_end - 0.001).max(0.0)),
-                Marker::TrimEnd   => (P_TRIM_END,   frac.max(trim_start + 0.001).min(1.0)),
-                Marker::LoopStart => (P_LOOP_START, frac.min(loop_end - 0.001).max(trim_start)),
-                Marker::LoopEnd   => (P_LOOP_END,   frac.max(loop_start + 0.001).min(trim_end)),
+            let clamped = match marker {
+                Marker::TrimStart => frac.min(trim_end - 0.001).max(0.0),
+                Marker::TrimEnd   => frac.max(trim_start + 0.001).min(1.0),
+                Marker::LoopStart => frac.min(loop_end - 0.001).max(trim_start),
+                Marker::LoopEnd   => frac.max(loop_start + 0.001).min(trim_end),
             };
-            state.shared.params[idx].store(clamped, Ordering::Relaxed);
-            state.shared.dirty_params[idx].store(true, Ordering::Relaxed);
+            state.shared.dirty_params.drag_to(&state.shared.params, param(marker), clamped);
         }
     }
 }

@@ -87,9 +87,7 @@ const RETIRE_CAPACITY: usize = 8;
 
 pub struct Inner {
     pub params: [AtomicF32; PARAMS.len()],
-    pub dirty_params: [AtomicBool; PARAMS.len()],
-    pub gesture_begin: [AtomicBool; PARAMS.len()],
-    pub gesture_end: [AtomicBool; PARAMS.len()],
+    pub dirty_params: superduper_dsp_sdk::gestures::Edits,
     pub bypass: AtomicBool,
     pub ab_snapshot: superduper_synth_core::gui::AbSnapshot,
     pub scope: superduper_synth_core::gui::LiveScope,
@@ -151,9 +149,7 @@ impl PluginShared {
         Self {
             inner: Arc::new(Inner {
                 params: std::array::from_fn(|i| AtomicF32::new(PARAMS[i].default as f32)),
-                dirty_params: std::array::from_fn(|_| AtomicBool::new(false)),
-                gesture_begin: std::array::from_fn(|_| AtomicBool::new(false)),
-                gesture_end: std::array::from_fn(|_| AtomicBool::new(false)),
+                dirty_params: superduper_dsp_sdk::gestures::Edits::new(PARAMS),
                 bypass: AtomicBool::new(false),
                 ab_snapshot: superduper_synth_core::gui::AbSnapshot::new(PARAMS.len()),
                 scope: superduper_synth_core::gui::LiveScope::new(4096),
@@ -253,7 +249,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
     fn process(&mut self, process: Process, mut audio: Audio, mut events: Events) -> Result<ProcessStatus, PluginError> {
         let shared = self.shared;
-        let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
+        let _denormals = superduper_synth_core::effect::begin_inputs(&**shared, &process, &events);
         self.swap_in_pending(&mut events);
 
         let p = |i: usize| shared.params[i].load(Ordering::Relaxed);
@@ -282,8 +278,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             shared.analyse_req.fetch_add(1, Ordering::Release);
         }
         self.player.block(&mut events.output, pos, frames, self.sample_rate, p(P_PLAY) >= 0.5 && !bypassed);
+        superduper_dsp_sdk::gestures::emit_after_notes(&shared.dirty_params, events.output, frames);
         status
     }
+
+    fn start_processing(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.restart(); Ok(()) }
 }
 
 /// One block of the audio path: capture first, then the Thru gain. In-place hosts hand `l_in` and
@@ -447,13 +446,13 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
         ParamDef::text_to_value_by_display(PARAMS, id, t, |v, s| self.display_text(id, v, s))
     }
     fn flush(&mut self, ev: &InputEvents, _: &mut OutputEvents) {
-        superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev);
+        self.shared.dirty_params.flush_main(ev, || superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev));
     }
 }
 
 impl PluginAudioProcessorParams for PluginAudioProcessor<'_> {
     fn flush(&mut self, ev: &InputEvents, _: &mut OutputEvents) {
-        superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev);
+        self.shared.dirty_params.flush_audio(ev, || superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev));
     }
 }
 
@@ -490,12 +489,15 @@ impl PluginStateImpl for PluginMainThread<'_> {
             return Err(PluginError::Message("state version mismatch"));
         }
         let s = &self.shared.inner;
-        for (i, v) in state.params.iter().enumerate() {
-            if let Some(slot) = s.params.get(i) {
-                slot.store(*v, Ordering::Relaxed);
+        self.shared.dirty_params.restore(|| {
+            for (i, v) in state.params.iter().enumerate() {
+                if let Some(slot) = s.params.get(i) {
+                    slot.store(*v, Ordering::Relaxed);
+                }
             }
-        }
-        // a saved Analyse = 1 is restored as is, but must not fire on load
+            // a saved Analyse = 1 is restored as is, but must not fire on load
+            Ok::<_, PluginError>(())
+        })?;
         s.analyse_seen_high.store(s.params[P_ANALYSE].load(Ordering::Relaxed) >= 0.5, Ordering::Relaxed);
         s.bypass.store(state.bypass, Ordering::Relaxed);
         *s.scope.key_track.lock() = state.key_track;
@@ -531,7 +533,7 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         Ok(())
     }
     fn destroy(&mut self) {
-        self.gui_handle = None;
+        self.gui_handle = None; self.shared.dirty_params.close();
     }
     fn set_scale(&mut self, _: f64) -> Result<(), PluginError> {
         Ok(())
@@ -561,11 +563,10 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         Ok(())
     }
     fn show(&mut self) -> Result<(), PluginError> {
+        self.shared.dirty_params.open();
         Ok(())
     }
-    fn hide(&mut self) -> Result<(), PluginError> {
-        Ok(())
-    }
+    fn hide(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.close(); Ok(()) }
     fn set_transient(&mut self, _: ClapGuiWindow) -> Result<(), PluginError> {
         Ok(())
     }

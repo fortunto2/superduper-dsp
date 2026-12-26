@@ -117,158 +117,6 @@ impl MidiLearnState {
     }
 }
 
-/// Param row with right-click "MIDI Learn" + "Clear MIDI" entries.
-/// Same drag behaviour as `dirty_param_row`; the only difference is the
-/// context menu and a tiny status badge if this param is currently
-/// armed for Learn.
-pub fn learn_param_row(
-    ui: &mut egui::Ui,
-    atom: &AtomicF32,
-    def: &ParamDef,
-    dirty: &AtomicBool,
-    learn: &MidiLearnState,
-    param_idx: usize,
-) {
-    let before = atom.load(Ordering::Relaxed);
-    let name = std::str::from_utf8(def.name)
-        .unwrap_or("?")
-        .trim_end_matches('\0');
-    let learning = learn.is_learning(param_idx);
-    let bound_cc = learn.bound_cc(param_idx);
-
-    let label_text = if learning {
-        format!("{name}  · LEARN")
-    } else if let Some(cc) = bound_cc {
-        format!("{name}  · CC{cc}")
-    } else {
-        name.to_string()
-    };
-
-    let response = ui.horizontal(|ui| {
-        let colour = if learning { GREEN_BRIGHT } else { GREEN };
-        let label_resp = ui.add_sized(
-            [104.0, 18.0],
-            egui::Label::new(
-                egui::RichText::new(&label_text).color(colour).monospace(),
-            )
-            .sense(egui::Sense::click()),
-        );
-        let mut value = before;
-        let slider = egui::Slider::new(&mut value, (def.min as f32)..=(def.max as f32))
-            .show_value(true)
-            .clamping(egui::SliderClamping::Always)
-            .suffix(if def.unit.is_empty() {
-                String::new()
-            } else {
-                format!(" {}", def.unit)
-            });
-        let slider_resp = ui.add(slider);
-        if slider_resp.changed() {
-            atom.store(value, Ordering::Relaxed);
-            dirty.store(true, Ordering::Release);
-        }
-        label_resp.union(slider_resp)
-    });
-    response.inner.context_menu(|ui| {
-        if ui.button("MIDI Learn (assign next CC)").clicked() {
-            learn.arm(param_idx);
-            ui.close_kind(egui::UiKind::Menu);
-        }
-        if bound_cc.is_some() {
-            if ui.button("Clear MIDI mapping").clicked() {
-                learn.clear_for_param(param_idx);
-                ui.close_kind(egui::UiKind::Menu);
-            }
-        }
-        if learning {
-            if ui.button("Cancel learn").clicked() {
-                learn.cancel();
-                ui.close_kind(egui::UiKind::Menu);
-            }
-        }
-    });
-}
-
-/// Same as `learn_param_row` but also fires CLAP gesture begin/end events.
-/// Use in plugins that opted-in to gesture reporting — Wave / Kubyz so far.
-pub fn learn_param_row_g(
-    ui: &mut egui::Ui,
-    atom: &AtomicF32,
-    def: &ParamDef,
-    dirty: &AtomicBool,
-    learn: &MidiLearnState,
-    param_idx: usize,
-    gesture: GestureBridge<'_>,
-) {
-    let name = std::str::from_utf8(def.name)
-        .unwrap_or("?")
-        .trim_end_matches('\0');
-    let learning = learn.is_learning(param_idx);
-    let bound_cc = learn.bound_cc(param_idx);
-
-    let label_text = if learning {
-        format!("{name}  · LEARN")
-    } else if let Some(cc) = bound_cc {
-        format!("{name}  · CC{cc}")
-    } else {
-        name.to_string()
-    };
-
-    let response = ui.horizontal(|ui| {
-        let colour = if learning { GREEN_BRIGHT } else { GREEN };
-        let label_resp = ui.add_sized(
-            [104.0, 18.0],
-            egui::Label::new(
-                egui::RichText::new(&label_text).color(colour).monospace(),
-            )
-            .sense(egui::Sense::click()),
-        );
-        let mut value = atom.load(Ordering::Relaxed);
-        let slider = egui::Slider::new(&mut value, (def.min as f32)..=(def.max as f32))
-            .show_value(true)
-            .clamping(egui::SliderClamping::Always)
-            .suffix(if def.unit.is_empty() {
-                String::new()
-            } else {
-                format!(" {}", def.unit)
-            });
-        let slider_resp = ui.add(slider);
-        if slider_resp.drag_started() {
-            if let Some(b) = gesture.begin.get(param_idx) {
-                b.store(true, Ordering::Release);
-            }
-        }
-        if slider_resp.changed() {
-            atom.store(value, Ordering::Relaxed);
-            dirty.store(true, Ordering::Release);
-        }
-        if slider_resp.drag_stopped() {
-            if let Some(e) = gesture.end.get(param_idx) {
-                e.store(true, Ordering::Release);
-            }
-        }
-        label_resp.union(slider_resp)
-    });
-    response.inner.context_menu(|ui| {
-        if ui.button("MIDI Learn (assign next CC)").clicked() {
-            learn.arm(param_idx);
-            ui.close_kind(egui::UiKind::Menu);
-        }
-        if bound_cc.is_some() {
-            if ui.button("Clear MIDI mapping").clicked() {
-                learn.clear_for_param(param_idx);
-                ui.close_kind(egui::UiKind::Menu);
-            }
-        }
-        if learning {
-            if ui.button("Cancel learn").clicked() {
-                learn.cancel();
-                ui.close_kind(egui::UiKind::Menu);
-            }
-        }
-    });
-}
-
 // ---------------------------------------------------------------------------
 // Oscilloscope ring. A concurrent reader may see a partly refreshed trace.
 pub struct LiveScope {
@@ -493,11 +341,11 @@ pub fn spawn_bus_publisher_with_mail<T: Send + Sync + 'static>(
 
 /// What the bus needs to read and set a plugin's parameters, so an agent can
 /// drive any plugin through the bus alone (MCP-first): the defs, the live
-/// values, and the dirty flags that make the host see the change.
+/// values, and the edit queue that tells the host.
 pub struct ParamsAccess<T> {
     pub defs: &'static [superduper_dsp_sdk::clap_helpers::ParamDef],
     pub values: fn(&T) -> &[AtomicF32],
-    pub dirty: Option<fn(&T) -> &[std::sync::atomic::AtomicBool]>,
+    pub dirty: Option<fn(&T) -> &superduper_dsp_sdk::gestures::Edits>,
 }
 
 /// The full form: bus slot, bus key, the generic "params" and "key"
@@ -640,9 +488,8 @@ fn params_doc<T>(p: &ParamsAccess<T>, inner: &T, op: &str, value: serde_json::Va
             for (i, x) in plan {
                 let d = &p.defs[i];
                 let x = x.clamp(d.min, d.max) as f32;
-                values[i].store(x, Ordering::Relaxed);
-                // The host hears it on the next process() (automation, save).
-                if let Some(dirty) = p.dirty { dirty(inner)[i].store(true, Ordering::Relaxed); }
+                if let Some(dirty) = p.dirty { dirty(inner).set(values, i, x); }
+                else { values[i].store(x, Ordering::Relaxed); }
                 done.insert(name(d), serde_json::json!(x));
             }
             Ok(serde_json::Value::Object(done))
@@ -853,7 +700,7 @@ pub fn list_user_presets(plugin_slug: &str) -> Vec<std::path::PathBuf> {
 pub fn load_user_preset(
     path: &std::path::Path,
     params: &[AtomicF32],
-    dirty: &[AtomicBool],
+    dirty: &superduper_dsp_sdk::gestures::Edits,
 ) -> std::io::Result<UserPreset> {
     let file = std::fs::File::open(path)?;
     let preset: UserPreset = serde_json::from_reader(file)
@@ -891,7 +738,7 @@ impl AbSnapshot {
 /// Snapshot the live params into the currently-inactive slot (A or B,
 /// whichever the user isn't editing). The user stays on the slot they are
 /// on: `ab_swap` is the switch.
-pub fn ab_copy_to_other(snap: &AbSnapshot, params: &[AtomicF32], _dirty: &[AtomicBool]) {
+pub fn ab_copy_to_other(snap: &AbSnapshot, params: &[AtomicF32], _dirty: &superduper_dsp_sdk::gestures::Edits) {
     let was_b = snap.current_is_b.load(Ordering::Relaxed);
     let target = if was_b { &snap.a } else { &snap.b };
     *target.lock().unwrap() = live_values(params);
@@ -901,7 +748,7 @@ pub fn ab_copy_to_other(snap: &AbSnapshot, params: &[AtomicF32], _dirty: &[Atomi
 /// into the live params. Raises dirty on every param so REAPER records
 /// the switch into automation. The first switch to a slot nobody filled
 /// keeps the live values: B starts as a copy of A, and the host hears nothing.
-pub fn ab_swap(snap: &AbSnapshot, params: &[AtomicF32], dirty: &[AtomicBool]) {
+pub fn ab_swap(snap: &AbSnapshot, params: &[AtomicF32], dirty: &superduper_dsp_sdk::gestures::Edits) {
     let was_b = snap.current_is_b.load(Ordering::Relaxed);
     let current = if was_b { &snap.b } else { &snap.a };
     let other = if was_b { &snap.a } else { &snap.b };
@@ -918,25 +765,17 @@ fn live_values(params: &[AtomicF32]) -> Vec<f32> {
 /// Write a stored set of values (a preset, an A/B slot) into the live params
 /// and mark each one dirty, so the host records the recall and its envelopes
 /// do not pull the old values back. Params past the end of `values` keep theirs.
-pub fn recall_params(params: &[AtomicF32], values: &[f32], dirty: &[AtomicBool]) {
-    for (i, (atom, v)) in params.iter().zip(values).enumerate() {
-        atom.store(*v, Ordering::Relaxed);
-        if let Some(d) = dirty.get(i) {
-            d.store(true, Ordering::Release);
-        }
+pub fn recall_params(params: &[AtomicF32], values: &[f32], dirty: &superduper_dsp_sdk::gestures::Edits) {
+    for (i, &v) in values.iter().enumerate() {
+        dirty.set(params, i, v);
     }
 }
 
 /// Restore every param to its declared default. Marks every param dirty
 /// so REAPER records the init.
-pub fn init_params(params: &[AtomicF32], defs: &[ParamDef], dirty: &[AtomicBool]) {
-    for (i, atom) in params.iter().enumerate() {
-        if let Some(def) = defs.get(i) {
-            atom.store(def.default as f32, Ordering::Relaxed);
-        }
-        if let Some(d) = dirty.get(i) {
-            d.store(true, Ordering::Release);
-        }
+pub fn init_params(params: &[AtomicF32], defs: &[ParamDef], dirty: &superduper_dsp_sdk::gestures::Edits) {
+    for (i, def) in defs.iter().enumerate() {
+        dirty.set(params, i, def.default as f32);
     }
 }
 
@@ -947,7 +786,7 @@ pub fn ab_init_bar(
     snap: &AbSnapshot,
     params: &[AtomicF32],
     defs: &[ParamDef],
-    dirty: &[AtomicBool],
+    dirty: &superduper_dsp_sdk::gestures::Edits,
 ) {
     ui.horizontal(|ui| {
         let on_b = snap.current_is_b.load(Ordering::Relaxed);
@@ -968,106 +807,9 @@ pub fn ab_init_bar(
     });
 }
 
-/// Same as [`param_row`] but also raises a dirty flag whenever the user
-/// changes the value, so the audio thread can emit a CLAP `ParamValue`
-/// event into the host's output queue. That tells the DAW (REAPER /
-/// Bitwig / etc) to record the move into its automation lane —
-/// without this, GUI knob moves are invisible to the host.
-pub fn dirty_param_row(
-    ui: &mut egui::Ui,
-    atom: &AtomicF32,
-    def: &ParamDef,
-    dirty: &AtomicBool,
-) {
-    let before = atom.load(Ordering::Relaxed);
-    param_row(ui, atom, def);
-    let after = atom.load(Ordering::Relaxed);
-    if (after - before).abs() > 1e-9 {
-        dirty.store(true, Ordering::Release);
-    }
-}
-
-/// Bridge to the audio thread for emitting CLAP gesture begin/end events.
-/// Holds two parallel flag arrays — one for "user just started dragging",
-/// one for "user just released". Audio thread swaps both during `process()`
-/// and pushes the appropriate events into the host's output queue.
-///
-/// The GUI doesn't care about the audio thread's read pattern — it only
-/// needs to flip the bit on `drag_started` / `drag_stopped`. The audio
-/// thread holds the only consumer view.
-#[derive(Copy, Clone)]
-pub struct GestureBridge<'a> {
-    pub begin: &'a [AtomicBool],
-    pub end: &'a [AtomicBool],
-}
-
-impl GestureBridge<'_> {
-    /// A discrete edit whose value is already stored: Begin, dirty, End, in
-    /// the order `emit_param_edits` relies on.
-    fn pulse(&self, dirty: &AtomicBool, i: usize) {
-        if let Some(b) = self.begin.get(i) { b.store(true, Ordering::Release); }
-        dirty.store(true, Ordering::Release);
-        if let Some(e) = self.end.get(i) { e.store(true, Ordering::Release); }
-    }
-}
-
-/// Same as `dirty_param_row` but also fires CLAP gesture begin/end events
-/// when the user touches and releases the slider. Inlines the slider so we
-/// can read `drag_started` / `drag_stopped` — those fire even on a no-op
-/// click, which is exactly the semantic CLAP touch automation expects.
-pub fn dirty_param_row_g(
-    ui: &mut egui::Ui,
-    atom: &AtomicF32,
-    def: &ParamDef,
-    dirty: &AtomicBool,
-    gesture: GestureBridge<'_>,
-    param_idx: usize,
-) {
-    ui.horizontal(|ui| {
-        let name = std::str::from_utf8(def.name)
-            .unwrap_or("?")
-            .trim_end_matches('\0');
-        ui.add_sized(
-            [104.0, 18.0],
-            egui::Label::new(
-                egui::RichText::new(name).color(crate::ui_kit::tokens().text2).monospace(),
-            ),
-        );
-        let mut value = atom.load(Ordering::Relaxed);
-        let slider = egui::Slider::new(&mut value, (def.min as f32)..=(def.max as f32))
-            .show_value(true)
-            .clamping(egui::SliderClamping::Always)
-            .suffix(if def.unit.is_empty() {
-                String::new()
-            } else {
-                format!(" {}", def.unit)
-            });
-        let resp = ui.add(slider);
-        if resp.drag_started() {
-            if let Some(b) = gesture.begin.get(param_idx) {
-                b.store(true, Ordering::Release);
-            }
-        }
-        if resp.changed() {
-            atom.store(value, Ordering::Relaxed);
-            dirty.store(true, Ordering::Release);
-        }
-        if resp.drag_stopped() {
-            if let Some(e) = gesture.end.get(param_idx) {
-                e.store(true, Ordering::Release);
-            }
-        }
-    });
-}
-
 /// Toggle row: LED-style on/off button instead of a slider, for params
 /// that are really booleans (Ess Listen, Plos On, Hum On, ...). Atomic
 /// holds 0.0 = off, 1.0 = on. `def.name` is used as the row label.
-///
-/// Variants:
-/// - `toggle_row` — paint only, no host plumbing
-/// - `dirty_toggle_row` — mark dirty on click so host automation records
-/// - `dirty_toggle_row_g` — also fires CLAP gesture Begin/End
 pub fn toggle_row(ui: &mut egui::Ui, atom: &AtomicF32, def: &ParamDef) -> egui::Response {
     let name = crate::ui_kit::param_name(def);
     let on = atom.load(Ordering::Relaxed) >= 0.5;
@@ -1081,39 +823,6 @@ pub fn toggle_row(ui: &mut egui::Ui, atom: &AtomicF32, def: &ParamDef) -> egui::
         atom.store(if on { 0.0 } else { 1.0 }, Ordering::Relaxed);
     }
     resp
-}
-
-pub fn dirty_toggle_row(
-    ui: &mut egui::Ui,
-    atom: &AtomicF32,
-    def: &ParamDef,
-    dirty: &AtomicBool,
-) {
-    let before = atom.load(Ordering::Relaxed);
-    toggle_row(ui, atom, def);
-    let after = atom.load(Ordering::Relaxed);
-    if (after - before).abs() > 1e-9 {
-        dirty.store(true, Ordering::Release);
-    }
-}
-
-pub fn dirty_toggle_row_g(
-    ui: &mut egui::Ui,
-    atom: &AtomicF32,
-    def: &ParamDef,
-    dirty: &AtomicBool,
-    gesture: GestureBridge<'_>,
-    param_idx: usize,
-) {
-    let before = atom.load(Ordering::Relaxed);
-    let resp = toggle_row(ui, atom, def);
-    let after = atom.load(Ordering::Relaxed);
-    if (after - before).abs() > 1e-9 {
-        // Toggle is a discrete step — pulse begin+end on the same frame
-        // so touch-automation latches close instantly.
-        gesture.pulse(dirty, param_idx);
-    }
-    let _ = resp;
 }
 
 /// Choice row: radio buttons in a horizontal strip, one per option.
@@ -1139,32 +848,6 @@ pub fn choice_row(
         true
     } else {
         false
-    }
-}
-
-pub fn dirty_choice_row(
-    ui: &mut egui::Ui,
-    atom: &AtomicF32,
-    def: &ParamDef,
-    options: &[&str],
-    dirty: &AtomicBool,
-) {
-    if choice_row(ui, atom, def, options) {
-        dirty.store(true, Ordering::Release);
-    }
-}
-
-pub fn dirty_choice_row_g(
-    ui: &mut egui::Ui,
-    atom: &AtomicF32,
-    def: &ParamDef,
-    options: &[&str],
-    dirty: &AtomicBool,
-    gesture: GestureBridge<'_>,
-    param_idx: usize,
-) {
-    if choice_row(ui, atom, def, options) {
-        gesture.pulse(dirty, param_idx);
     }
 }
 
@@ -1593,13 +1276,13 @@ mod key_tests {
             ParamDef { id: 0, name: b"Key Depth", min: 0.0, max: 24.0, default: 0.0, unit: "dB" },
             ParamDef { id: 1, name: b"Mix", min: 0.0, max: 1.0, default: 1.0, unit: "" },
         ];
-        struct S { v: [AtomicF32; 2], d: [std::sync::atomic::AtomicBool; 2] }
-        let s = S { v: [AtomicF32::new(0.0), AtomicF32::new(1.0)], d: Default::default() };
+        struct S { v: [AtomicF32; 2], d: superduper_dsp_sdk::gestures::Edits }
+        let s = S { v: [AtomicF32::new(0.0), AtomicF32::new(1.0)], d: superduper_dsp_sdk::gestures::Edits::new(DEFS) };
         let p = ParamsAccess::<S> { defs: DEFS, values: |s| &s.v, dirty: Some(|s| &s.d) };
         let out = params_doc(&p, &s, "set", serde_json::json!({"key depth": 30.0})).expect("set");
         assert_eq!(out["Key Depth"], 24.0, "case-insensitive, clamped to max");
         assert_eq!(s.v[0].load(Ordering::Relaxed), 24.0);
-        assert!(s.d[0].load(Ordering::Relaxed) && !s.d[1].load(Ordering::Relaxed), "only the changed one is dirty");
+        assert!(s.d.pending(0) && !s.d.pending(1), "only the changed one is dirty");
         let e = params_doc(&p, &s, "set", serde_json::json!({"Depth": 1.0})).unwrap_err();
         assert!(e.contains("Key Depth, Mix"), "{e}");
         let got = params_doc(&p, &s, "get", serde_json::Value::Null).expect("get");

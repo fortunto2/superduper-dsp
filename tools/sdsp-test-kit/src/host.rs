@@ -459,3 +459,105 @@ pub fn render_session<P: PluginUnderTest>(
     drop(stopped);
     (out_l, out_r, notes)
 }
+
+/// A real processor and the same controls its editor uses. Each plugin with a
+/// note output supplies its own note source. Both must release C4 at frame 81.
+#[macro_export]
+macro_rules! check_note_priority {
+    ($lib:ident, $ty:ident, $param:ident, |$s:ident| $init:block) => {
+        #[test]
+        fn four_slots_leave_room_for_note_off_before_two_edits() {
+            use clack_plugin::prelude::{DefaultPluginFactory, HostMainThreadHandle, HostSharedHandle, Plugin, PluginDescriptor, PluginError};
+            use $lib::{PluginShared, PluginMainThread, PluginAudioProcessor, SharedParams, $ty as Instrument, $param};
+            thread_local! {
+                static CONTROLS: std::cell::RefCell<Option<SharedParams>> = const { std::cell::RefCell::new(None) };
+            }
+            struct Probe;
+            impl Plugin for Probe {
+                type AudioProcessor<'a> = PluginAudioProcessor<'a>;
+                type Shared<'a> = PluginShared;
+                type MainThread<'a> = PluginMainThread<'a>;
+            }
+            impl DefaultPluginFactory for Probe {
+                fn get_descriptor() -> PluginDescriptor { Instrument::get_descriptor() }
+                fn new_shared(_: HostSharedHandle<'_>) -> Result<PluginShared, PluginError> {
+                    let s = PluginShared::new();
+                    CONTROLS.with(|v| v.replace(Some(s.inner.clone())));
+                    Ok(s)
+                }
+                fn new_main_thread<'a>(host: HostMainThreadHandle<'a>, s: &'a PluginShared) -> Result<PluginMainThread<'a>, PluginError> {
+                    Instrument::new_main_thread(host, s)
+                }
+            }
+            $crate::host::four_slots::<Probe>(<Target as $crate::PluginUnderTest>::ID, |move_knob| {
+                CONTROLS.with(|v| {
+                    let controls = v.borrow();
+                    let $s = controls.as_ref().unwrap();
+                    if move_knob {
+                        $s.dirty_params.set(&$s.params, $param, 0.5);
+                        $s.dirty_params.set(&$s.params, $param, 0.25);
+                    } else $init
+                });
+            });
+            CONTROLS.with(|v| v.take());
+        }
+    };
+}
+
+#[doc(hidden)]
+pub fn four_slots<Probe: clack_plugin::prelude::DefaultPluginFactory + 'static>(
+    id: &'static std::ffi::CStr, edit: impl Fn(bool),
+) {
+    use clack_common::events::Pckn;
+    use clack_host::events::event_types::{NoteOnEvent, NoteOffEvent, ParamValueEvent};
+    use clack_host::events::io::{OutputEventBuffer, TryPushError};
+    struct Four(EventBuffer);
+    impl OutputEventBuffer for Four {
+        fn try_push(&mut self, e: &clack_common::events::UnknownEvent) -> Result<(), TryPushError> {
+            if self.0.iter().count() == 4 { return Err(TryPushError::new()); }
+            OutputEventBuffer::try_push(&mut self.0, e)
+        }
+    }
+
+    let entry = PluginEntry::load_from_clack::<SinglePluginEntry<Probe>>(c"/in/process/note-priority").unwrap();
+    let info = HostInfo::new("t", "t", "t", "0").unwrap();
+    let mut plugin = PluginInstance::<KitHost>::new(|_| KitHostShared, |_| (), &entry, id, &info).unwrap();
+    edit(false);
+    let stopped = plugin.activate(|_, _| (), PluginAudioConfiguration {
+        sample_rate: 48000., min_frames_count: 64, max_frames_count: 64,
+    }).unwrap();
+    let mut proc = stopped.start_processing().unwrap();
+    let mut ins = AudioPorts::with_capacity(2, 1);
+    let mut outs = AudioPorts::with_capacity(2, 1);
+    let key = Pckn::new(0u16, 0u16, 60u16, 0u32);
+    for block in 0..3 {
+        let mut ev = EventBuffer::new();
+        if block == 0 { ev.push(&NoteOnEvent::new(0, key, 1.)); }
+        if block == 1 {
+            edit(true);
+            ev.push(&NoteOffEvent::new(17, key, 0.));
+        }
+        let mut samples = [[0f32; 64]; 2];
+        let input = ins.with_input_buffers([AudioPortBuffer {
+            latency: 0, channels: AudioPortBufferType::f32_input_only(samples.iter_mut().map(|x| InputChannel::variable(&mut x[..]))),
+        }]);
+        let tr = transport_event(&TransportSpec { playing: true, pos_seconds: (block * 64) as f64 / 48000., tempo: 120. });
+        let mut chans = [[0f32; 64]; 2];
+        let mut output = outs.with_output_buffers([AudioPortBuffer {
+            latency: 0, channels: AudioPortBufferType::f32_output_only(chans.iter_mut().map(|x| &mut x[..])),
+        }]);
+        let mut buf = Four(EventBuffer::new());
+        proc.process(&input, &mut output, &ev.as_input(), &mut OutputEvents::from_buffer(&mut buf), None, Some(&tr)).unwrap();
+        let events: Vec<_> = buf.0.iter().collect();
+        if block == 0 { assert!(events[0].as_event::<NoteOnEvent>().is_some()); continue; }
+        if block == 1 {
+            assert_eq!(events.len(), 4);
+            assert_eq!(events[0].as_event::<NoteOffEvent>().expect("note-off first").header().time(), 17);
+        }
+        let values: Vec<_> = events.iter().filter_map(|e| e.as_event::<ParamValueEvent>()).collect();
+        assert_eq!(values.len(), 1);
+        assert_eq!(values[0].header().time(), 63);
+        assert_eq!(values[0].value(), if block == 1 { 0.5 } else { 0.25 });
+    }
+    plugin.deactivate(proc.stop_processing());
+}

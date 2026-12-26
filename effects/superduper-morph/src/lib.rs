@@ -130,9 +130,7 @@ pub struct SharedParamsInner {
     pub bypass: AtomicBool,
     pub ab_snapshot: superduper_synth_core::gui::AbSnapshot,
     pub scope: superduper_synth_core::gui::LiveScope,
-    pub dirty_params: [AtomicBool; PARAMS.len()],
-    pub gesture_begin: [AtomicBool; PARAMS.len()],
-    pub gesture_end: [AtomicBool; PARAMS.len()],
+    pub dirty_params: superduper_dsp_sdk::gestures::Edits,
     pub active_preset: AtomicU32,
     pub latency_samples: AtomicU32,
     pub model: ModelStore,
@@ -145,10 +143,7 @@ pub struct SharedParamsInner {
 impl SharedParamsInner {
     /// Set a param from outside the host (GUI / mailbox) so the host sees it.
     pub fn write_param(&self, i: usize, v: f32) {
-        if let (Some(a), Some(d)) = (self.params.get(i), self.dirty_params.get(i)) {
-            a.store(v, Ordering::Relaxed);
-            d.store(true, Ordering::Relaxed);
-        }
+        self.dirty_params.set(&self.params, i, v);
     }
 
     pub fn save_state_json(&self) -> String {
@@ -173,19 +168,23 @@ impl SharedParamsInner {
 
     pub fn load_state_json(&self, json: &str) -> Result<(), String> {
         let st: targets::MorphState = serde_json::from_str(json).map_err(|e| e.to_string())?;
-        for (i, v) in st.params.iter().enumerate().take(PARAMS.len()) {
-            let d = &PARAMS[i];
-            self.params[i].store(v.clamp(d.min as f32, d.max as f32), Ordering::Relaxed);
-        }
-        self.bypass.store(st.bypass, Ordering::Relaxed);
-        self.active_preset.store(st.active_preset, Ordering::Relaxed);
-        let target = self.params[P_TARGET].load(Ordering::Relaxed).round() as u32;
-        self.model.from_target.store(target, Ordering::Relaxed);
-        self.model.store(&st.model.to_model()?);
+        let model = st.model.to_model()?;
         let cap = match &st.captured {
             Some(p) => p.to_profile()?,
             None => Default::default(),
         };
+        self.dirty_params.restore(|| {
+            for (i, v) in st.params.iter().enumerate().take(PARAMS.len()) {
+                let d = &PARAMS[i];
+                self.params[i].store(v.clamp(d.min as f32, d.max as f32), Ordering::Relaxed);
+            }
+            Ok::<_, String>(())
+        })?;
+        self.bypass.store(st.bypass, Ordering::Relaxed);
+        self.active_preset.store(st.active_preset, Ordering::Relaxed);
+        let target = self.params[P_TARGET].load(Ordering::Relaxed).round() as u32;
+        self.model.from_target.store(target, Ordering::Relaxed);
+        self.model.store(&model);
         self.captured.store(&cap);
         Ok(())
     }
@@ -202,9 +201,7 @@ impl PluginShared {
             inner: std::sync::Arc::new(SharedParamsInner {
                 params: std::array::from_fn(|i| AtomicF32::new(PARAMS[i].default as f32)),
                 bypass: AtomicBool::new(false),
-                dirty_params: std::array::from_fn(|_| AtomicBool::new(false)),
-                gesture_begin: std::array::from_fn(|_| AtomicBool::new(false)),
-                gesture_end: std::array::from_fn(|_| AtomicBool::new(false)),
+                dirty_params: superduper_dsp_sdk::gestures::Edits::new(PARAMS),
                 active_preset: AtomicU32::new(0),
                 ab_snapshot: superduper_synth_core::gui::AbSnapshot::new(PARAMS.len()),
                 scope: superduper_synth_core::gui::LiveScope::new(4096),
@@ -294,7 +291,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
     }
 
     fn process(&mut self, process: Process, mut audio: Audio, mut events: Events) -> Result<ProcessStatus, PluginError> {
-        // Events, dirty/gesture flags, bypass (which still feeds the bus
+        // Events, queued gestures, bypass (which still feeds the bus
         // scope) and the port walk live in synth-core::effect.
         let sh = self.shared;
         let _denormals = superduper_synth_core::effect::begin_events(&**sh, &process, &mut events);
@@ -326,6 +323,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         self.publish_live();
         Ok(ProcessStatus::Continue)
     }
+
+    fn start_processing(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.restart(); Ok(()) }
 }
 
 impl PluginAudioProcessor<'_> {
@@ -456,13 +455,13 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
         superduper_dsp_sdk::clap_helpers::ParamDef::text_to_value_by_display(PARAMS, id, t, |v, s| self.display_text(id, v, s))
     }
     fn flush(&mut self, ev: &InputEvents, _out: &mut OutputEvents) {
-        apply_param_events(self.shared, ev);
+        self.shared.dirty_params.flush_main(ev, || apply_param_events(self.shared, ev));
     }
 }
 
 impl PluginAudioProcessorParams for PluginAudioProcessor<'_> {
     fn flush(&mut self, ev: &InputEvents, _out: &mut OutputEvents) {
-        apply_param_events(self.shared, ev);
+        self.shared.dirty_params.flush_audio(ev, || apply_param_events(self.shared, ev));
     }
 }
 
@@ -520,7 +519,7 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         Ok(())
     }
     fn destroy(&mut self) {
-        self.gui_handle = None;
+        self.gui_handle = None; self.shared.dirty_params.close();
     }
     fn set_scale(&mut self, _: f64) -> Result<(), PluginError> {
         Ok(())
@@ -560,11 +559,10 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         Ok(())
     }
     fn show(&mut self) -> Result<(), PluginError> {
+        self.shared.dirty_params.open();
         Ok(())
     }
-    fn hide(&mut self) -> Result<(), PluginError> {
-        Ok(())
-    }
+    fn hide(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.close(); Ok(()) }
 }
 
 // ---------------------------------------------------------------------------

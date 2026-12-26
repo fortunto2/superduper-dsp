@@ -145,7 +145,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         }
         let mode = state.shared.params[P_MODE].load(Ordering::Relaxed).round() as u32;
         let sh = state.shared.clone();
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params)
             .with_display(|i, v| match i {
                 P_F1 | P_F2 | P_F3 => Some(formant_text(v)),
                 P_DIV => Some(superduper_synth_core::dsp_blocks::sync_division_label(v.round() as u32).to_string()),
@@ -480,16 +480,20 @@ fn draw_vowel_pad(ui: &mut egui::Ui, state: &GuiState, outer: egui::Rect, mode: 
     // touch or latch mode sees a pad sweep as disconnected automation points and
     // never closes the latch — on this plugin's most-dragged control.
     // Begin before the values, End after them; a click is a whole gesture.
-    if response.drag_started() || response.clicked() {
+    if response.drag_started() {
         for idx in [P_F1, P_F2, P_F3] {
-            shared.gesture_begin[idx].store(true, Ordering::Release);
+            shared.dirty_params.begin(idx);
         }
     }
     if let Some(p) = response.interact_pointer_pos() {
         if response.dragged() || response.clicked() {
             let (f1, f2) = from_screen(p);
-            write_param(shared, P_F1, f1);
-            write_param(shared, P_F2, f2);
+            let move_band = |idx, value| {
+                if response.clicked() { write_param(shared, idx, value); }
+                else { shared.dirty_params.drag_to(&shared.params, idx, value); }
+            };
+            move_band(P_F1, f1);
+            move_band(P_F2, f2);
             let mut acc = 0.0f32;
             let mut w_sum = 0.0f32;
             for v in VOWELS {
@@ -498,12 +502,12 @@ fn draw_vowel_pad(ui: &mut egui::Ui, state: &GuiState, outer: egui::Rect, mode: 
                 acc += w * v.f3;
                 w_sum += w;
             }
-            write_param(shared, P_F3, acc / w_sum.max(1e-6));
+            move_band(P_F3, acc / w_sum.max(1e-6));
         }
     }
-    if response.drag_stopped() || response.clicked() {
+    if response.drag_stopped() {
         for idx in [P_F1, P_F2, P_F3] {
-            shared.gesture_end[idx].store(true, Ordering::Release);
+            shared.dirty_params.end(idx);
         }
     }
 

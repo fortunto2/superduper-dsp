@@ -117,7 +117,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             ui.add_space(4.0);
 
             let sh = &state.shared;
-            let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
+            let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params);
             card(ui, "Limiting", |ui| {
                 ctl.knobs_lead(ui, 2, &[P_INPUT, P_CEILING, P_RELEASE]);
                 ui.horizontal_wrapped(|ui| {

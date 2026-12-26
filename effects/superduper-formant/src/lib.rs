@@ -129,9 +129,7 @@ pub type SharedParams = std::sync::Arc<SharedParamsInner>;
 pub struct SharedParamsInner {
     pub params: [AtomicF32; PARAMS.len()],
     pub bypass: AtomicBool,
-    pub dirty_params: [AtomicBool; PARAMS.len()],
-    pub gesture_begin: [AtomicBool; PARAMS.len()],
-    pub gesture_end: [AtomicBool; PARAMS.len()],
+    pub dirty_params: superduper_dsp_sdk::gestures::Edits,
     pub active_preset: AtomicU32,
     pub ab_snapshot: superduper_synth_core::gui::AbSnapshot,
     pub scope: superduper_synth_core::gui::LiveScope,
@@ -209,9 +207,7 @@ impl PluginShared {
             inner: std::sync::Arc::new(SharedParamsInner {
                 params: std::array::from_fn(|i| AtomicF32::new(PARAMS[i].default as f32)),
                 bypass: AtomicBool::new(false),
-                dirty_params: std::array::from_fn(|_| AtomicBool::new(false)),
-                gesture_begin: std::array::from_fn(|_| AtomicBool::new(false)),
-                gesture_end: std::array::from_fn(|_| AtomicBool::new(false)),
+                dirty_params: superduper_dsp_sdk::gestures::Edits::new(PARAMS),
                 active_preset: AtomicU32::new(0),
                 ab_snapshot: superduper_synth_core::gui::AbSnapshot::new(PARAMS.len()),
                 scope: superduper_synth_core::gui::LiveScope::new(4096),
@@ -249,24 +245,13 @@ impl<'a> clack_plugin::plugin::PluginShared<'a> for PluginShared {}
 /// GUI helper — write a param and flag it so the host records the move into its
 /// automation lane (lesson 21a).
 pub fn write_param(shared: &SharedParamsInner, idx: usize, value: f32) {
-    if let Some(atom) = shared.params.get(idx) {
-        atom.store(value, Ordering::Relaxed);
-        if let Some(flag) = shared.dirty_params.get(idx) {
-            flag.store(true, Ordering::Relaxed);
-        }
-    }
+    shared.dirty_params.set(&shared.params, idx, value);
 }
 
-/// Apply a factory preset. Marks **every** param dirty (lesson 21d) so a
-/// recorded preset switch survives playback.
+/// Queue the preset values. The caller sets the selector once.
 pub fn apply_preset(shared: &SharedParamsInner, preset: &presets::Preset) {
     for (i, v) in preset.values.iter().enumerate() {
-        if let Some(atom) = shared.params.get(i) {
-            atom.store(*v, Ordering::Relaxed);
-        }
-        if let Some(flag) = shared.dirty_params.get(i) {
-            flag.store(true, Ordering::Relaxed);
-        }
+        if i != P_PRESET { shared.dirty_params.set(&shared.params, i, *v); }
     }
 }
 
@@ -275,9 +260,7 @@ pub fn apply_preset(shared: &SharedParamsInner, preset: &presets::Preset) {
 pub fn apply_preset_idx(shared: &SharedParamsInner, idx: usize) {
     let Some(preset) = presets::PRESETS.get(idx) else { return };
     apply_preset(shared, preset);
-    if let Some(atom) = shared.params.get(P_PRESET) {
-        atom.store(idx as f32, Ordering::Relaxed);
-    }
+    shared.dirty_params.set(&shared.params, P_PRESET, idx as f32);
     shared.active_preset.store(idx as u32, Ordering::Relaxed);
 }
 
@@ -314,7 +297,7 @@ fn apply_param_events(shared: &PluginShared, events: &InputEvents) {
 impl PluginAudioProcessor<'_> {
     /// Transport (host BPM) + expressive MIDI CC.
     ///
-    /// CC writes go straight into the atomics **without** raising the dirty flag
+    /// CC writes go straight into the atomics without queuing a host edit
     /// (lesson 21b) — otherwise every CC would be echoed back as a
     /// ParamValueEvent, re-recorded by the host, and replayed into this handler.
     ///
@@ -404,7 +387,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         mut audio: Audio,
         mut events: Events,
     ) -> Result<ProcessStatus, PluginError> {
-        // Events, dirty/gesture flags, bypass (which still feeds the bus
+        // Events, queued gestures, bypass (which still feeds the bus
         // scope) and the port walk live in synth-core::effect.
         let shared = self.shared;
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
@@ -453,6 +436,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
         Ok(ProcessStatus::Continue)
     }
+
+    fn start_processing(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.restart(); Ok(()) }
 }
 
 // ===========================================================================
@@ -584,7 +569,7 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
         superduper_dsp_sdk::clap_helpers::ParamDef::text_to_value_by_display(PARAMS, id, t, |v, s| self.display_text(id, v, s))
     }
     fn flush(&mut self, ev: &InputEvents, _out: &mut OutputEvents) {
-        apply_param_events(self.shared, ev);
+        self.shared.dirty_params.flush_main(ev, || apply_param_events(self.shared, ev));
         // Mirror the audio-thread recall path: a host can move Preset while
         // transport is stopped, and then only flush runs.
     }
@@ -592,7 +577,7 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
 
 impl PluginAudioProcessorParams for PluginAudioProcessor<'_> {
     fn flush(&mut self, ev: &InputEvents, _out: &mut OutputEvents) {
-        apply_param_events(self.shared, ev);
+        self.shared.dirty_params.flush_audio(ev, || apply_param_events(self.shared, ev));
     }
 }
 
@@ -635,7 +620,7 @@ impl PluginGuiImpl for PluginMainThread<'_> {
     }
     fn destroy(&mut self) {
         slog!("gui::destroy");
-        self.gui_handle = None;
+        self.gui_handle = None; self.shared.dirty_params.close();
     }
     fn set_scale(&mut self, _: f64) -> Result<(), PluginError> {
         Ok(())
@@ -682,11 +667,10 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         Ok(())
     }
     fn show(&mut self) -> Result<(), PluginError> {
+        self.shared.dirty_params.open();
         Ok(())
     }
-    fn hide(&mut self) -> Result<(), PluginError> {
-        Ok(())
-    }
+    fn hide(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.close(); Ok(()) }
 }
 
 // ===========================================================================

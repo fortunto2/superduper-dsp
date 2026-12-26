@@ -83,9 +83,7 @@ pub type SharedParams = std::sync::Arc<SharedParamsInner>;
 pub struct SharedParamsInner {
     pub params: [AtomicF32; PARAMS.len()],
     /// GUI-side changes to report to the host (effect::begin_events emits them).
-    pub dirty_params: [std::sync::atomic::AtomicBool; PARAMS.len()],
-    pub gesture_begin: [std::sync::atomic::AtomicBool; PARAMS.len()],
-    pub gesture_end: [std::sync::atomic::AtomicBool; PARAMS.len()],
+    pub dirty_params: superduper_dsp_sdk::gestures::Edits,
     pub bypass: std::sync::atomic::AtomicBool,
     pub ab_snapshot: superduper_synth_core::gui::AbSnapshot,
     pub scope: superduper_synth_core::gui::LiveScope,
@@ -110,9 +108,7 @@ impl PluginShared {
         Self {
             inner: std::sync::Arc::new(SharedParamsInner {
                 params: std::array::from_fn(|i| AtomicF32::new(PARAMS[i].default as f32)),
-                dirty_params: std::array::from_fn(|_| std::sync::atomic::AtomicBool::new(false)),
-                gesture_begin: std::array::from_fn(|_| std::sync::atomic::AtomicBool::new(false)),
-                gesture_end: std::array::from_fn(|_| std::sync::atomic::AtomicBool::new(false)),
+                dirty_params: superduper_dsp_sdk::gestures::Edits::new(PARAMS),
                 bypass: std::sync::atomic::AtomicBool::new(false),
                 ab_snapshot: superduper_synth_core::gui::AbSnapshot::new(PARAMS.len()),
                 scope: superduper_synth_core::gui::LiveScope::new(4096),
@@ -255,6 +251,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             push_mid_to_ring(producer, &left[..n], &right[..n]);
         })
     }
+
+    fn start_processing(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.restart(); Ok(()) }
 }
 
 /// Clear the loudness meter and the true-peak hold if the GUI asked.
@@ -331,13 +329,13 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
         superduper_dsp_sdk::clap_helpers::ParamDef::text_to_value_by_display(PARAMS, id, t, |v, s| self.display_text(id, v, s))
     }
     fn flush(&mut self, ev: &InputEvents, _out: &mut OutputEvents) {
-        apply_param_events(self.shared, ev);
+        self.shared.dirty_params.flush_main(ev, || apply_param_events(self.shared, ev));
     }
 }
 
 impl PluginAudioProcessorParams for PluginAudioProcessor<'_> {
     fn flush(&mut self, ev: &InputEvents, _out: &mut OutputEvents) {
-        apply_param_events(self.shared, ev);
+        self.shared.dirty_params.flush_audio(ev, || apply_param_events(self.shared, ev));
     }
 }
 
@@ -373,7 +371,7 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         Some(GuiConfiguration { api_type, is_floating: false })
     }
     fn create(&mut self, _: GuiConfiguration) -> Result<(), PluginError> { slog!("gui::create"); Ok(()) }
-    fn destroy(&mut self) { slog!("gui::destroy"); self.gui_handle = None; }
+    fn destroy(&mut self) { slog!("gui::destroy"); self.gui_handle = None; self.shared.dirty_params.close(); }
     fn set_scale(&mut self, _: f64) -> Result<(), PluginError> { Ok(()) }
     fn get_size(&mut self) -> Option<GuiSize> {
         Some(GuiSize {
@@ -410,8 +408,8 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         Ok(())
     }
     fn set_transient(&mut self, _: ClapGuiWindow) -> Result<(), PluginError> { Ok(()) }
-    fn show(&mut self) -> Result<(), PluginError> { slog!("gui::show"); Ok(()) }
-    fn hide(&mut self) -> Result<(), PluginError> { slog!("gui::hide"); Ok(()) }
+    fn show(&mut self) -> Result<(), PluginError> { slog!("gui::show"); self.shared.dirty_params.open(); Ok(()) }
+    fn hide(&mut self) -> Result<(), PluginError> { slog!("gui::hide"); self.shared.dirty_params.close(); Ok(()) }
 }
 
 // ---------------------------------------------------------------------------

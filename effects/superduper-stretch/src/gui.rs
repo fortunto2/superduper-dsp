@@ -113,7 +113,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         draw_ring_strip(ui, state, strip);
 
         let sh = &state.shared;
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params)
             .with_display(|i, v| match i {
                 P_WINDOW => WINDOW_SIZES.get(v.round() as usize).map(|size| format!("{size} smp")),
                 _ => None,

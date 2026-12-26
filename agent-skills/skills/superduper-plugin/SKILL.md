@@ -162,9 +162,7 @@ pub struct PluginShared {
 }
 pub struct SharedParamsInner {
     pub params:        [AtomicF32; PARAMS.len()],
-    pub dirty_params:  [AtomicBool; PARAMS.len()],
-    pub gesture_begin: [AtomicBool; PARAMS.len()],
-    pub gesture_end:   [AtomicBool; PARAMS.len()],
+    pub dirty_params: superduper_dsp_sdk::gestures::Edits, // Edits::new(PARAMS)
     pub bypass:        AtomicBool,
     pub scope:         core_gui::LiveScope,  // for top spectrum strip
 }
@@ -197,8 +195,7 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
 // lanes, run DSP. Effects get both from `effect::begin_events`.
 fn process(/* … */) {
     apply_param_events(&shared.params, events.input);
-    emit_param_edits(PARAMS, &shared.params, &shared.dirty_params,
-                     &shared.gesture_begin, &shared.gesture_end, events.output);
+    emit_param_edits(&shared.dirty_params, events.output);
     // … run DSP, push to scope ring buffer …
 }
 
@@ -222,7 +219,7 @@ clack_export_entry!(SinglePluginEntry<...>);
 - `ParamDef` — declare once, plug into the CLAP param-info trait.
 - `apply_param_events` — copies `ParamValueEvent` into atomics.
   **`pv.param_id()` returns `Option<ClapId>`** — destructure or you silently drop events.
-- `emit_param_edits` — GUI edits back to the host, per parameter gesture Begin → Value → End.
+- `emit_param_edits` — GUI edits back to the host, in order. Validate first, then store parameters inside `dirty_params.restore(|| ...)` before rescan. Call `close()` on hide and destroy, `restart()` on start_processing and `flushed(input)` on both host flush paths.
   The GUI raises the flags in that order too (`ui_kit::Ctl` does); a value outside its range is not sent.
 - `save_simple_state` / `load_simple_state` — JSON-versioned state for CLAP `state` ext.
 - `split_io` / `output_slice` — normalise InputOutput / InPlace / OutputOnly buffers. **Synth plugins must use `output_slice`** — `split_io` returns `None` for OutputOnly and produces silence.
@@ -291,9 +288,9 @@ clack_export_entry!(SinglePluginEntry<...>);
 - `superduper_synth_core::bus_key` / `bus_mail` / `mixmap` — key reaction, mailbox, masking
 - `section(ui, title, |ui| { … })`
 - `param_row(ui, &shared.params[P_X], &PARAMS[P_X])`
-- `dirty_param_row` / `learn_param_row_g` — for plugins with MIDI learn or gestures
-- `dirty_toggle_row_g(ui, atom, def, dirty, gesture, idx)` — LED-style boolean toggle (use for `On`/`Off` style params instead of a slider)
-- `dirty_choice_row_g(ui, atom, def, &options, dirty, gesture, idx)` — radio row for enum-style params (Type/Mode/Curve etc.)
+- `ui_kit::Ctl::new(&s.params, PARAMS, &s.dirty_params)` for knob and slider gestures. Use `with_learn` for MIDI learn.
+- `Ctl::toggle` for booleans.
+- `Ctl::chips` for choices.
 - `help_block(ui, id, &[(heading, body)])` — collapsible in-plugin docs
 - `help_block_with_links(ui, id, &[(heading, body, &[(label, url)])])` — same + clickable URL chips
 - `link_button(ui, label, url)` — single clickable link (shells out to `open` / `start` / `xdg-open`)
@@ -326,10 +323,10 @@ clack_export_entry!(SinglePluginEntry<...>);
 18. **Drag-knob audio vanish = slew too fast on log params.** 30-50 ms time constant, or convert to octaves/sec.
 19. **Sample-discontinuity audit pattern.** `tests/click_audit.rs` drives the plugin via clack-host, writes `/tmp/<name>_click_audit.wav`, asserts `max |x[n+1] - x[n]| < 0.4`. WAV doubles as listening test.
 20. **CLAP `latency` ext for any pre-delay.** Without it, DAW doesn't PDC and the parallel bus phases out.
-21. **Automation write — emit `ParamValueEvent` on dirty bits.** Just storing into `AtomicF32` isn't enough; REAPER won't record without events from `process()`.
-22. **MIDI CC handlers must NOT raise dirty bit.** Otherwise CC → ParamValueEvent → CC envelope → CC handler = feedback loop.
+21. **Automation write — queue edits from the window.** Just storing into `AtomicF32` isn't enough; REAPER won't record without events from `process()`.
+22. **MIDI CC handlers must never enqueue edits.** Otherwise CC → ParamValueEvent → CC envelope → CC handler = feedback loop.
 23. **CLAP `state` ext for any custom data.** Drawn curves / harmonic bars / formants disappear without it. Use `simple_state_impl!`.
-24. **`apply_preset` must mark every param dirty.** Otherwise preset switches don't get into the automation lane.
+24. **`apply_preset` must queue each written value with `Edits::set`.** Otherwise preset switches don't get into the automation lane.
 25. **Host BPM lives in the `Transport` event.** Cache in shared `AtomicF32`; use `synth_core::dsp_blocks::sync_division_hz` for tempo-synced rates.
 26. **One scope ring buffer per plugin = atomic per slot.** `core_gui::LiveScope` is lock-free.
 27. **Gestures are independent of value changes.** A drag with no value change still wants `Begin/End` for touch-automation latch. Read `slider_resp.drag_started/drag_stopped` from egui.

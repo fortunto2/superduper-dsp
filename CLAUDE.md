@@ -536,18 +536,17 @@ in their display name. Released for macOS arm64 + Windows x64 via CI.
   (`plugin_set(track, "Pad", "preset", {"name": "Warm"})`,
   `synth_core::bus_mail::preset_request`), and `clap.preset-load/2` for hosts
   (`sdk::preset_load`, what sdsp-chain's `preset = …` uses). All three call
-  the plugin's `apply_preset`, which marks every param dirty (lesson 21d) so
+  the plugin's `apply_preset`, which queues each written value (lesson 21d) so
   the host/LOM reflects it. `preset_value_to_text` / `preset_text_to_value`
   map index↔name. Indices: Wave 37, Pad 14, Drum 27, Kubyz 19, Sampler 21. **Gotcha:** if a plugin's presets
   const-build from `PARAMS.len()`, referencing `PRESETS.len()` in the const
   `PARAMS` table is a const-eval cycle (E0391) — break it with a separate
   `const PRESET_COUNT` + a `const _: () = assert!(...)` sync guard.
-- **Automation write** — GUI knob moves emit `ParamValueEvent` to the
-  host on the next `process()` block so REAPER / Bitwig / Studio One
-  record them into FX automation lanes. Driven by a
-  `dirty_params: [AtomicBool; PARAMS.len()]` array; GUI marks dirty,
-  audio thread flushes via `sdk::clap_helpers::emit_param_edits`
-  (effects: inside `effect::begin_events`).
+- **Automation write** — keep one `dirty_params: superduper_dsp_sdk::gestures::Edits`
+  per instance. Window and bus writers queue the actual value. Audio calls
+  `emit_param_edits(&shared.dirty_params, events.output)` once per block
+  (already inside `effect::begin_events`). A refused event stays at the front.
+  Custom loaders validate first, then store within `dirty_params.restore(|| ...)` before rescan.
 - **CLAP state extension** — params + bypass round-trip through
   `Save FX chain preset…` and project save. Wave/Kubyz additionally
   persist their custom data (Wave: drawn frame_a curve; Kubyz: 16
@@ -559,22 +558,16 @@ in their display name. Released for macOS arm64 + Windows x64 via CI.
 - **Live spectrum strip** — log-Hz × dB magnitude plot under the A/B
   bar. Backed by a lock-free `core_gui::LiveScope` ring buffer that
   audio thread pushes into and the GUI samples ~60 Hz for FFT.
-- **Param gestures** (Wave / Kubyz so far) — GUI drag emits
-  `ParamGestureBeginEvent` on `drag_started` and `ParamGestureEndEvent`
-  on `drag_stopped` so DAWs in *touch* or *latch* automation modes
-  see one continuous edit rather than disconnected automation points.
-  Two parallel `[AtomicBool; PARAMS.len()]` arrays (`gesture_begin`,
-  `gesture_end`) wire GUI → audio thread; the same `emit_param_edits` sends
-  them, so the host receives `Begin → Value → End` per parameter. The GUI
-  raises the flags in that order (`Ctl::set` for a click), or a block that
-  lands between two stores sends a bare Value.
+- **Param gestures** — use `Ctl::set` for a click or reset. Custom drags
+  call `begin(i)`, `drag_to(&params, i, value)` and `end(i)` on the queue.
+  Automatic slot and kit changes use `follow` for a value alone.
+  Run `close` on hide and destroy, `restart` on start_processing and `flushed` on both flush paths.
+  Audio only tries the gate. At capacity and restart the queue keeps the last value per ID.
 - **Booleans → LED toggles, enums → radio rows** — boolean params
   (Plos On, Hum On, Ess Listen, Time Sync, …) render as `[●] ON` /
   `[ ] OFF` LED buttons. Enum-style params (Saturator Type, Compressor
   Curve, Filter Type, MidSide Mode, Soothe Mode) render as radio chips
-  `●Tape ○Tube ○Soft`. Helpers: `core_gui::dirty_toggle_row_g`,
-  `core_gui::dirty_choice_row_g` — same dirty + gesture plumbing as
-  `dirty_param_row_g`, just a different visual.
+  `●Tape ○Tube ○Soft`. Use `Ctl::toggle` and `Ctl::chips`.
 - **In-plugin Help blocks** — every complex plugin has a collapsible
   `? help` section under its main controls explaining workflow,
   parameter intent, and links to external docs. Helpers:
@@ -605,8 +598,8 @@ in their display name. Released for macOS arm64 + Windows x64 via CI.
 - **MIDI Pitch Bend** (status 0xE0). 14-bit value, 8192 center, scaled
   by per-plugin `Bend Range` param (default 2 ST).
 - **MIDI CC mapping** — expressive control without an automation lane.
-  CC writes go directly into param atomics without raising the dirty
-  flag so the plugin doesn't echo CC back to the FX envelope and cause
+  CC writes go directly into param atomics without queuing an edit
+  so the plugin doesn't echo CC back to the FX envelope and cause
   a feedback loop.
   - Pad: CC 1 / 11 / 71 / 74 → Modulation / Drive / Resonance / Cutoff (log)
   - Wave: CC 1 / 11 / 71 / 74 → LFO Depth / Cutoff / Resonance / WT Pos
@@ -638,7 +631,7 @@ Verified by `superduper-eq/tests/bus.rs`.
 **The way back in — the mailbox** (`synth_core::bus_mail`, files next to the
 bus, atomic rename, id-matched replies, one request at a time per instance):
 every plugin answers `params` (list/get/set every CLAP parameter by name,
-clamped, dirty-flagged so the host sees it) and `key` (which bus track it
+clamped, queued so the host sees it) and `key` (which bus track it
 reacts to); plugins add their own documents in mix-decision terms — Wave
 `wavetable` (harmonics), Kubyz `harmonics` (+ 1–6 formants), Compressor /
 Multiband `meter` (gain reduction, read-only), Morph `target`.
@@ -1315,13 +1308,12 @@ the release workflow read the same row.
 21a. **CLAP automation write requires `ParamValueEvent` emit.** GUI
     knob moves just writing into `AtomicF32::store` don't reach the host
     — REAPER won't record into its FX envelope without explicit events
-    coming back out of `process()`. Pattern: per-param `dirty: AtomicBool`
-    raised by the GUI, audio thread runs
-    `emit_param_edits(PARAMS, …, events.output)` once at the top of every
+    coming back out of `process()`. Use `Edits::set` in the window, then
+    `emit_param_edits(&shared.dirty_params, events.output)` in
     `process()`. It withholds a value outside its range: a host clamps it,
     and the clamped one played back is another setting.
 
-21b. **MIDI CC handlers must NOT raise the dirty bit.** Otherwise the
+21b. **MIDI CC handlers must never enqueue edits.** Otherwise the
     plugin re-emits every incoming CC as a ParamValueEvent, REAPER
     re-records it into the FX envelope, and on the next playback the
     envelope replays into the CC handler again — runaway feedback. CC
@@ -1335,11 +1327,9 @@ the release workflow read the same row.
     reopens, and the visualised stuff is gone but the sliders sit at
     the saved values. The fix is two methods + a JSON struct.
 
-21d. **`apply_preset` must mark every param dirty.** Otherwise picking
-    a preset moves the knobs in the GUI but the host's automation lane
-    only sees the old values, so a recorded preset switch silently
-    reverts on playback. After updating every `params[i].store(...)`
-    the helper must also `dirty_params[i].store(true, ...)`.
+21d. **Queue preset edits in recall order.** Use `gui::recall_params` or
+    `shared.dirty_params.set(&shared.params, i, v)` for each written parameter.
+    Send a selector once with the chosen index.
 
 21e. **Host BPM is in the Transport event, not the Process struct.**
     Catch `CoreEventSpace::Transport(t)` inside the same event-walk
@@ -1358,11 +1348,8 @@ the release workflow read the same row.
     captures *what* the value is; `ParamGestureBegin/End` captures
     *that the user is touching the knob*. They're independent — a
     knob click with no value change still wants Begin/End so the
-    host's touch-automation latch closes correctly. Don't derive
-    gesture state from the dirty bit (which only fires on actual
-    value change); read `slider_resp.drag_started/drag_stopped`
-    from egui directly. `core_gui::learn_param_row_g` /
-    `dirty_param_row_g` handle this for you.
+    host's touch-automation latch closes correctly. Read egui drag start and
+    stop directly or use `ui_kit::Ctl`.
 
 22. **per-plugin quality_audit tests.** Compressor/Saturator/EQ ship a
     `tests/quality_audit.rs` that runs sine-sweep + THD + aliasing

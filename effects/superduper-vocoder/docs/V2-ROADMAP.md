@@ -38,7 +38,7 @@ Test: pitch crate stays 20/20 green after the refactor.
 
 ## Phase 1 — Spectral vocoder mode (the big win) + Mode param
 
-- New param **`Mode` {Classic, Spectral}** (enum, `dirty_choice_row_g`, dirty
+- New param **`Mode` {Classic, Spectral}** (enum, `Ctl::chips`, parameter
   #24, persisted). Classic = the existing 11/16/20-band channel vocoder (do NOT
   regress it). Spectral = FFT cross-synthesis via the shared `StftProcessor`.
 - **Spectral cross-synthesis:** per frame, take the **modulator magnitude

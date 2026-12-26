@@ -15,18 +15,18 @@ static DEFS: &[ParamDef] = &[
     ParamDef { id: 1, name: b"Mix", min: 0.0, max: 1.0, default: 1.0, unit: "" },
 ];
 
-struct Live { params: Vec<AtomicF32>, dirty: Vec<AtomicBool>, ab: AbSnapshot }
+struct Live { params: Vec<AtomicF32>, dirty: superduper_dsp_sdk::gestures::Edits, ab: AbSnapshot }
 
 impl Live {
     fn new() -> Self {
         Self {
             params: [440.0, 0.7].map(AtomicF32::new).into(),
-            dirty: DEFS.iter().map(|_| AtomicBool::new(false)).collect(),
+            dirty: superduper_dsp_sdk::gestures::Edits::new(DEFS),
             ab: AbSnapshot::new(DEFS.len()),
         }
     }
     fn values(&self) -> Vec<f32> { self.params.iter().map(|a| a.load(Ordering::Relaxed)).collect() }
-    fn any_dirty(&self) -> bool { self.dirty.iter().any(|d| d.load(Ordering::Relaxed)) }
+    fn any_dirty(&self) -> bool { (0..DEFS.len()).any(|i| self.dirty.pending(i)) }
     fn on_b(&self) -> bool { self.ab.current_is_b.load(Ordering::Relaxed) }
 }
 

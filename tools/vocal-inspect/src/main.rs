@@ -352,5 +352,5 @@ fn measure_loudness(signal: &[f32]) -> (f32, f32, f32, f32) {
         meter.process_stereo(s, s);
         tp.process_stereo(s, s);
     }
-    (meter.momentary_lufs(), meter.short_term_lufs(), meter.integrated_lufs(), tp.dbtp())
+    (meter.momentary_lufs(), meter.short_term_lufs(), meter.integrated_lufs(), tp.finish())
 }

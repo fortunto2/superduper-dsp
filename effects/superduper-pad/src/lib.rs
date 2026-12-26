@@ -127,9 +127,7 @@ pub struct SharedParamsInner {
     pub ab_snapshot: superduper_synth_core::gui::AbSnapshot,
     pub scope: superduper_synth_core::gui::LiveScope,
     pub midi_learn: superduper_synth_core::gui::MidiLearnState,
-    pub dirty_params: [std::sync::atomic::AtomicBool; PARAMS.len()],
-    pub gesture_begin: [std::sync::atomic::AtomicBool; PARAMS.len()],
-    pub gesture_end: [std::sync::atomic::AtomicBool; PARAMS.len()],
+    pub dirty_params: superduper_dsp_sdk::gestures::Edits,
     /// Currently-selected preset index — persisted via simple_state
     /// so the dropdown survives project reopens.
     pub active_preset: std::sync::atomic::AtomicU32,
@@ -151,9 +149,7 @@ impl PluginShared {
             inner: std::sync::Arc::new(SharedParamsInner {
                 params: std::array::from_fn(|i| AtomicF32::new(PARAMS[i].default as f32)),
                 bypass: std::sync::atomic::AtomicBool::new(false),
-                dirty_params: std::array::from_fn(|_| std::sync::atomic::AtomicBool::new(false)),
-                gesture_begin: std::array::from_fn(|_| std::sync::atomic::AtomicBool::new(false)),
-                gesture_end: std::array::from_fn(|_| std::sync::atomic::AtomicBool::new(false)),
+                dirty_params: superduper_dsp_sdk::gestures::Edits::new(PARAMS),
                 active_preset: std::sync::atomic::AtomicU32::new(0),
                 ab_snapshot: superduper_synth_core::gui::AbSnapshot::new(PARAMS.len()),
                 scope: superduper_synth_core::gui::LiveScope::new(4096),
@@ -195,17 +191,11 @@ pub fn apply_preset(shared: &SharedParamsInner, idx: usize) {
         if i == P_PRESET {
             continue; // never clobber the selector itself
         }
-        if let Some(atom) = shared.params.get(i) {
-            atom.store(v, Ordering::Relaxed);
-            shared.dirty_params[i].store(true, Ordering::Relaxed);
-        }
+        shared.dirty_params.set(&shared.params, i, v);
     }
     // Reflect the recalled preset back into the selector param so the host
     // and producer-pal/MCP read the active index, and record the switch.
-    if let Some(atom) = shared.params.get(P_PRESET) {
-        atom.store(idx as f32, Ordering::Relaxed);
-    }
-    shared.dirty_params[P_PRESET].store(true, Ordering::Relaxed);
+    shared.dirty_params.set(&shared.params, P_PRESET, idx as f32);
     shared
         .active_preset
         .store(idx as u32, Ordering::Relaxed);
@@ -817,8 +807,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let _denormals = superduper_dsp_sdk::denormals::Guard::new();
         // Flush GUI-driven param changes back to the host so REAPER can
         // record the move into the automation lane.
-        superduper_dsp_sdk::clap_helpers::emit_param_edits(
-            PARAMS, &self.shared.params, &self.shared.dirty_params, &self.shared.gesture_begin, &self.shared.gesture_end, events.output);
+        superduper_dsp_sdk::clap_helpers::emit_param_edits(&self.shared.dirty_params, events.output);
         let bypassed = self.shared.bypass.load(Ordering::Relaxed);
 
         // Walk the output port. Pad is a generator — we ignore any input
@@ -918,6 +907,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
         Ok(ProcessStatus::Continue)
     }
+
+    fn start_processing(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.restart(); Ok(()) }
 }
 
 // ---------------------------------------------------------------------------
@@ -1012,7 +1003,7 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
         superduper_dsp_sdk::clap_helpers::ParamDef::text_to_value_by_display(PARAMS, id, t, |v, s| self.display_text(id, v, s))
     }
     fn flush(&mut self, ev: &InputEvents, _out: &mut OutputEvents) {
-        superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev);
+        self.shared.dirty_params.flush_main(ev, || superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev));
         // Preset selector: ask for the main-thread callback exactly as
         // process() does, instead of recalling here. A recall inside flush()
         // made the values a host reads back depend on which path set them
@@ -1022,7 +1013,7 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
 
 impl PluginAudioProcessorParams for PluginAudioProcessor<'_> {
     fn flush(&mut self, ev: &InputEvents, _out: &mut OutputEvents) {
-        superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev);
+        self.shared.dirty_params.flush_audio(ev, || superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, ev));
     }
 }
 
@@ -1068,7 +1059,7 @@ impl PluginGuiImpl for PluginMainThread<'_> {
     }
     fn destroy(&mut self) {
         slog!("gui::destroy");
-        self.gui_handle = None;
+        self.gui_handle = None; self.shared.dirty_params.close();
     }
     fn set_scale(&mut self, _: f64) -> Result<(), PluginError> {
         Ok(())
@@ -1112,11 +1103,10 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         Ok(())
     }
     fn show(&mut self) -> Result<(), PluginError> {
+        self.shared.dirty_params.open();
         Ok(())
     }
-    fn hide(&mut self) -> Result<(), PluginError> {
-        Ok(())
-    }
+    fn hide(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.close(); Ok(()) }
 }
 
 // ---------------------------------------------------------------------------

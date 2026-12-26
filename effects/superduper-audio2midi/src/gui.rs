@@ -138,7 +138,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             }
         });
 
-        let ctl = Ctl::new(&s.params, PARAMS, &s.dirty_params, &s.gesture_begin, &s.gesture_end);
+        let ctl = Ctl::new(&s.params, PARAMS, &s.dirty_params);
         egui::ScrollArea::vertical().max_height((ui.available_height() - 150.0).max(100.0)).show(ui, |ui| {
             card(ui, "Transcribe", |ui| {
                 ctl.chips_row(ui, P_MODE, &["Any", "Guitar"]);

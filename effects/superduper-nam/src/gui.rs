@@ -707,7 +707,7 @@ fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
         ui.add_space(4.0);
 
         let sh = &state.shared;
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params);
         card(ui, "Network · tone", |ui| ctl.knobs_lead(ui, 1, &[P_INPUT, P_DRIVE, P_TONE]));
         card(ui, "Output", |ui| ctl.knobs(ui, &[P_OUTPUT, P_MIX]));
         ui.add_space(8.0);

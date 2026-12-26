@@ -45,9 +45,7 @@ static PARAMS: &[ParamDef] = &[
 
 struct State {
     params: Vec<AtomicF32>,
-    dirty: Vec<AtomicBool>,
-    begin: Vec<AtomicBool>,
-    end: Vec<AtomicBool>,
+    dirty: superduper_dsp_sdk::gestures::Edits,
     ab: AbSnapshot,
     bypass: AtomicBool,
     scope: LiveScope,
@@ -93,7 +91,7 @@ fn draw(ui: &mut egui::Ui, st: &mut State) {
         superduper_synth_core::gui::draw_scope(ui, &st.scope, r, 512);
         ui.add_space(6.0);
 
-        let ctl = Ctl::new(&st.params, PARAMS, &st.dirty, &st.begin, &st.end).with_display(|i, v| {
+        let ctl = Ctl::new(&st.params, PARAMS, &st.dirty).with_display(|i, v| {
             (i == 9).then(|| ["Plate", "Hall", "Room"].get(v.round() as usize).unwrap_or(&"?").to_string())
         });
         ui_kit::card(ui, "Space", |ui| {
@@ -145,9 +143,7 @@ fn main() {
         let n = PARAMS.len();
         let state = State {
             params: PARAMS.iter().map(|p| AtomicF32::new(p.default as f32)).collect(),
-            dirty: (0..n).map(|_| AtomicBool::new(false)).collect(),
-            begin: (0..n).map(|_| AtomicBool::new(false)).collect(),
-            end: (0..n).map(|_| AtomicBool::new(false)).collect(),
+            dirty: superduper_dsp_sdk::gestures::Edits::new(PARAMS),
             ab: AbSnapshot::new(n),
             bypass: AtomicBool::new(false),
             scope: LiveScope::new(8192),

@@ -102,7 +102,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         ui.add_space(6.0);
 
         let sh = &state.shared;
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params)
             .with_display(|i, v| match i {
                 P_BARS if v.round() == 0.0 => Some("Auto".to_string()),
                 P_BARS => Some(format!("{v:.0}")),
@@ -218,9 +218,7 @@ fn draw_track_strip(ui: &mut egui::Ui, state: &GuiState, ctl: &Ctl<'_>, t: usize
             if styled_button(ui, if muted { "Muted" } else { "Mute" },
                 muted, egui::Color32::from_rgb(180, 80, 130),
             ).clicked() {
-                state.shared.params[mute_idx]
-                    .store(if muted { 0.0 } else { 1.0 }, Ordering::Relaxed);
-                state.shared.dirty_params[mute_idx].store(true, Ordering::Relaxed);
+                state.shared.dirty_params.set(&state.shared.params, mute_idx, if muted { 0.0 } else { 1.0 });
             }
         });
 }

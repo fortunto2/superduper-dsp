@@ -35,6 +35,11 @@ pub fn load(path: &Path, start: Option<f64>, end: Option<f64>) -> Result<Audio, 
     read(path, start, end, false).map(|(a, _)| a)
 }
 
+// Decimal seconds can fall just below an exact sample boundary.
+pub(super) fn sample_at(seconds: f64, sr: f64) -> usize {
+    (seconds * sr).round() as usize
+}
+
 fn read(path: &Path, start: Option<f64>, end: Option<f64>, measure: bool) -> Result<(Audio, f64), String> {
     let w = parse_wav_file(path).map_err(|e| format!("{}: {e:?}", path.display()))?;
     let ch = w.channels as usize;
@@ -45,8 +50,8 @@ fn read(path: &Path, start: Option<f64>, end: Option<f64>, measure: bool) -> Res
         r.push(w.samples[i * ch + if ch > 1 { 1 } else { 0 }] as f64);
     }
     let sr = w.sample_rate as f64;
-    let i0 = (start.unwrap_or(0.0) * sr) as usize;
-    let i1 = end.map(|e| (e * sr) as usize).unwrap_or(n).min(n);
+    let i0 = sample_at(start.unwrap_or(0.0), sr);
+    let i1 = end.map(|e| sample_at(e, sr)).unwrap_or(n).min(n);
     if i1 <= i0 || i0 >= n {
         return Err(format!(
             "{}: empty section {:?}..{:?} s (file is {:.1} s)",
@@ -374,16 +379,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
             p["lufs_as_stereo"] = json!(lufs(&a.l, &a.r, a.sr).0);
         }
         if let Some(rf) = &o.reference {
-            let (ri, bands) = reference(rf, o.ref_span)?;
+            let (ri, bands, mixed) = reference(rf, o.ref_span, a.mono)?;
             let mut levels = Map::new();
             let mut delta = Map::new();
             for ((_, _, name), level) in BANDS.iter().zip(bands) {
                 levels.insert(name.to_string(), json!(level));
                 delta.insert(name.to_string(), json!(p["bands_db"][*name].as_f64().map(|x| x - level)));
             }
+            let level = if mixed && a.mono { &p["lufs_as_stereo"] } else { &p["lufs_integrated"] };
             p["reference"] = json!({
+                "compared_as_stereo": mixed,
                 "file": rf, "start": o.ref_span.0, "end": o.ref_span.1,
-                "lufs_integrated": ri, "delta_lu": p["lufs_integrated"].as_f64().map(|x| x - ri),
+                "lufs_integrated": ri, "delta_lu": level.as_f64().map(|x| x - ri),
                 "bands_db": levels, "delta_db": delta,
             });
         }
@@ -412,10 +419,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     report(&o)
 }
 
-fn reference(path: &str, span: (Option<f64>, Option<f64>)) -> Result<(f64, Vec<f64>), String> {
+fn reference(path: &str, span: (Option<f64>, Option<f64>), mono: bool) -> Result<(f64, Vec<f64>, bool), String> {
     let b = load(Path::new(path), span.0, span.1)?;
-    let (ri, _) = file_lufs(&b.l, &b.r, b.sr, b.mono);
-    Ok((ri, band_energy(&mono_of(&b.l, &b.r), b.sr)))
+    let (ri, _) = file_lufs(&b.l, &b.r, b.sr, mono && b.mono);
+    Ok((ri, band_energy(&mono_of(&b.l, &b.r), b.sr), mono != b.mono))
 }
 
 fn report(o: &Opts) -> Result<(), String> {
@@ -431,8 +438,8 @@ fn report(o: &Opts) -> Result<(), String> {
     println!("   peak {:+6.2} dBFS    true peak {:+6.2} dBTP    rms {:+6.2} dB    crest {:5.1} dB{note}", db(peak), tp, db(rms(&mono)), crest);
     let (integrated, short_max) = file_lufs(l, r, a.sr, a.mono);
     println!("   loudness {integrated:6.1} LUFS integrated    {short_max:6.1} LUFS loudest 3 s");
+    let stereo = if a.mono { lufs(l, r, a.sr).0 } else { integrated };
     if a.mono {
-        let stereo = lufs(l, r, a.sr).0;
         if stereo.is_finite() && integrated.is_finite() {
             println!("   mono: as stereo it reads {:.1} LU louder ({stereo:.2} LUFS)", stereo - integrated);
         } else {
@@ -445,8 +452,11 @@ fn report(o: &Opts) -> Result<(), String> {
     let mine = band_energy(&mono, a.sr);
     let theirs = match &o.reference {
         Some(rf) => {
-            let (ri, bands) = reference(rf, o.ref_span)?;
-            let d = integrated - ri;
+            let (ri, bands, mixed) = reference(rf, o.ref_span, a.mono)?;
+            let d = if mixed { stereo } else { integrated } - ri;
+            if mixed {
+                println!("   comparing both as stereo");
+            }
             println!("   reference {ri:6.1} LUFS — this mix is {d:+.1} LU{}", if d.abs() > 1.0 { "   ← gain-match before comparing by ear" } else { "" });
             Some(bands)
         }

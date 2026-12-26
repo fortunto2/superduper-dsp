@@ -45,7 +45,8 @@ sdsp-chain check take.wav --ref song.wav --json
 | Original | −15.96 LUFS | −2.25 dBTP | 15.73 dB |
 | Take | −13.96 LUFS | −1.25 dBTP | 14.74 dB |
 
-Check `true_peak_dbtp`. Lower the ceiling if needed. Turn the louder take down
+Check `true_peak_dbtp`. Lower the ceiling if needed. With one mono and one stereo
+file, `--ref` compares both as stereo. Turn the louder take down
 by the measured difference for listening (2 dB here). If the kick has lost its
 attack, back off Input. To undo, discard `take.wav` and play the original.
 
@@ -58,12 +59,12 @@ sdsp-chain clash kick.wav bass.wav
 ```
 
 Put the part you want to hear first. Add other files like `chords.wav` after the
-bass to rank them all at once. The score sums the overlap across frequency bands.
-The percentage is the share of time in the most affected band.
+bass to rank them all at once. The song score determines the ranking.
+The band and percentage describe the suggested listening window. The percentage
+counts analysis frames, one every 43 ms at 48 kHz.
 
-In our example the bass came first. Over the song it overlapped the kick around
-59–73 Hz for 2.78% of the time. The six seconds with the most overlap across all
-bands started at 40.021 s. Start listening there. To check a particular passage,
-add `--span 42:48`. In those seconds we found 8.63% at 47–59 Hz.
+In our example, listen to the bass from 40.021 s.
+In those six seconds the kick and bass overlapped at 47–59 Hz in 9.35% of frames.
+To check a particular passage, add `--span 42:48`.
 
 Two parts can share a band and still sound distinct through pitch, timing or stereo position.

@@ -117,6 +117,8 @@ fn alignment_and_span_errors_do_not_look_like_silence() {
             assert!(msg.contains("a.wav ends") && msg.contains("nothing to compare in 42:48"));
         }
     }
+    s.tone("b.wav", 11, 10..11, 0.00009);
+    assert!(s.run(&cmd).status.success());
     s.tone("b.wav", 11, 0..11, 0.1);
     assert!(!s.run(&cmd).status.success());
     write_mono_f32_wav(&s.0.join("b.wav"), &vec![0.; 10 * H], 44100).unwrap();
@@ -132,6 +134,8 @@ fn alignment_and_span_errors_do_not_look_like_silence() {
         data[4..8].copy_from_slice(&size.to_le_bytes());
         fs::write(s.0.join(file), data).unwrap();
     };
+    stamp("b.wav", 0);
+    assert!(s.run(&cmd).status.success());
     stamp("b.wav", 88);
     assert!(!s.run(&cmd).status.success());
     stamp("c.wav", 89);
@@ -154,5 +158,73 @@ fn mono_gain_uses_the_stereo_render_level() {
     assert!(s.run(&["flat.toml", "m.wav", "out.wav"]).status.success());
     let out = s.json(&["check", "out.wav", "--json"]);
     assert!(out.get("lufs_as_stereo").is_none());
+    for (a, b) in [("m.wav", "out.wav"), ("out.wav", "m.wav")] {
+        let p = s.json(&["check", a, "--ref", b, "--json"]);
+        assert!(p["reference"]["delta_lu"].as_f64().unwrap().abs() < 0.05);
+        assert_eq!(p["reference"]["compared_as_stereo"], true);
+        let line = String::from_utf8(s.run(&["check", a, "--ref", b]).stdout).unwrap();
+        assert!(line.contains("both as stereo"));
+    }
     assert!((out["lufs_integrated"].as_f64().unwrap() - stereo).abs() < 0.05);
+}
+
+#[test]
+fn replay_final_impulse_and_exact_end() {
+    let s = Set::new("last");
+    let mut x = vec![0.; 288_768];
+    x[287_600] = 1.;
+    write_mono_f32_wav(&s.0.join("i.wav"), &x, 48000).unwrap();
+    let p = s.json(&["clash", "i.wav", "i.wav", "--json"]);
+    let w = &p["suspects"][0]["worst"];
+    let span = format!("{}:{}", w[0], w[1]);
+    let q = s.json(&["clash", "i.wav", "i.wav", "--span", &span, "--json"]);
+    assert!(q["suspects"][0]["score"].as_f64().unwrap() > 0., "{span}");
+    assert_eq!(p["suspects"][0]["worst_score"], q["suspects"][0]["score"]);
+}
+
+#[test]
+fn decimal_span_keeps_last_frame() {
+    let s = Set::new("decimal");
+    s.tone("x.wav", 27, 26..27, 0.1);
+    let p = s.json(&["clash", "x.wav", "x.wav", "--span", "0:1.152", "--json"]);
+    assert!(p["suspects"][0]["score"].as_f64().unwrap() > 0.);
+    let p = s.json(&["check", "x.wav", "--end", "1.152", "--json"]);
+    assert_eq!(p["seconds"], 1.152);
+}
+
+// Read back the actual printed span. Every displayed digit after the
+// timestamp (band, share and window score) must survive a second run.
+#[test]
+fn printed_cues_replay_on_random_files() {
+    let s = Set::new("replay");
+    let mut seed = 799_u32;
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed
+    };
+    for rate in [44100, 48000, 96000] {
+        for extra in [0, 1, 7] {
+            let n = rate * (6 + extra) + next() as usize % H;
+            let mut x = vec![0.; n];
+            for _ in 0..90 {
+                x[next() as usize % n] = 0.8;
+            }
+            write_mono_f32_wav(&s.0.join("x.wav"), &x, rate as u32).unwrap();
+            let args = ["clash", "x.wav", "x.wav"];
+            let line = String::from_utf8(s.run(&args).stdout).unwrap();
+            assert!(line.contains("song score ") && line.contains("window score "));
+            let cue = line.split_once("worst ").unwrap().1;
+            let span = cue.split_whitespace().next().unwrap();
+            let out = s.run(&["clash", "x.wav", "x.wav", "--span", span]);
+            assert!(out.status.success(), "{span}");
+            assert_eq!(
+                cue,
+                String::from_utf8(out.stdout)
+                    .unwrap()
+                    .split_once("span ")
+                    .unwrap()
+                    .1
+            );
+        }
+    }
 }

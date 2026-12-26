@@ -62,10 +62,10 @@ List the part that must come through first. Put every suspect after it.
 sdsp-chain clash kick.wav bass.wav chords.wav --json
 ```
 
-Rank by `score` (sum of shares across bands). Report `band_hz` and `share`
-(fraction of frames in that band) over the whole song, then audition `worst`,
-the six seconds with most overlap overall. Use `--span 42:48` to measure just that
-interval. Similar levels do not prove masking. Listen before changing gain or EQ.
+Rank by `score` over the song. Report `band_hz` and `share` (fraction of frames)
+for `worst`, the listening window of up to six seconds. Replay its printed times
+with `--span` to reproduce `worst_score`. With `--span 42:48` all figures cover
+that interval. Similar levels do not prove masking. Listen before changing gain or EQ.
 
 For a ride, measure each stem
 with `verify before.toml after.toml --question balance --track bass --section 42 45 --json`.

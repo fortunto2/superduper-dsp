@@ -5,9 +5,9 @@ use superduper_synth_core::wav::parse_wav_bytes;
 
 pub const USAGE: &str =
     "Usage: sdsp-chain clash target.wav suspect.wav [...] [--span START:END] [--json]
-Rank overlap at the exported levels. Use the same rate, start and length (extra trailing zeros OK).
-Broadcast WAV starts must match. Untagged files are assumed aligned. Keep leading rests.
-Scores cover the selected seconds or whole song. Without --span also find the worst six seconds.";
+Rank overlap at the exported levels. Use the same rate, start and length (extra tail below -80 dBFS OK).
+Broadcast WAV starts must match. Missing starts count as zero. Keep leading rests.
+Scores cover the selected seconds or whole song. Band and percentage describe the worst window (up to six seconds) or the selected span.";
 
 struct Track<'a> {
     path: &'a str,
@@ -48,7 +48,7 @@ fn read(path: &str) -> Result<Track<'_>, String> {
         if !l.is_finite() || !r.is_finite() {
             return Err(format!("non-finite sample at frame {i}"));
         }
-        if l != 0. || r != 0. {
+        if l.abs().max(r.abs()) >= 0.0001 {
             active_end = i + 1;
         }
         mono.push((l as f64 + r as f64) * 0.5);
@@ -73,9 +73,9 @@ fn section(files: &[Track], span: Option<&str>) -> Result<(usize, usize), String
                 f.path, f.rate, first.path, first.rate
             ));
         }
-        if f.start != first.start {
+        if f.start.unwrap_or(0) != first.start.unwrap_or(0) {
             return Err(format!(
-                "{} and {} need matching Broadcast WAV start times",
+                "{} and {} have different Broadcast WAV timestamps, export both from the same start to the same end",
                 f.path, first.path
             ));
         }
@@ -91,7 +91,11 @@ fn section(files: &[Track], span: Option<&str>) -> Result<(usize, usize), String
         if !a.is_finite() || !b.is_finite() || a < 0. || a >= b {
             return Err(invalid());
         }
-        if b > seconds {
+        range = (
+            crate::check::sample_at(a, sr),
+            crate::check::sample_at(b, sr),
+        );
+        if range.1 > n {
             let why = if a >= seconds {
                 "nothing to compare"
             } else {
@@ -102,7 +106,6 @@ fn section(files: &[Track], span: Option<&str>) -> Result<(usize, usize), String
                 shortest.path
             ));
         }
-        range = ((a * sr) as usize, (b * sr) as usize);
         if range.0 >= range.1 {
             return Err(invalid());
         }
@@ -110,7 +113,7 @@ fn section(files: &[Track], span: Option<&str>) -> Result<(usize, usize), String
     for f in files {
         if f.active_end > n {
             return Err(format!(
-                "different lengths: {} has audio after {} ends",
+                "different lengths: {} has audio after {} ends, export both from the same start to the same end",
                 f.path, shortest.path
             ));
         }
@@ -139,6 +142,7 @@ struct Row<'a> {
     band_hz: Option<(i64, i64)>,
     share: f64,
     score: f64,
+    worst_score: f64,
     worst: Option<(f64, f64)>,
 }
 
@@ -156,17 +160,25 @@ fn compare<'a>(files: &[Track<'a>], span: Option<&str>) -> Result<Vec<Row<'a>>, 
     let mut rows = Vec::new();
     for file in &files[1..] {
         let hits = dsp::overlap(&target, &bands(file));
-        let m = dsp::mask_row(files[0].path, file.path, &dsp::band_shares(&hits));
-        // The unused fraction of a hop after the last FFT may be shorter
-        // than the one in a six-second window. Keep the cue inside the file.
-        let start = (lo + HOP * worst_start(&hits, width)).min(hi - window);
-        let any = m.total > 0.;
+        let pos = worst_start(&hits, width);
+        // Keep the winning FFT grid. Only trim unused samples after its final frame.
+        let start = lo + HOP * pos;
+        let end = (start + window).min(hi);
+        let cue = dsp::band_shares(&hits[pos..pos + width]);
+        let m = dsp::mask_row(files[0].path, file.path, &cue);
+        let score = if width == hits.len() {
+            m.total
+        } else {
+            dsp::band_shares(&hits).iter().sum()
+        };
+        let any = score > 0.;
         rows.push(Row {
             name: file.path,
             band_hz: any.then_some(m.hz),
             share: m.worst_share,
-            score: m.total,
-            worst: any.then_some((start as f64 / sr, (start + window) as f64 / sr)),
+            score,
+            worst_score: m.total,
+            worst: any.then_some((start as f64 / sr, end as f64 / sr)),
         });
     }
     rows.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -200,14 +212,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "span": span, "suspects": rows})
         );
     } else {
-        let cue = if span.is_some() { "span" } else { "worst" };
         for r in rows {
             let name = r.name;
             if let (Some((lo, hi)), Some((a, b))) = (r.band_hz, r.worst) {
+                if span.is_none() {
+                    print!("{name}  song score {:.4}  worst ", r.score);
+                } else {
+                    print!("{name}  span ");
+                }
                 println!(
-                    "{name}  {lo}-{hi} Hz  {:.2}%  score {:.4}  {cue} {a:.3}-{b:.3} s",
+                    "{a:.6}:{b:.6} s  {lo}-{hi} Hz  {:.2}%  window score {:.4}",
                     r.share * 100.,
-                    r.score
+                    r.worst_score
                 );
             } else {
                 println!("{name}  no overlap  0%  score 0");

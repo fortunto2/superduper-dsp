@@ -138,8 +138,8 @@ fn cut(l: &[f64], r: &[f64], sr: f64, span: Span) -> Result<(Vec<f64>, Vec<f64>)
     let Some((a, b)) = span else {
         return Ok((l.to_vec(), r.to_vec()));
     };
-    let i0 = (a * sr) as usize;
-    let i1 = b.map_or(l.len(), |b| (b * sr) as usize);
+    let i0 = crate::check::sample_at(a, sr);
+    let i1 = b.map_or(l.len(), |b| crate::check::sample_at(b, sr));
     let seconds = l.len() as f64 / sr;
     if i0 >= l.len() {
         return Err(format!("span: {seconds:.1} s of audio never reaches {a} s"));
@@ -202,8 +202,8 @@ fn read_wav(path: &Path) -> Result<check::Audio, String> {
     check::load(path, None, None)
 }
 
-/// (centred bands, LUFS) from a WAV or a `sdsp-chain check --json` profile.
-fn load_reference(path: &Path, span: Span) -> Result<(Vec<f64>, Option<f64>), String> {
+/// Centred bands, stereo playback LUFS and whether we duplicated a mono reference.
+fn load_reference(path: &Path, span: Span) -> Result<(Vec<f64>, Option<f64>, bool), String> {
     if path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("json"))
@@ -223,7 +223,8 @@ fn load_reference(path: &Path, span: Span) -> Result<(Vec<f64>, Option<f64>), St
         let mean = v.iter().sum::<f64>() / v.len() as f64;
         return Ok((
             v.iter().map(|x| x - mean).collect(),
-            d["lufs_integrated"].as_f64(),
+            d.get("lufs_as_stereo").unwrap_or(&d["lufs_integrated"]).as_f64(),
+            d.get("lufs_as_stereo").is_some(),
         ));
     }
     let a = read_wav(path)?;
@@ -231,7 +232,8 @@ fn load_reference(path: &Path, span: Span) -> Result<(Vec<f64>, Option<f64>), St
     let mono: Vec<f64> = l.iter().zip(&r).map(|(x, y)| (x + y) * 0.5).collect();
     Ok((
         dsp::balance_bands(&mono, a.sr),
-        Some(check::file_lufs(&l, &r, a.sr, a.mono).0),
+        Some(check::lufs(&l, &r, a.sr).0),
+        a.mono,
     ))
 }
 
@@ -303,7 +305,10 @@ impl Evaluator {
         std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
         let (ref_bands, ref_lufs) = match s.reference {
             Some(p) => {
-                let (b, l) = load_reference(p, s.ref_span)?;
+                let (b, l, mono) = load_reference(p, s.ref_span)?;
+                if mono && s.terms.iter().any(|(k, _)| k == "loudness") {
+                    println!("  mono reference: comparing both as stereo");
+                }
                 (Some(b), l)
             }
             None => (None, None),
@@ -960,13 +965,23 @@ fn write_best(
 }
 
 #[test]
-fn mono_reference_matches_check() {
+fn mono_reference_matches_stereo_playback() {
     let path = std::env::temp_dir().join(format!("sdsp-opt-mono-{}.wav", std::process::id()));
     let x: Vec<_> = (0..48000).map(|i| (i as f32 * 0.13).sin() * 0.2).collect();
     superduper_synth_core::wav::write_mono_f32_wav(&path, &x, 48000).unwrap();
     let reference = load_reference(&path, None).unwrap().1.unwrap();
     let report = check::profile(&path, None, None).unwrap();
     let _ = std::fs::remove_file(path);
-    let checked = report["lufs_integrated"].as_f64().unwrap();
+    // The steady tone passes both gates. Doubling its power adds 3.0103 LU.
+    let checked = report["lufs_integrated"].as_f64().unwrap() + 10.0 * 2f64.log10();
     assert!((reference - checked).abs() < 1e-6, "{reference} vs {checked}");
+}
+
+#[test]
+fn cut_preserves_decimal_sample_boundaries() {
+    let x = vec![0.; 55_297];
+    for (start, end, n) in [(0., Some(1.152), 55_296), (1.152, None, 1)] {
+        let (l, _) = cut(&x, &x, 48_000., Some((start, end))).unwrap();
+        assert_eq!(l.len(), n);
+    }
 }

@@ -552,7 +552,6 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         Ok(())
     }
     fn set_parent(&mut self, window: ClapGuiWindow) -> Result<(), PluginError> {
-        self.shared.dirty_params.open();
         self.gui_handle = Some(gui::open_window(&window, self.shared.shared_handle(), self.gui_resize.clone()));
         Ok(())
     }
@@ -560,7 +559,6 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         Ok(())
     }
     fn show(&mut self) -> Result<(), PluginError> {
-        self.shared.dirty_params.open();
         Ok(())
     }
     fn hide(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.close(); Ok(()) }

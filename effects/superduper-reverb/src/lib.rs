@@ -726,7 +726,6 @@ impl PluginGuiImpl for PluginMainThread<'_> {
     }
 
     fn set_parent(&mut self, window: ClapGuiWindow) -> Result<(), PluginError> {
-        self.shared.dirty_params.open();
         slog!("gui::set_parent (api={:?})", window.api_type());
         let shared = self.shared.shared_handle();
         let handle = gui::open_window(&window, shared, self.gui_resize.clone());
@@ -735,7 +734,7 @@ impl PluginGuiImpl for PluginMainThread<'_> {
     }
 
     fn set_transient(&mut self, _window: ClapGuiWindow) -> Result<(), PluginError> { Ok(()) }
-    fn show(&mut self) -> Result<(), PluginError> { slog!("gui::show"); self.shared.dirty_params.open(); Ok(()) }
+    fn show(&mut self) -> Result<(), PluginError> { slog!("gui::show"); Ok(()) }
     fn hide(&mut self) -> Result<(), PluginError> { slog!("gui::hide"); self.shared.dirty_params.close(); Ok(()) }
 }
 

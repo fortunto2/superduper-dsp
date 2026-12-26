@@ -114,11 +114,6 @@ fn edits_leave_through_one_door_and_restore_cancels_them() {
             || !code.contains("dirty_params.restart()")) {
             offenders.push(format!("{crate_name} lacks edit teardown, flush or restart"));
         }
-        // The AU wrapper reopens a window with set_parent and never calls show.
-        if src.contains("dirty_params") && ["fn set_parent(", "fn show("].iter()
-            .any(|f| !bodies(&code, f).iter().any(|(_, body)| body.contains("dirty_params.open()"))) {
-            offenders.push(format!("{crate_name} must open its edits in set_parent and in show"));
-        }
         if crate_name == "superduper-drum" && !bodies(&code, "dirty_params.restore(")
             .iter().any(|(_, store)| store.contains("pads::mark_kit_applied(")) {
             offenders.push(format!("{crate_name} must mark the kit before releasing the restore gate"));

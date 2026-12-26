@@ -25,7 +25,6 @@ struct History {
     params: Vec<Param>,
     events: VecDeque<(usize, Event)>,
     latest: Vec<(usize, Event)>,
-    closed: bool,
     generation: u64,
 }
 
@@ -90,7 +89,7 @@ impl Edits {
         let n = defs.len();
         Self {
             queue: Mutex::new(History {
-                closed: false, generation: 0,
+                generation: 0,
                 params, events: VecDeque::with_capacity(5 * n + 516), latest: Vec::with_capacity(n),
             }),
             flushed: (0..n).map(|_| AtomicBool::new(false)).collect(),
@@ -164,7 +163,6 @@ impl Edits {
 
     pub fn begin(&self, i: usize) {
         let mut q = self.writer();
-        if q.closed { return; }
         q.end(i);
         q.params[i].drag = true;
         q.events.push_back((i, Event::Begin));
@@ -177,11 +175,11 @@ impl Edits {
         q.trim();
     }
 
-    pub fn open(&self) { self.writer().closed = false; }
-
+    /// Ends the live drags and nothing more: a host may close the old
+    /// window after it has opened the new one (AU does), so a "closed"
+    /// state here would leave the new window dead.
     pub fn close(&self) {
         let mut q = self.writer();
-        q.closed = true;
         q.generation = q.generation.wrapping_add(1);
         let n = q.params.len();
         for i in 0..n { q.end(i); }
@@ -194,7 +192,7 @@ impl Edits {
 
     pub fn drag_aux(&self, generation: u64, id: Option<usize>, store: impl FnOnce()) {
         let q = self.writer();
-        if !q.closed && q.generation == generation && id.is_none_or(|i| q.params[i].drag) { store(); }
+        if q.generation == generation && id.is_none_or(|i| q.params[i].drag) { store(); }
     }
 
     pub fn drag_to(&self, params: &[AtomicF32], i: usize, v: f32) {
@@ -509,17 +507,18 @@ mod tests {
     }
 
     #[test]
-    fn late_press_cannot_reopen_a_closed_editor() {
+    fn a_window_opened_before_the_old_one_closes_can_drag() {
         let (q, p) = setup();
+        q.begin(1);
         q.close();
+        assert_eq!(drain(&q, 5), ["begin 1", "end 1"]);
+        let generation = q.generation();
         q.begin(0);
         q.drag_to(&p, 0, 0.75);
-        assert!(drain(&q, 5).is_empty());
-        assert_eq!(p[0].load(Ordering::Relaxed), 0.5);
-        q.open();
-        q.begin(0);
+        q.drag_aux(generation, Some(0), || p[1].store(3., Ordering::Relaxed));
         q.end(0);
-        assert_eq!(drain(&q, 5), ["begin 0", "end 0"]);
+        assert_eq!(drain(&q, 5), ["begin 0", "0 = 0.75", "end 0"]);
+        assert_eq!((p[0].load(Ordering::Relaxed), p[1].load(Ordering::Relaxed)), (0.75, 3.));
     }
 
     #[test]

@@ -983,12 +983,11 @@ impl PluginGuiImpl for PluginMainThread<'_> {
         Ok(())
     }
     fn set_parent(&mut self, window: ClapGuiWindow) -> Result<(), PluginError> {
-        self.shared.dirty_params.open();
         let handle = gui::open_window(&window, self.shared.shared_handle(), self.gui_resize.clone());
         self.gui_handle = Some(handle);
         Ok(())
     }
-    fn show(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.open(); Ok(()) }
+    fn show(&mut self) -> Result<(), PluginError> { Ok(()) }
     fn hide(&mut self) -> Result<(), PluginError> { self.shared.dirty_params.close(); Ok(()) }
     fn set_transient(&mut self, _: ClapGuiWindow) -> Result<(), PluginError> { Ok(()) }
 }

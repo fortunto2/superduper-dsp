@@ -101,7 +101,7 @@ pub struct SharedParamsInner {
     /// Main thread → audio thread: freshly designed coefficients waiting to be
     /// swapped in. The audio thread only ever `try_lock`s this, so a main
     /// thread mid-design can never block the callback.
-    pub pending_fir: parking_lot::Mutex<Option<Vec<f32>>>,
+    pub pending_fir: parking_lot::Mutex<Vec<f32>>,
     /// Cached at activate() so the main thread can design against the host's
     /// actual rate without reaching into the audio processor.
     pub sample_rate: AtomicF32,
@@ -123,7 +123,7 @@ impl PluginShared {
                 active_preset: std::sync::atomic::AtomicU32::new(0),
                 fir_dirty: std::sync::atomic::AtomicBool::new(true),
                 fir_request: std::sync::atomic::AtomicBool::new(false),
-                pending_fir: parking_lot::Mutex::new(None),
+                pending_fir: parking_lot::Mutex::new(Vec::new()),
                 sample_rate: AtomicF32::new(48_000.0),
             }),
         }
@@ -157,7 +157,7 @@ impl<'a> clack_plugin::plugin::PluginMainThread<'a, PluginShared> for PluginMain
         if self.shared.fir_request.swap(false, Ordering::AcqRel) {
             let sr = self.shared.sample_rate.load(Ordering::Relaxed);
             let fir = build_fir(self.shared, sr);
-            *self.shared.pending_fir.lock() = Some(fir);
+            *self.shared.pending_fir.lock() = fir;
         }
     }
 }
@@ -242,6 +242,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         shared.scope.set_sample_rate(cfg.sample_rate as f32);
         let sr = cfg.sample_rate as f32;
         slog!("activate sr={}", sr);
+        shared.pending_fir.lock().clear();
         let fir = build_fir(shared, sr);
         let conv_l = DirectFirConvolver::new(fir.clone());
         let conv_r = DirectFirConvolver::new(fir);
@@ -257,6 +258,14 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             dry_r: LatencyDelay::new(FIR_LEN / 2),
             sample_rate: sr,
         })
+    }
+
+    fn reset(&mut self) {
+        self.shared.scope.reset_fade();
+        self.conv_l.clear();
+        self.conv_r.clear();
+        self.dry_l.reset();
+        self.dry_r.reset();
     }
 
     fn process(
@@ -290,13 +299,13 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             shared.fir_request.store(true, Ordering::Release);
             self.host.shared().request_callback();
         }
-        // try_lock, never lock: the main thread holds this while designing, and
-        // waiting on it would hand the audio callback's deadline to a normal
-        // priority thread.
-        if let Some(mut slot) = shared.pending_fir.try_lock() {
-            if let Some(fir) = slot.take() {
-                self.conv_l.replace_fir(fir.clone());
-                self.conv_r.replace_fir(fir);
+        // Copy into the existing taps. Only the producer drops the buffer
+        // when it posts the next curve. Never wait for it here.
+        if let Some(mut fir) = shared.pending_fir.try_lock() {
+            if !fir.is_empty() {
+                self.conv_l.replace_fir(&*fir);
+                self.conv_r.replace_fir(&*fir);
+                fir.clear();
             }
         }
 
@@ -305,22 +314,23 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // Bypassed, the convolvers keep running (history fresh for
         // un-bypass) and the output is the dry signal, equally late.
         superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |bypassed, l_read, l_write, r| {
-            let mut run = |x: f32, conv: &mut DirectFirConvolver, dry: &mut LatencyDelay| {
+            let fade = shared.scope.fade(bypassed, l_read.len());
+            let run = |i, x: f32, conv: &mut DirectFirConvolver, dry: &mut LatencyDelay| {
                 let wet = conv.process(x);
                 let d = dry.process(x);
-                if bypassed { d } else { wet }
+                fade.mix(i, d, wet)
             };
             match r {
                 Some((r_read, r_write)) => {
                     let n = l_read.len().min(r_read.len());
                     for i in 0..n {
-                        l_write[i] = run(l_read[i], conv_l, dry_l);
-                        r_write[i] = run(r_read[i], conv_r, dry_r);
+                        l_write[i] = run(i, l_read[i], conv_l, dry_l);
+                        r_write[i] = run(i, r_read[i], conv_r, dry_r);
                     }
                 }
                 None => {
                     for i in 0..l_read.len() {
-                        l_write[i] = run(l_read[i], conv_l, dry_l);
+                        l_write[i] = run(i, l_read[i], conv_l, dry_l);
                     }
                 }
             }

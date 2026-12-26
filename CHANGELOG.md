@@ -3,7 +3,7 @@
 Newest first. A line marked **changes the sound of existing mixes** means that the same TOML renders
 differently than before.
 
-## Unreleased
+## 0.22.0 (2026-12-26)
 
 - Limiter keeps a separate dry delay and takes 5 ms to switch bypass in
   either direction. Previously the next 74 samples could play with up to

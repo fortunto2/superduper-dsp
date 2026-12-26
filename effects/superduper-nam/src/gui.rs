@@ -63,7 +63,7 @@ fn preflight(path: &std::path::Path) -> (String, Option<String>) {
         return ("?".into(), Some("invalid JSON".into()));
     };
     let arch = file.architecture.clone();
-    match superduper_synth_core::nam::NamModel::from_nam_file(&file) {
+    match superduper_synth_core::nam::NamModel::validate(&file) {
         Ok(_) => (arch, None),
         Err(e) => (arch, Some(e.to_string())),
     }
@@ -299,6 +299,17 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
     });
 }
 
+/// Load a capture and hand it to the audio thread, or show why it cannot play.
+fn choose_model(state: &mut GuiState, path: std::path::PathBuf) {
+    state.last_load_error = match try_load_nam(&path) {
+        Ok((net, name, rate)) => {
+            state.shared.queue_model(net, name, Some(path), rate);
+            None
+        }
+        Err(e) => Some(format!("{}: {}", path.display(), e)),
+    };
+}
+
 fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
     egui::ScrollArea::vertical().show(ui, |ui| {
         // ============= File-drop accept zone ==============
@@ -313,13 +324,7 @@ fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
                         state.library = scan_library();
                         // Auto-load whatever the user dropped — most users
                         // want immediate audio feedback.
-                        match try_load_nam(&dest) {
-                            Ok((net, name, rate)) => {
-                                state.shared.queue_model(net, name, Some(dest.clone()), rate);
-                                state.last_load_error = None;
-                            }
-                            Err(e) => state.last_load_error = Some(e.to_string()),
-                        }
+                        choose_model(state, dest);
                     }
                     Err(e) => state.last_load_error = Some(format!("import: {e}")),
                 }
@@ -342,10 +347,7 @@ fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
             match result {
                 Ok(path) => {
                     state.library = scan_library();
-                    if let Ok((net, name, rate)) = try_load_nam(&path) {
-                        state.shared.queue_model(net, name, Some(path.clone()), rate);
-                    }
-                    state.last_load_error = None;
+                    choose_model(state, path);
                 }
                 Err(e) => state.last_load_error = Some(e),
             }
@@ -407,16 +409,7 @@ fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
         // Load helper closure — invoked by arrow buttons + list clicks.
         let load_by_lib_index = |state: &mut GuiState, lib_idx: usize| {
             if let Some(entry) = state.library.get(lib_idx).cloned() {
-                match try_load_nam(&entry.path) {
-                    Ok((net, name, rate)) => {
-                        state.shared.queue_model(net, name, Some(entry.path.clone()), rate);
-                        state.last_load_error = None;
-                    }
-                    Err(e) => {
-                        state.last_load_error =
-                            Some(format!("{}: {}", entry.path.display(), e));
-                    }
-                }
+                choose_model(state, entry.path);
             }
         };
 
@@ -642,16 +635,7 @@ fn draw_model_controls(ui: &mut egui::Ui, state: &mut GuiState) {
                                     .small(),
                             );
                         } else if resp.clicked() {
-                            match try_load_nam(&entry.path) {
-                                Ok((net, name, rate)) => {
-                                    state.shared.queue_model(net, name, Some(entry.path.clone()), rate);
-                                    state.last_load_error = None;
-                                }
-                                Err(e) => {
-                                    state.last_load_error =
-                                        Some(format!("{}: {}", entry.path.display(), e));
-                                }
-                            }
+                            choose_model(state, entry.path.clone());
                         }
                         if ui
                             .selectable_label(

@@ -152,6 +152,7 @@ fn build(architecture: &str, config: serde_json::Value) -> Result<NamModel, NamE
         architecture: architecture.into(),
         config,
         metadata: None,
+        sample_rate: None,
         weights: Vec::new(),
     };
     loop {
@@ -188,7 +189,7 @@ fn shapes_that_would_panic_in_process_are_load_errors() {
     let bad = [
         ("head1x1 narrower than the bottleneck", "WaveNet", two_stacks(1, head1x1(2))),
         ("no layer1x1, narrow bottleneck", "WaveNet", two_stacks(0, json!({"bottleneck": 4, "layer1x1": {"active": false}}))),
-        ("head grows between stacks", "WaveNet", two_stacks(1, json!({"head_size": 6}))),
+        ("wrong carry width", "WaveNet", two_stacks(0, json!({"head_size": 6}))),
         ("stack input too wide", "WaveNet", two_stacks(1, json!({"input_size": 9}))),
         ("head size 0", "WaveNet", two_stacks(1, json!({"head_size": 0}))),
         ("kernel 0", "WaveNet", two_stacks(0, json!({"kernel_size": 0}))),
@@ -211,7 +212,7 @@ fn valid_shapes_still_load_and_play() {
     let good = [
         ("Standard two-stack, heads 4 then 1", "WaveNet", two_stacks(0, json!({}))),
         ("head1x1 as wide as the bottleneck", "WaveNet", two_stacks(1, head1x1(4))),
-        ("head1x1 wider than the bottleneck", "WaveNet", two_stacks(1, head1x1(6))),
+        ("head1x1 wider than the bottleneck", "WaveNet", two_stacks(0, head1x1(10))),
         ("no layer1x1", "WaveNet", two_stacks(1, json!({"layer1x1": {"active": false}}))),
         ("narrow bottleneck with layer1x1", "WaveNet", two_stacks(0, json!({"bottleneck": 4}))),
         ("LSTM", "LSTM", json!({"num_layers": 2, "input_size": 1, "hidden_size": 3})),
@@ -232,5 +233,69 @@ fn nam_model_dispatch_picks_arch() {
     match NamModel::from_nam_file(&f) {
         Err(NamError::UnsupportedArch(s)) => assert_eq!(s, "FooBar"),
         _ => panic!("expected UnsupportedArch"),
+    }
+}
+
+#[test]
+fn standard_carry_before_projection_and_trailing_scale() {
+    // Core 5656639. First head = 2*ReLU(x), second adds ReLU(x),
+    // then the projection is 3*z + 1. The final 0.5 overrides config 7.
+    let mut file = load_from_json(r#"{
+        "version":"0.7.0","architecture":"WaveNet","sample_rate":44100,
+        "metadata":{"sample_rate":96000},
+        "config":{"layers":[
+            {"input_size":1,"condition_size":1,"channels":1,"head_size":1,"head_bias":true,
+             "kernel_size":1,"dilations":[1],"activation":"ReLU","gated":false},
+            {"input_size":1,"condition_size":1,"channels":1,"head_size":1,"head_bias":true,
+             "kernel_size":1,"dilations":[1],"activation":"ReLU","gated":false}
+        ],"head":null,"head_scale":7},
+        "weights":[1,1,0,0,0,0,2,0, 1,1,0,0,0,0,3,1, 0.5]
+    }"#).unwrap();
+    assert_eq!(file.training_rate(), Some(44100.0));
+    file.sample_rate = None;
+    assert_eq!(file.training_rate(), Some(96000.0));
+    file.metadata = None;
+    assert_eq!(file.training_rate(), None);
+    let mut model = NamModel::from_nam_file(&file).unwrap();
+    assert_eq!([-0.5,0.0,0.25,0.5,1.0].map(|x| model.process(x)), [0.5,0.5,1.625,2.75,5.0]);
+    model.reset();
+    assert_eq!(model.process_wet(0.0), 0.0);
+    assert_eq!(model.process_wet(0.5), 2.25);
+    file.config["condition_dsp"] = serde_json::json!({});
+    assert!(matches!(NamModel::from_nam_file(&file), Err(NamError::Unsupported("condition_dsp"))));
+}
+
+#[test]
+fn silent_history_survives_reset() {
+    // Core 5656639: first layer outputs ReLU(x+0.25); the second
+    // adds the preceding residual. Without priming, sample 0 is 0.25.
+    let file = load_from_json(r#"{
+        "version":"0.7.0","architecture":"WaveNet","sample_rate":48000,
+        "config":{"layers":[{"input_size":1,"condition_size":1,"channels":1,
+            "head_size":1,"head_bias":true,"kernel_size":2,"dilations":[1,1],
+            "activation":"ReLU","gated":false}],"head":null,"head_scale":1},
+        "weights":[1, 0,1,0.25,0,1,0, 1,0,0,0,0,0, 1,0,1]
+    }"#).unwrap();
+    let mut model = NamModel::from_nam_file(&file).unwrap();
+    for _ in 0..2 {
+        assert_eq!([0.,0.5,0.,1.].map(|x| model.process(x)), [0.5,1.,1.5,1.5]);
+        model.reset();
+    }
+}
+
+#[test]
+fn lstm_restores_its_settled_state_on_reset() {
+    // All gates are 0.5. At rest the cell tends to tanh(0.5).
+    let file = load_from_json(r#"{
+        "version":"0.7.0","architecture":"LSTM","sample_rate":48000,
+        "config":{"input_size":1,"hidden_size":1,"num_layers":1},
+        "weights":[0,0,0,0,1,0,0,0, 0,0,0.5,0, 0,0, 1,0]
+    }"#).unwrap();
+    let mut net = NamModel::from_nam_file(&file).unwrap();
+    let rest = 0.5 * 0.5_f32.tanh().tanh();
+    for _ in 0..2 {
+        assert!((net.process(0.0) - rest).abs() < 1e-6);
+        net.process(1.0);
+        net.reset();
     }
 }

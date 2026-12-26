@@ -63,7 +63,9 @@ prompt.
 
 ## Supported architectures
 
-- **WaveNet** — Standard, Lite, Nano. Gating modes None / Gated /
+- **WaveNet** — Standard (including two stacks), Lite and Nano.
+  The second stack receives the previous head before projection.
+  Gating modes None / Gated /
   Blended (Sigmoid or other secondary activation). head1x1, layer1x1.
   Softsign added on top of Tanh / ReLU / Sigmoid / Hardtanh.
 - **LSTM** — any number of layers, any hidden size.
@@ -74,6 +76,7 @@ prompt.
 - **FiLM** modulation (`conv_pre_film`, `input_mixin_post_film`, etc.) —
   no community models use it.
 - **Grouped / depthwise convolutions** (`groups_input != 1`).
+- **Condition DSP** (`condition_dsp`) — a second network for the conditioning signal.
 - **Post-stack head** (multi-conv1d cascade after the layer arrays).
 
 Rejected files stay in the library, marked `(unsupported)` with a
@@ -91,8 +94,9 @@ code non-zero on failure so CI can gate on it.
 
 ## DSP details
 
-- Weight ordering bit-compatible with NAM 0.5.x (see
-  `synth_core::nam` for line-by-line references to the C++ source).
+- The wet path subtracts the model’s settled output on silence.
+- WaveNet and LSTM start with a history of silence. The player reads the
+  final head scale from the capture weights when present.
 - Verified: `wavenet_a1_standard.nam` (13802 params) and
   `lstm_example.nam` (70 params) load + run identity-checks
   successfully.
@@ -100,11 +104,21 @@ code non-zero on failure so CI can gate on it.
   no batched matmuls, no allocations in `process()`.
 - The audio thread uses `try_lock` and defers a model swap if the lock is busy.
 
+If a saved capture cannot load, Warm Tube plays instead. The window
+distinguishes a missing file from an unsupported capture. Saving again
+keeps the path so the project can find the file later. States without a
+`model_path` field still try `~/.superduper-dsp/nam/wavenet_a1_standard.nam`
+on activation. An explicit null selects Warm Tube even during playback.
+Restoring the same loaded file preserves its history if its size and
+modification time are unchanged. Library scans skip warm-up. Choosing a
+capture loads and warms it on the window thread, which can pause the
+window. A non-finite result after warm-up rejects the capture.
+
 ## Sample rate
 
 The network runs at the project's sample rate with no resampling. NAM captures
-are trained at a fixed rate (48 kHz unless the file's `metadata.sample_rate`
-says otherwise): at 44.1 kHz a 48 kHz capture's tone shifts about 8 %, at 96 kHz
+use the top-level `sample_rate`, then `metadata.sample_rate`, then 48 kHz.
+At 44.1 kHz a 48 kHz capture's tone shifts about 8 %, at 96 kHz
 its receptive field halves and the CPU cost doubles. The plugin window shows a
 warning when the two rates differ; run the project at the capture's rate for the
 sound the capture was made with.

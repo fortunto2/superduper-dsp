@@ -36,8 +36,8 @@ Both honest answers are here:
   size and 48 kHz). The first wet frame includes the opening hit.
   A larger window waits for enough input, then starts a new overlap.
   This can leave an audible gap. A seek clears live audio. Bypass records
-  a new take while passing dry audio. A seek keeps a frozen loop only
-  after the full `Length` has been recorded.
+  a new take while passing dry audio. Both keep a frozen loop only
+  after the full `Length`, and at least two windows, has been recorded.
 - **Freeze** — capture stops and the read head circles the last `Length` seconds
   forever. Sing one note, hit Freeze (or a sustain pedal, CC 64), and it becomes
   an infinite pad.

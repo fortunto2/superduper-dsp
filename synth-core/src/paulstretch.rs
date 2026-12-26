@@ -206,8 +206,19 @@ impl PaulStretch {
         }
     }
 
-    pub fn is_frozen(&self) -> bool {
-        self.frozen
+    /// The stretch of ring that Freeze loops: `Length`, and at least two windows,
+    /// so a frame always has neighbours.
+    fn freeze_region(&self, p: &StretchParams) -> usize {
+        let n_window = WINDOW_SIZES[p.window.min(WINDOW_SIZES.len() - 1)];
+        ((p.length_s.clamp(0.05, BUFFER_SECONDS) * self.sr) as usize)
+            .max(n_window * 2)
+            .min(self.cap)
+    }
+
+    /// Freeze is on and its whole region has been recorded. This one rule decides
+    /// what loops, and what a seek or a bypass must keep.
+    pub fn holds_loop(&self, p: &StretchParams) -> bool {
+        p.freeze && self.primed_samples >= self.freeze_region(p)
     }
 
     pub fn reset(&mut self) {
@@ -443,7 +454,7 @@ impl PaulStretch {
         let n_frames = read_l.len().min(write_l.len());
         // Start a new live take on bypass. Never replay pre-bypass
         // overlap or stop recording while dry. Frozen material stays put.
-        if p.bypassed && !self.bypassed && !p.freeze {
+        if p.bypassed && !self.bypassed && !self.holds_loop(p) {
             self.reset();
         }
         self.bypassed = p.bypassed;
@@ -455,13 +466,9 @@ impl PaulStretch {
         // the "Freeze Pad" preset has an empty ring, and gating the capture also
         // gates the priming counter, so Freeze used to lock the plugin onto
         // silence permanently. It is therefore a no-op — capture continues, the
-        // plugin runs live — until the region it is asked to loop (`Length`, and
-        // at least two windows so a frame always has neighbours) is actually in
+        // plugin runs live — until the region it is asked to loop is actually in
         // the ring.
-        let region = ((p.length_s.clamp(0.05, BUFFER_SECONDS) * self.sr) as usize)
-            .max(n_window * 2)
-            .min(self.cap);
-        let freeze = p.freeze && self.primed_samples >= region;
+        let freeze = self.holds_loop(p);
         self.frozen = freeze;
 
         // Freeze edge: remember where the recording stopped and start the loop

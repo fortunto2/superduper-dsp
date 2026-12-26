@@ -391,6 +391,34 @@ fn bypass_captures_the_new_take() {
     assert!(rms(&back[..4096])>0.001);
 }
 
+/// Freeze asked for more than was recorded is still a live take, so bypass drops it.
+/// A take that covers `Length` is a loop, and bypass keeps it.
+#[test]
+fn bypass_drops_an_unfinished_freeze_and_keeps_a_finished_one() {
+    for (length_s, finished) in [(6., false), (0.5, true)] {
+        let mut fx = PaulStretch::new(SR);
+        let on = StretchParams { window: 0, mix: 1., freeze: true, length_s, ..Default::default() };
+        let live = StretchParams { freeze: false, ..on };
+        let z = vec![0.; SR as usize * 7];
+        run(&mut fx, &sine(330., SR as usize * 2, 0.25), &live);
+        run(&mut fx, &z[..512], &on);
+        assert_eq!(fx.holds_loop(&on), finished);
+        run(&mut fx, &z, &StretchParams { bypassed: true, ..on });
+        let (back, _) = run(&mut fx, &z[..SR as usize], &on);
+        assert_eq!(rms(&back) > 0.001, finished, "Length {length_s}: {}", rms(&back));
+    }
+}
+
+/// Freeze switched on while the host is not processing, then a seek.
+#[test]
+fn a_finished_take_counts_as_a_loop_before_the_next_block() {
+    let mut fx = PaulStretch::new(SR);
+    let live = StretchParams { window: 0, length_s: 1., ..Default::default() };
+    run(&mut fx, &sine(330., SR as usize * 2, 0.25), &live);
+    assert!(!fx.holds_loop(&live));
+    assert!(fx.holds_loop(&StretchParams { freeze: true, ..live }));
+}
+
 #[test]
 fn nonfinite_samples_are_silent_in_dry_and_capture() {
     for bypassed in [false,true] {

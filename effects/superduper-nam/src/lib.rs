@@ -178,6 +178,8 @@ pub struct SharedParamsInner {
     /// project and reloaded by `activate`, so a reopened project, a sample-rate change
     /// or an offline render keeps the model instead of reverting to the default.
     pub current_model_path: parking_lot::Mutex<Option<std::path::PathBuf>>,
+    /// No choice yet: `activate` may still take the library default. False once a model
+    /// was queued, a state named one, or `activate` settled on the built-in preamp.
     use_library: std::sync::atomic::AtomicBool,
     loaded_stamp: parking_lot::Mutex<Option<(u64, std::time::SystemTime)>>,
     /// Rate the current model was trained at, and the host's, for the mismatch warning.
@@ -202,6 +204,12 @@ enum ModelChoice {
     Legacy,
 }
 
+impl ModelChoice {
+    fn is_legacy(&self) -> bool {
+        matches!(self, Self::Legacy)
+    }
+}
+
 fn library_default() -> Option<std::path::PathBuf> {
     if std::env::var_os("SUPERDUPER_NAM_FACTORY").is_some() {
         return None;
@@ -215,7 +223,7 @@ fn library_default() -> Option<std::path::PathBuf> {
 struct NamState {
     #[serde(flatten)]
     base: superduper_dsp_sdk::clap_helpers::SimpleState,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "ModelChoice::is_legacy")]
     model_path: ModelChoice,
 }
 
@@ -229,6 +237,7 @@ impl SharedParamsInner {
     /// Hand a freshly parsed model to the audio thread (main/GUI thread only). The model
     /// the previous swap retired is freed here, off the audio thread.
     pub fn queue_model(&self, net: NamModel, name: String, path: Option<std::path::PathBuf>, rate: f32) {
+        self.use_library.store(false, Ordering::Relaxed);
         *self.loaded_stamp.lock() = path.as_deref().and_then(stamp);
         self.model_sr.store(rate, Ordering::Relaxed);
         drop(self.retired_net.lock().take());
@@ -278,6 +287,7 @@ impl SharedParamsInner {
             }
             slog!("activate: failed to load {:?}", lib);
         }
+        self.use_library.store(false, Ordering::Relaxed);
         *self.current_model_name.lock() = BUILTIN_NAME.into();
         // The built-in preamp was hand-tuned at 48 kHz.
         self.model_sr.store(DEFAULT_MODEL_RATE, Ordering::Relaxed);
@@ -292,7 +302,11 @@ impl SharedParamsInner {
                 self.active_preset.load(Ordering::Relaxed),
                 &self.scope.key_track.lock(),
             ),
-            model_path: ModelChoice::Saved(self.current_model_path.lock().clone()),
+            // Saved before `activate` chose: leave the choice to the next one.
+            model_path: match self.current_model_path.lock().clone() {
+                None if self.use_library.load(Ordering::Relaxed) => ModelChoice::Legacy,
+                path => ModelChoice::Saved(path),
+            },
         };
         serde_json::to_string(&state).unwrap_or_default()
     }
@@ -305,7 +319,7 @@ impl SharedParamsInner {
         self.bypass.store(state.base.bypass, Ordering::Relaxed);
         self.active_preset.store(state.base.active_preset, Ordering::Relaxed);
         *self.scope.key_track.lock() = state.base.key_track;
-        self.use_library.store(matches!(state.model_path, ModelChoice::Legacy), Ordering::Relaxed);
+        self.use_library.store(state.model_path.is_legacy(), Ordering::Relaxed);
         let path = match state.model_path {
             ModelChoice::Saved(path) => path,
             // Activation chooses the library for an old project. Replace a live
@@ -1021,6 +1035,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A project saved with the built-in preamp chosen.
+    fn builtin_state() -> String {
+        let s = PluginShared::new();
+        s.queue_model(make_default_net(), BUILTIN_NAME.into(), None, DEFAULT_MODEL_RATE);
+        s.save_state_json()
+    }
+
     #[test]
     fn legacy_state_uses_the_library_but_explicit_builtin_does_not() {
         // Use a private home without changing the environment of other tests.
@@ -1039,16 +1060,22 @@ mod tests {
             assert!(absent && present);
             return;
         }
-        let s = PluginShared::new();
-        let builtin = s.save_state_json();
+        let builtin = builtin_state();
         let mut old: serde_json::Value = serde_json::from_str(&builtin).unwrap();
-        old.as_object_mut().unwrap().remove("model_path");
-        s.load_state_json(&old.to_string()).unwrap();
+        old.as_object_mut().unwrap().remove("model_path").unwrap();
+        // Saved again before activation, the open choice stays open.
+        let unopened = PluginShared::new();
+        unopened.load_state_json(&old.to_string()).unwrap();
+        let resaved = unopened.save_state_json();
+        assert!(!resaved.contains("model_path"), "{resaved}");
+        let s = PluginShared::new();
+        s.load_state_json(&resaved).unwrap();
         let present = superduper_synth_core::home_dir()
             .join(".superduper-dsp/nam/wavenet_a1_standard.nam").exists();
         let tube = make_default_net().param_count();
         let mut live = s.startup_model();
         assert_eq!(live.param_count(), if present { 2 } else { tube });
+        assert!(s.save_state_json().contains("model_path"), "activation settles the choice");
         s.load_state_json(&builtin).unwrap();
         swap_pending_model(&s, &mut live, &mut None);
         assert_eq!(live.param_count(), tube);
@@ -1081,7 +1108,7 @@ mod tests {
         let s = PluginShared::new();
         let (mut live,name,rate) = try_load_nam(&p).unwrap();
         s.queue_model(try_load_nam(&p).unwrap().0,name,Some(p),rate);
-        let builtin = PluginShared::new().save_state_json();
+        let builtin = builtin_state();
         let json: serde_json::Value = serde_json::from_str(&builtin).unwrap();
         assert_eq!(json.get("model_path"), Some(&serde_json::Value::Null));
         s.load_state_json(&builtin).unwrap();

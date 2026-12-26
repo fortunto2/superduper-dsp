@@ -19,8 +19,8 @@ differently than before.
   window (171 ms at 48 kHz by default). Increasing Window can still leave a
   gap as the new frame fades in. **Changes the sound of existing mixes**
 - Stretch records a new live take during bypass and clears live audio on
-  seek. Freeze keeps the loop only after the full Length has been
-  recorded. Non-finite input becomes silence.
+  seek. Freeze keeps the loop only after the full Length, and at least two
+  windows, has been recorded. Non-finite input becomes silence.
   **Changes the sound of existing mixes**
 - NAM adds the first stack's output before the next projection and reads the
   final scale from the capture. Three Fender captures gained 3.60–4.73 LU
@@ -29,7 +29,8 @@ differently than before.
   **Changes the sound of existing mixes**
 - NAM recalls Warm Tube for missing or unsupported captures, including
   models requiring external conditioning. It keeps failed paths for retry.
-  A missing model_path field still allows the library default on activation.
+  A missing model_path field still allows the library default on activation,
+  also after the project is saved again before the plugin starts.
   An explicit null selects Warm Tube even during playback. A capture with
   non-finite output after warm-up is refused. Restoring the same
   loaded capture with unchanged size and modification time preserves its

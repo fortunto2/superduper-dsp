@@ -278,7 +278,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             shared.analyse_req.fetch_add(1, Ordering::Release);
         }
         self.player.block(&mut events.output, pos, frames, self.sample_rate, p(P_PLAY) >= 0.5 && !bypassed);
-        superduper_dsp_sdk::gestures::emit_after_notes(&shared.dirty_params, &shared.params, events.output, frames);
+        superduper_dsp_sdk::gestures::emit_after_notes(&shared.dirty_params, events.output, frames);
         status
     }
 

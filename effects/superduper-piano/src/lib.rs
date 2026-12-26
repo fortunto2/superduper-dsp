@@ -465,8 +465,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // Before this block's Instrument: sdsp-chain names a pack one block early, and a
         // loader quick enough must not bring it into the block that names it.
         self.swap_in_pending();
-        superduper_dsp_sdk::clap_helpers::apply_param_events(&shared.params, events.input);
-        superduper_dsp_sdk::clap_helpers::emit_param_edits(&shared.dirty_params, &shared.params, events.output);
+        superduper_dsp_sdk::gestures::apply_host_values(&shared.dirty_params, &shared.params, events.input);
+        superduper_dsp_sdk::clap_helpers::emit_param_edits(&shared.dirty_params, events.output);
 
         let p = |i: usize| shared.params[i].load(Ordering::Relaxed);
         self.engine.controls = Controls {

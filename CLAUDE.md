@@ -544,8 +544,13 @@ in their display name. Released for macOS arm64 + Windows x64 via CI.
   `const PRESET_COUNT` + a `const _: () = assert!(...)` sync guard.
 - **Automation write** — keep one `dirty_params: superduper_dsp_sdk::gestures::Edits`
   per instance. Window and bus writers queue the actual value. Audio calls
-  `emit_param_edits(&shared.dirty_params, events.output)` once per block
-  (already inside `effect::begin_events`). A refused event stays at the front.
+  `gestures::apply_host_values(&shared.dirty_params, &shared.params, events.input)`, then
+  `emit_param_edits(&shared.dirty_params, events.output)`, once per block and in that order
+  (both already inside `effect::begin_events`; `rt_safety.rs` checks it). A refused event stays queued.
+  The host gets Begin first, the value 50 ms and two calls later, End 200 ms after the last value
+  (`gestures.rs`, `Timing`). Sent in one block, REAPER 7.80 in Touch lost 25 to 55 % of single edits:
+  it still sent the lane's old value and then recorded that one. Until our value is sent, host
+  values for the same control are ignored. A new instrument adds `sdsp_test_kit::check_hand_wins!`.
   Custom loaders validate first, then store within `dirty_params.restore(|| ...)` before rescan.
 - **CLAP state extension** — params + bypass round-trip through
   `Save FX chain preset…` and project save. Wave/Kubyz additionally
@@ -1170,7 +1175,7 @@ the release workflow read the same row.
   `write_info`/`write_display`/`parse_text` plug directly into the CLAP
   param extension trait.
 - `apply_param_events(params, events)` — reads `ParamValueEvent`s and stores
-  into atomics. Critical: `pv.param_id()` returns `Option<ClapId>`, NOT
+  into atomics. For `flush`; `process()` takes `gestures::apply_host_values`. Critical: `pv.param_id()` returns `Option<ClapId>`, NOT
   `ClapId` — destructure or you silently lose all events.
 - `split_io(ChannelPair)` — unifies InputOutput / InPlace / OutputOnly /
   InputOnly into `(read_slice, write_slice)`.
@@ -1309,8 +1314,7 @@ the release workflow read the same row.
     knob moves just writing into `AtomicF32::store` don't reach the host
     — REAPER won't record into its FX envelope without explicit events
     coming back out of `process()`. Use `Edits::set` in the window, then
-    `emit_param_edits(&shared.dirty_params, events.output)` in
-    `process()`. It withholds a value outside its range: a host clamps it,
+    `apply_host_values` and `emit_param_edits` in `process()` (Automation write above). It withholds a value outside its range: a host clamps it,
     and the clamped one played back is another setting.
 
 21b. **MIDI CC handlers must never enqueue edits.** Otherwise the

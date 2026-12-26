@@ -143,6 +143,19 @@ fn edits_leave_through_one_door_and_restore_cancels_them() {
                     offenders.push(format!("{crate_name}/src/lib.rs:{line} sends its own {own}..): use emit_param_edits"));
                 }
             }
+            // And one door in: a plain store takes the lane's old value over an edit the host has
+            // not heard yet. After it, since sending an edit lets the host's values in again.
+            for own in ["apply_param_events(", ".value() as f32, "] {
+                if code.contains(own) {
+                    offenders.push(format!("{crate_name}/src/lib.rs:{line} stores host values with {own}..): use apply_host_values"));
+                }
+            }
+            // For the whole block at once, or for each event at its sample.
+            let taken = code.rfind("apply_host_values(").or_else(|| code.rfind("events.input.batch()"));
+            let sent = ["emit_param_edits(", "emit_after_notes("].iter().filter_map(|t| code.find(t)).min();
+            if taken.zip(sent).is_some_and(|(t, s)| s < t) {
+                offenders.push(format!("{crate_name}/src/lib.rs:{line} sends edits before it takes the host's values"));
+            }
             if calls.iter().any(|c| code.contains(c)) { scanned += 1; }
             if code.contains("dirty_params.") {
                 offenders.push(format!("{crate_name}/src/lib.rs:{line} accesses the edit queue directly in process"));

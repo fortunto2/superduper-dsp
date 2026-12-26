@@ -560,15 +560,15 @@ mod tests {
     fn click_overrides_motion_even_after_cancel() {
         for cancelled in [false, true] {
             let s = crate::PluginShared::new();
-            s.dirty_params.set_lead(std::time::Duration::ZERO);
+            s.dirty_params.send_at_once();
             s.dirty_params.begin(P_F1);
             if cancelled { s.dirty_params.restore(|| Ok::<_, ()>(())).unwrap(); }
             crate::write_param(&s, P_F1, 650.);
             s.dirty_params.drag_to(&s.params, P_F1, 530.);
             assert_eq!(s.params[P_F1].load(std::sync::atomic::Ordering::Relaxed), 650.);
             let mut out = clack_plugin::events::io::EventBuffer::new();
-            superduper_dsp_sdk::gestures::emit_param_edits(&s.dirty_params, &s.params, &mut out.as_output());
-            assert_eq!(out.iter().count(), if cancelled { 3 } else { 5 });
+            superduper_dsp_sdk::gestures::emit_param_edits(&s.dirty_params, &mut out.as_output());
+            assert_eq!(out.iter().count(), 3, "one gesture: begin, 650, end");
         }
     }
 
@@ -591,7 +591,7 @@ mod tests {
         });
         assert!(st.drag.is_none());
         let mut out = clack_plugin::events::io::EventBuffer::new();
-        superduper_dsp_sdk::gestures::emit_param_edits(&s.dirty_params, &s.params, &mut out.as_output());
+        superduper_dsp_sdk::gestures::emit_param_edits(&s.dirty_params, &mut out.as_output());
         assert_eq!(out.iter().nth(1).unwrap().as_event::<ParamGestureEndEvent>().unwrap()
             .param_id().unwrap().get() as usize, P_F1 + 2);
     }

@@ -158,3 +158,5 @@ fn process_does_not_allocate() {
     let _ = render_note(60, 0.8, 0.3, 0.8, true);
     sdsp_test_kit::alloc::assert_rt_clean("superduper-piano", 75);
 }
+
+sdsp_test_kit::check_hand_wins!(superduper_piano, SuperDuperPiano, P_OUTPUT);

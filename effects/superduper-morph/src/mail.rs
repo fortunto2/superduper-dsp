@@ -131,7 +131,7 @@ mod tests {
         for cancelled in [false, true] {
             for (id, expected) in [(P_MORPH, 0.5), (P_SOURCE, 2.0)] {
                 let s = crate::PluginShared::new();
-                s.dirty_params.set_lead(std::time::Duration::ZERO);
+                s.dirty_params.send_at_once();
                 s.dirty_params.begin(id);
                 s.dirty_params.drag_to(&s.params, id, 0.);
                 if cancelled {
@@ -143,12 +143,10 @@ mod tests {
                 s.dirty_params.drag_to(&s.params, id, 0.);
                 assert_eq!(s.params[id].load(std::sync::atomic::Ordering::Relaxed), expected);
                 let mut out = clack_plugin::events::io::EventBuffer::new();
-                superduper_dsp_sdk::gestures::emit_param_edits(&s.dirty_params, &s.params, &mut out.as_output());
+                superduper_dsp_sdk::gestures::emit_param_edits(&s.dirty_params, &mut out.as_output());
                 let values: Vec<_> = out.iter().filter_map(|e| e.as_event::<clack_common::events::event_types::ParamValueEvent>())
                     .filter(|e| e.param_id().unwrap().get() as usize == id).map(|e| e.value()).collect();
-                let mut want = if cancelled { vec![] } else { vec![0.] };
-                want.push(expected as f64);
-                assert_eq!(values, want);
+                assert_eq!(values, [expected as f64], "the unsent value of the drag is gone");
             }
         }
     }

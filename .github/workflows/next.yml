@@ -224,7 +224,6 @@ jobs:
           $combined = $plugins | ForEach-Object { "dist/$($_.name).clap" }
           $combined += 'scripts/get-piano-pack.ps1'
           Compress-Archive -Path $combined -DestinationPath "dist/superduper-dsp-$env:V-windows-x64.zip" -Force
-          Get-FileHash -Algorithm SHA256 dist/*.zip | Format-Table -AutoSize | Out-File -FilePath dist/SHA256SUMS-windows.txt -Encoding ascii
           Get-ChildItem dist/
 
       - name: Build VST3 wrappers
@@ -272,8 +271,15 @@ jobs:
           & iscc "/DMyAppVersion=$env:V" installer\windows\superduper.iss
           # Stable name for releases/latest/download (the site's Windows button).
           Copy-Item "dist/SuperDuperDSP-$env:V-windows-x64-Setup.exe" "dist/SuperDuperDSP-windows-x64-Setup.exe"
-          Get-ChildItem dist/*.exe | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Add-Content dist/SHA256SUMS-windows.txt
           Get-ChildItem dist/*.exe
+
+      - name: Checksums (every zip and both installers)
+        shell: bash
+        run: |
+          # PowerShell's table cut the file names. The star marks binary mode, only on Windows.
+          cd dist
+          sha256sum *.zip *.exe | sed 's/ \*/  /' > SHA256SUMS-windows.txt
+          sha256sum -c SHA256SUMS-windows.txt
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

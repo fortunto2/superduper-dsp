@@ -524,7 +524,7 @@ fn automatic_pack_and_sfz_path_emit_once_without_latching() {
     s.pads.key_tick.store(1, Ordering::Relaxed);
     let values = || {
         let mut out = clack_plugin::events::io::EventBuffer::new();
-        superduper_dsp_sdk::gestures::emit_param_edits(&s.dirty_params, &s.params, &mut out.as_output());
+        superduper_dsp_sdk::gestures::emit_param_edits(&s.dirty_params, &mut out.as_output());
         let mut sent = std::collections::BTreeMap::new();
         for event in out.iter() {
             let v = event.as_event::<ParamValueEvent>().expect("automatic values only");

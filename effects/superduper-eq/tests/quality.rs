@@ -90,3 +90,5 @@ fn process_does_not_allocate() {
     });
     sdsp_test_kit::alloc::assert_rt_clean("superduper-eq (dynamic)", frames / 512);
 }
+
+sdsp_test_kit::check_hand_wins!(superduper_eq, SuperDuperEq, P_OUTPUT);

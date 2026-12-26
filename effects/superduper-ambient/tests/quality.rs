@@ -95,3 +95,5 @@ fn output_change_glides_alike_on_both_channels() {
     // channel set leaves only voice-level residue (measured 5e-4).
     assert!(worst < 0.01, "L and R diverge by {worst} across the Output glide");
 }
+
+sdsp_test_kit::check_hand_wins!(superduper_ambient, SuperDuperAmbient, P_OUTPUT);

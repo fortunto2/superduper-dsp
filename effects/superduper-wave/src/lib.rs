@@ -705,12 +705,7 @@ impl<'a> PluginAudioProcessor<'a> {
     fn apply_core_event(&mut self, core: &CoreEventSpace<'_>) {
         match core {
             CoreEventSpace::ParamValue(pv) => {
-                if let Some(id) = pv.param_id() {
-                    let idx = id.get() as usize;
-                    if let Some(atom) = self.shared.params.get(idx) {
-                        atom.store(pv.value() as f32, Ordering::Relaxed);
-                    }
-                }
+                superduper_dsp_sdk::gestures::apply_host_value(&self.shared.dirty_params, &self.shared.params, pv);
             }
             _ => self.handle_note_event(core),
         }
@@ -1030,9 +1025,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // otherwise generate ≈10⁻³⁸ floats that murder CPU and cause
         // periodic ticks at the buffer rate. RAII restores host CSR.
         let _denormals = superduper_dsp_sdk::denormals::Guard::new();
-        // Flush GUI-driven param changes back to the host so REAPER can
-        // record the move into the automation lane.
-        superduper_dsp_sdk::clap_helpers::emit_param_edits(&self.shared.dirty_params, &self.shared.params, events.output);
         self.maybe_swap_wavetable();
         // Preset selector: if the host or producer-pal/MCP moved the Preset
         // param, wake the main thread to recall it — apply_preset allocates
@@ -1139,6 +1131,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             .active_voices
             .store(self.count_active(), Ordering::Relaxed);
 
+        // The window's edits, after the host's values: see `apply_host_value`.
+        superduper_dsp_sdk::clap_helpers::emit_param_edits(&self.shared.dirty_params, events.output);
         Ok(ProcessStatus::Continue)
     }
 

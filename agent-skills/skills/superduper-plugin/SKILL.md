@@ -192,9 +192,10 @@ impl PluginMainThreadParams for PluginMainThread<'_> {
 
 // process() — pull from ParamValueEvent into atomics, tell the host what the
 // user moved (gesture Begin, Value, End) so REAPER records it into automation
-// lanes, run DSP. Effects get both from `effect::begin_events`.
+// lanes, run DSP. In this order: the host's old value must not land on an edit
+// it has not heard yet. Effects get both from `effect::begin_events`.
 fn process(/* … */) {
-    apply_param_events(&shared.params, events.input);
+    apply_host_values(&shared.dirty_params, &shared.params, events.input);
     emit_param_edits(&shared.dirty_params, events.output);
     // … run DSP, push to scope ring buffer …
 }

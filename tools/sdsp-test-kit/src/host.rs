@@ -465,8 +465,24 @@ pub fn render_session<P: PluginUnderTest>(
 #[macro_export]
 macro_rules! check_note_priority {
     ($lib:ident, $ty:ident, $param:ident, |$s:ident| $init:block) => {
+        $crate::check_edits_in_process!(four_slots_leave_room_for_note_off_before_two_edits, four_slots, $lib, $ty, $param, |$s| $init);
+    };
+}
+
+/// The editor's value against the lane's old one that a host still sends: `hand_wins`.
+#[macro_export]
+macro_rules! check_hand_wins {
+    ($lib:ident, $ty:ident, $param:ident) => {
+        $crate::check_edits_in_process!(an_edit_wins_over_the_value_the_host_still_sends, hand_wins, $lib, $ty, $param, |_s| {});
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! check_edits_in_process {
+    ($test:ident, $drive:ident, $lib:ident, $ty:ident, $param:ident, |$s:ident| $init:block) => {
         #[test]
-        fn four_slots_leave_room_for_note_off_before_two_edits() {
+        fn $test() {
             use clack_plugin::prelude::{DefaultPluginFactory, HostMainThreadHandle, HostSharedHandle, Plugin, PluginDescriptor, PluginError};
             use $lib::{PluginShared, PluginMainThread, PluginAudioProcessor, SharedParams, $ty as Instrument, $param};
             thread_local! {
@@ -482,6 +498,8 @@ macro_rules! check_note_priority {
                 fn get_descriptor() -> PluginDescriptor { Instrument::get_descriptor() }
                 fn new_shared(_: HostSharedHandle<'_>) -> Result<PluginShared, PluginError> {
                     let s = PluginShared::new();
+                    let $s = &s.inner;
+                    $init
                     CONTROLS.with(|v| v.replace(Some(s.inner.clone())));
                     Ok(s)
                 }
@@ -489,15 +507,11 @@ macro_rules! check_note_priority {
                     Instrument::new_main_thread(host, s)
                 }
             }
-            $crate::host::four_slots::<Probe>(<Target as $crate::PluginUnderTest>::ID, |move_knob| {
+            $crate::host::$drive::<Probe>(<Target as $crate::PluginUnderTest>::ID, $param, |editor| {
                 CONTROLS.with(|v| {
                     let controls = v.borrow();
-                    let $s = controls.as_ref().unwrap();
-                    if move_knob {
-                        $s.dirty_params.set_lead(std::time::Duration::ZERO);
-                        $s.dirty_params.set(&$s.params, $param, 0.5);
-                        $s.dirty_params.set(&$s.params, $param, 0.25);
-                    } else $init
+                    let s = controls.as_ref().unwrap();
+                    editor(&s.dirty_params, &s.params);
                 });
             });
             CONTROLS.with(|v| v.take());
@@ -505,10 +519,74 @@ macro_rules! check_note_priority {
     };
 }
 
+/// What an editor does with the queue and the parameters, run on the instance under test.
 #[doc(hidden)]
-pub fn four_slots<Probe: clack_plugin::prelude::DefaultPluginFactory + 'static>(
-    id: &'static std::ffi::CStr, edit: impl Fn(bool),
-) {
+pub type Editor<'a> = &'a dyn Fn(&superduper_dsp_sdk::gestures::Edits, &[atomic_float::AtomicF32]);
+
+/// The timing is the real one, and every block brings the lane's old value again.
+#[doc(hidden)]
+pub fn hand_wins<Probe: clack_plugin::prelude::DefaultPluginFactory + 'static>(id: &'static std::ffi::CStr, param: usize, with: impl Fn(Editor)) {
+    use clack_common::{events::Pckn, utils::{ClapId, Cookie}};
+    use clack_host::events::event_types::ParamValueEvent;
+    use clack_plugin::events::event_types::{ParamGestureBeginEvent, ParamGestureEndEvent};
+    use std::{cell::Cell, sync::atomic::Ordering, time::{Duration, Instant}};
+    const LANE: f32 = 1.;
+    const HAND: f32 = 2.;
+    let entry = PluginEntry::load_from_clack::<SinglePluginEntry<Probe>>(c"/in/process/hand-wins").unwrap();
+    let info = HostInfo::new("t", "t", "t", "0").unwrap();
+    let mut plugin = PluginInstance::<KitHost>::new(|_| KitHostShared, |_| (), &entry, id, &info).unwrap();
+    let stopped = plugin.activate(|_, _| (), PluginAudioConfiguration {
+        sample_rate: 48000., min_frames_count: 64, max_frames_count: 64,
+    }).unwrap();
+    let mut proc = stopped.start_processing().unwrap();
+    let (mut ins, mut outs) = (AudioPorts::with_capacity(2, 1), AudioPorts::with_capacity(2, 1));
+    // What the host hears in one block of 64 frames, and what the control stands at after it.
+    let mut block = || {
+        let mut ev = EventBuffer::new();
+        ev.push(&ParamValueEvent::new(0, ClapId::new(param as u32), Pckn::match_all(), LANE as f64, Cookie::empty()));
+        let (mut samples, mut chans) = ([[0f32; 64]; 2], [[0f32; 64]; 2]);
+        let input = ins.with_input_buffers([AudioPortBuffer {
+            latency: 0, channels: AudioPortBufferType::f32_input_only(samples.iter_mut().map(|x| InputChannel::variable(&mut x[..]))),
+        }]);
+        let mut output = outs.with_output_buffers([AudioPortBuffer {
+            latency: 0, channels: AudioPortBufferType::f32_output_only(chans.iter_mut().map(|x| &mut x[..])),
+        }]);
+        let mut out = EventBuffer::new();
+        proc.process(&input, &mut output, &ev.as_input(), &mut out.as_output(), None, None).unwrap();
+        let heard: Vec<_> = out.iter().filter_map(|e| {
+            if e.as_event::<ParamGestureBeginEvent>().is_some() { return Some("begin".to_string()); }
+            if e.as_event::<ParamGestureEndEvent>().is_some() { return Some("end".to_string()); }
+            e.as_event::<ParamValueEvent>().map(|v| v.value().to_string())
+        }).collect();
+        let at = Cell::new(0.);
+        with(&|_, params| at.set(params[param].load(Ordering::Relaxed)));
+        (heard, at.get())
+    };
+    assert_eq!(block(), (vec![], LANE), "without an edit the host is heard");
+    let pressed = Instant::now();
+    with(&|edits, params| edits.set(params, param, HAND));
+    assert_eq!(block(), (vec!["begin".to_string()], HAND), "the hand first");
+    let mut calls = 0;
+    loop {
+        // An agent or a wheel goes on: the same gesture, and nothing piles up behind it.
+        with(&|edits, params| edits.set(params, param, HAND));
+        let (heard, at) = block();
+        assert_eq!(at, HAND, "call {calls} played the lane's old value");
+        calls += 1;
+        if !heard.is_empty() { assert_eq!(heard, [HAND.to_string()]); break; }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(calls >= 2 && pressed.elapsed() >= Duration::from_millis(50), "the value left after {calls} calls");
+    assert_eq!(block(), (vec![], LANE), "the host has our value: its word counts again");
+    let moved = Instant::now();
+    while block().0.is_empty() { std::thread::sleep(Duration::from_millis(5)); }
+    assert!(moved.elapsed() >= Duration::from_millis(150), "the hand left at once");
+    assert!(block().0.is_empty());
+    plugin.deactivate(proc.stop_processing());
+}
+
+#[doc(hidden)]
+pub fn four_slots<Probe: clack_plugin::prelude::DefaultPluginFactory + 'static>(id: &'static std::ffi::CStr, param: usize, with: impl Fn(Editor)) {
     use clack_common::events::Pckn;
     use clack_host::events::event_types::{NoteOnEvent, NoteOffEvent, ParamValueEvent};
     use clack_host::events::io::{OutputEventBuffer, TryPushError};
@@ -523,7 +601,6 @@ pub fn four_slots<Probe: clack_plugin::prelude::DefaultPluginFactory + 'static>(
     let entry = PluginEntry::load_from_clack::<SinglePluginEntry<Probe>>(c"/in/process/note-priority").unwrap();
     let info = HostInfo::new("t", "t", "t", "0").unwrap();
     let mut plugin = PluginInstance::<KitHost>::new(|_| KitHostShared, |_| (), &entry, id, &info).unwrap();
-    edit(false);
     let stopped = plugin.activate(|_, _| (), PluginAudioConfiguration {
         sample_rate: 48000., min_frames_count: 64, max_frames_count: 64,
     }).unwrap();
@@ -535,7 +612,13 @@ pub fn four_slots<Probe: clack_plugin::prelude::DefaultPluginFactory + 'static>(
         let mut ev = EventBuffer::new();
         if block == 0 { ev.push(&NoteOnEvent::new(0, key, 1.)); }
         if block == 1 {
-            edit(true);
+            with(&|edits, params| {
+                edits.send_at_once();
+                edits.begin(param);
+                edits.drag_to(params, param, 0.5);
+                edits.drag_to(params, param, 0.25);
+                edits.end(param);
+            });
             ev.push(&NoteOffEvent::new(17, key, 0.));
         }
         let mut samples = [[0f32; 64]; 2];
@@ -555,10 +638,9 @@ pub fn four_slots<Probe: clack_plugin::prelude::DefaultPluginFactory + 'static>(
             assert_eq!(events.len(), 4);
             assert_eq!(events[0].as_event::<NoteOffEvent>().expect("note-off first").header().time(), 17);
         }
-        let values: Vec<_> = events.iter().filter_map(|e| e.as_event::<ParamValueEvent>()).collect();
-        assert_eq!(values.len(), 1);
-        assert_eq!(values[0].header().time(), 63);
-        assert_eq!(values[0].value(), if block == 1 { 0.5 } else { 0.25 });
+        let values: Vec<_> = events.iter().filter_map(|e| e.as_event::<ParamValueEvent>()).map(|v| (v.header().time(), v.value())).collect();
+        let (left, last): (&[_], _) = if block == 1 { (&[(63, 0.5), (63, 0.25)], 4) } else { (&[], 1) };
+        assert_eq!((&values[..], events.len()), (left, last), "block {block}");
     }
     plugin.deactivate(proc.stop_processing());
 }

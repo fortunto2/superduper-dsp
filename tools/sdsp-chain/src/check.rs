@@ -106,6 +106,33 @@ pub fn band_energy(mono: &[f64], sr: f64) -> Vec<f64> {
     acc.iter().map(|v| 10.0 * (v / top + 1e-12).log10()).collect()
 }
 
+/// Mono band RMS over the whole selection. The two overlapping sine windows
+/// have squared weights summing to one, including at the padded ends.
+fn band_rms_db(x: &[f64], sr: f64) -> Value {
+    let half = N_FFT / 2;
+    let fft = RealFftPlanner::<f64>::new().plan_fft_forward(N_FFT);
+    let mut buf = fft.make_input_vec();
+    let mut spec = fft.make_output_vec();
+    let mut scratch = fft.make_scratch_vec();
+    let win: Vec<_> = (0..N_FFT).map(|i| (std::f64::consts::PI * i as f64 / N_FFT as f64).sin()).collect();
+    let mut power = vec![0.; spec.len()];
+    for centre in (0..x.len() + half).step_by(half) {
+        for (i, sample) in buf.iter_mut().enumerate() {
+            *sample = x.get((centre + i).wrapping_sub(half)).copied().unwrap_or_default() * win[i];
+        }
+        fft.process_with_scratch(&mut buf, &mut spec, &mut scratch).expect("FFT buffer sizes");
+        for (p, bin) in power.iter_mut().zip(&spec) { *p += bin.norm_sqr(); }
+    }
+    let mut levels = Map::new();
+    for (lo, hi, name) in BANDS {
+        let bin = |hz: f64| ((hz * N_FFT as f64 / sr).ceil() as usize).min(power.len());
+        let energy: f64 = (bin(lo)..bin(hi)).map(|k| power[k] * if k == half { 1. } else { 2. }).sum();
+        let mean = energy / (N_FFT as f64 * x.len().max(1) as f64);
+        levels.insert(name.into(), json!((mean > 0.).then(|| 10. * mean.log10())));
+    }
+    Value::Object(levels)
+}
+
 /// Direct-form-I biquad, f64, coefficients (b0,b1,b2,a1,a2) with a0 = 1.
 fn biquad(x: &[f64], c: [f64; 5]) -> Vec<f64> {
     let (mut x1, mut x2, mut y1, mut y2) = (0.0, 0.0, 0.0, 0.0);
@@ -365,7 +392,7 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
 }
 
 pub const USAGE: &str = "Usage: sdsp-chain check <mix.wav> [--ref ref.wav] [--start S --end E] [--ref-start S --ref-end E]\n                          [--bpm B --bars 8,16,32] [--target profile.json|dir ...] [--json]
-  JSON includes peak_db (samples), true_peak_dbtp (oversampled), mono_loss_db by band,
+  JSON includes peak_db, true_peak_dbtp, mono_loss_db and mono band_rms_db (dBFS, null for zero),
   reference.delta_db with --ref and section RMS in bars with --bpm and --bars.
   For mono, lufs_as_stereo is the integrated level when rendered on both channels.";
 
@@ -375,6 +402,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if o.json {
         let (a, tp) = read(mix, o.span.0, o.span.1, true)?;
         let mut p = audio_profile(mix, o.span.0, o.span.1, &a, tp);
+        p["band_rms_db"] = band_rms_db(&mono_of(&a.l, &a.r), a.sr);
         if a.mono {
             p["lufs_as_stereo"] = json!(lufs(&a.l, &a.r, a.sr).0);
         }

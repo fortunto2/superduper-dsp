@@ -5,17 +5,12 @@ description: "Render SuperDuper DSP plugin chains headlessly from the CLI — no
 
 # sdsp-chain — headless renderer for plugin chains
 
-`tools/sdsp-chain` in the superduper-dsp repository (fortunto2/superduper-dsp on GitHub) statically links
-**26 effects + 8 instruments** of the SuperDuper CLAP plugins and renders a whole arrangement
-from one TOML file — including playing the instruments from a notes list. Same
-DSP REAPER would load, in one process: no DAW, no plugin scan, no GUI. This is the
-engine a future GUI app is meant to sit on.
-
-> **Needs** the `sdsp-chain` command-line tool; this plugin does not include it.
-> The release installers for macOS (Apple Silicon),
-> Windows x64 and Linux x64 offer the agent tools. If missing, point to that option.
-> The `cargo run` lines below assume a checkout; with the installed binary, drop `cargo run --release -p sdsp-chain --`
-> and call `sdsp-chain` directly.
+`sdsp-chain` renders a TOML arrangement without a DAW or plugin scan. It links the same DSP
+as the CLAP plugins (26 effects and 8 instruments). The agent plugin needs the separate
+CLI: select agent tools in the Apple Silicon Mac or Windows x64 installer. On Linux x64
+`install.sh` includes them.
+The examples use a checkout of fortunto2/superduper-dsp. With an installed binary,
+replace `cargo run --release -p sdsp-chain --` with `sdsp-chain`.
 
 ## Installed tools
 
@@ -27,6 +22,12 @@ then run `sdsp-chain check take.wav --ref input.wav --json`. Compare `lufs_integ
 `true_peak_dbtp` (between samples too), `peak_db` (samples only) and `crest_db`.
 For a mono source use `lufs_as_stereo` to plan the gain on a stereo render.
 Use `sdsp-chain clash kick.wav bass.wav chords.wav` to rank overlap on aligned exports.
+For one sound, run `sdsp-chain check take.wav --start START --end END --json` on both files
+with identical seconds, there and in an unaffected passage. For hiss or an S compare its band in
+`band_rms_db` (`air` is 6 to 16 kHz), for a hit or ducking compare `rms_db`. Both measure
+(L+R)/2, so opposite sides cancel. To check ducking, render two copies
+with the key track muted (it still drives the music), one of them without the ducking stage.
+Compare them while the key plays and while it rests.
 For a listening copy turn the louder take down by the LUFS difference and check again.
 The CLI writes files. For instant switching, align the takes in a player that shares a playhead.
 

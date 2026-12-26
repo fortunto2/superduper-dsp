@@ -192,7 +192,8 @@ impl Biquad {
         self.normalise(b0, b1, b2, a0, a1, a2);
     }
 
-    fn normalise(&mut self, b0: f32, b1: f32, b2: f32, a0: f32, a1: f32, a2: f32) {
+    /// Set raw numerator and denominator coefficients, dividing through by a0.
+    pub fn normalise(&mut self, b0: f32, b1: f32, b2: f32, a0: f32, a1: f32, a2: f32) {
         let inv = 1.0 / a0;
         self.b0 = b0 * inv;
         self.b1 = b1 * inv;

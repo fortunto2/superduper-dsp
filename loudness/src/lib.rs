@@ -3,17 +3,13 @@
 //! Reference: ITU-R BS.1770-4 "Algorithms to measure audio programme
 //! loudness and true-peak audio level" (2015 + 2017 corrigenda).
 //!
-//! K-weighting is two cascaded biquads, computed at 48 kHz with
-//! pre-baked coefficients. For other sample rates we re-derive them
-//! analytically — see `KWeighting::for_sample_rate`. The error vs
-//! a 48 kHz reference under arbitrary sample rates is < 0.05 LU,
-//! within tolerance for mastering.
+//! K-weighting uses a high shelf and a high pass at the stream rate.
 //!
 //! Provides:
 //! - `KWeighting` — per-channel two-biquad pre-filter
 //! - `LoudnessMeter` — Momentary (400 ms) + Short-term (3 s) +
 //!   Integrated (gated full-program) loudness, all in LUFS
-//! - `TruePeakDetector` — 4× linear-interp upsample + max sample,
+//! - `TruePeakDetector` — 4× sinc upsample + max sample,
 //!   results in dBTP
 //!
 //! No third-party dependencies on purpose (only the dependency-free
@@ -25,10 +21,6 @@ pub use superduper_dsp_core::Biquad;
 
 /// K-weighting filter — two biquads per channel: stage 1 is a
 /// high-shelf at 1681 Hz (+4 dB), stage 2 is a high-pass at 38 Hz.
-/// Coefficients for 48 kHz are pre-baked verbatim from BS.1770-4;
-/// other sample rates re-derive from the analog prototype via
-/// matched-biquad coefficients (small approximation, < 0.05 LU off
-/// at common rates 44.1k / 88.2k / 96k).
 #[derive(Default, Clone)]
 pub struct KWeighting {
     pub stage1: Biquad,
@@ -43,12 +35,20 @@ impl KWeighting {
     }
 
     pub fn set_sample_rate(&mut self, sr: f32) {
-        // Stage 1: high-shelf at 1681 Hz, +4 dB, Q ≈ 0.708.
-        // Approximated as a peaking-with-Q biquad — for 48 kHz this
-        // matches BS.1770-4 within 0.02 dB across audio band.
-        self.stage1.set_high_shelf(sr, 1681.97, 0.708, 3.999);
-        // Stage 2: high-pass at 38.13 Hz, Q ≈ 0.500.
-        self.stage2.set_hpf(sr, 38.13, 0.5);
+        // Same bilinear transform as sdsp-chain check. RLB uses [1, -2, 1].
+        let k = (std::f64::consts::PI * 1681.974450955533 / sr as f64).tan();
+        let v = 10f64.powf(3.999843853973347 / 20.0);
+        let u = v.powf(0.4996667741545416);
+        let d = k / 0.7071752369554196;
+        self.stage1.normalise(
+            (v + u*d + k*k) as f32, (2.0*(k*k-v)) as f32, (v - u*d + k*k) as f32,
+            (1.0 + d + k*k) as f32, (2.0*(k*k-1.0)) as f32, (1.0 - d + k*k) as f32,
+        );
+        let k = (std::f64::consts::PI * 38.13547087602444 / sr as f64).tan();
+        let d = k / 0.5003270373238773;
+        let a = 1.0 + d + k*k;
+        self.stage2.normalise(1.0, -2.0, 1.0, 1.0,
+            (2.0*(k*k-1.0)/a) as f32, ((1.0 - d + k*k)/a) as f32);
     }
 
     #[inline]
@@ -61,23 +61,21 @@ impl KWeighting {
 /// power that the meter samples each block to produce Momentary
 /// (400 ms) and Short-term (3 s) loudness.
 ///
-/// Internally uses a circular buffer of `block_size` partial-sum
-/// "100 ms blocks" (BS.1770-4 §5.7). Momentary averages the last
-/// 4 blocks; Short-term averages the last 30.
+/// 20 ms updates for momentary maxima, 400 ms gating windows every 100 ms.
 pub struct LoudnessMeter {
     sr: f32,
     k_l: KWeighting,
     k_r: KWeighting,
-    /// Per-100 ms accumulator: sum of squared K-weighted samples
-    /// across L + R. Resets every 100 ms worth of samples.
+    /// Per-20 ms accumulator: sum of squared K-weighted samples
+    /// across L + R. Resets every 20 ms worth of samples.
     block_sum: f64,
     block_samples_remaining: u32,
     block_size: u32,
-    /// Circular buffer of the last 30 × 100 ms block sums (covers the
-    /// 3 s short-term window). Block 29 = newest, block 0 = oldest.
+    /// Circular buffer of the last 150 × 20 ms block sums (covers the
+    /// 3 s short-term window). Block 149 = newest, block 0 = oldest.
     block_history: Vec<f64>,
-    /// Number of valid entries in block_history (capped at 30 once full).
-    valid_blocks: usize,
+    /// Sub-block index in the 100 ms gate hop.
+    hop_phase: usize,
     /// Total K-weighted power accumulator across the entire program
     /// (for integrated loudness). Gated at -70 LUFS absolute + -10 LU
     /// relative.
@@ -89,7 +87,7 @@ pub struct LoudnessMeter {
     /// ffmpeg use: fixed memory, no allocation, and the gating maths works the
     /// same because it only ever needs sums and counts.
     ///
-    /// One bin per 0.1 LU from -70 (the absolute gate) to +5 LUFS.
+    /// One bin per 0.1 LU from -70 (the absolute gate) to +20 LUFS.
     histogram: [u32; HISTOGRAM_BINS],
 }
 
@@ -98,7 +96,7 @@ const RELATIVE_GATE_LU: f32 = -10.0;
 
 impl LoudnessMeter {
     pub fn new(sample_rate: f32) -> Self {
-        let block_size = (sample_rate * 0.1).round() as u32; // 100 ms
+        let block_size = (sample_rate * 0.02).round() as u32; // 20 ms
         Self {
             sr: sample_rate,
             k_l: KWeighting::for_sample_rate(sample_rate),
@@ -106,34 +104,38 @@ impl LoudnessMeter {
             block_sum: 0.0,
             block_samples_remaining: block_size,
             block_size,
-            block_history: Vec::with_capacity(30),
-            valid_blocks: 0,
+            block_history: Vec::with_capacity(150),
+            hop_phase: 0,
             histogram: [0; HISTOGRAM_BINS],
         }
     }
 
     pub fn reset(&mut self) {
+        self.k_l.stage1.clear();
+        self.k_l.stage2.clear();
+        self.k_r.stage1.clear();
+        self.k_r.stage2.clear();
         self.block_sum = 0.0;
         self.block_samples_remaining = self.block_size;
         self.block_history.clear();
-        self.valid_blocks = 0;
+        self.hop_phase = 0;
         self.histogram = [0; HISTOGRAM_BINS];
     }
 
-    /// Feed one stereo sample. Returns true when a 100 ms block
-    /// boundary just rolled over (caller can poll meters at this rate
-    /// to avoid per-sample read overhead).
-    /// Mono feed — BS.1770 dual-mono: one K-filter, channel sum = 2·k².
-    /// Exists because the limiter's mono branch used to call
-    /// `process_stereo(x, x)` and pay for two identical filter chains.
     pub fn sample_rate(&self) -> f32 {
         self.sr
     }
 
+    /// Returns true when a 20 ms block
+    /// boundary just rolled over (caller can poll meters at this rate
+    /// to avoid per-sample read overhead).
+    /// Mono feed — one K-filter, one channel of power.
+    /// Exists because the limiter's mono branch used to call
+    /// `process_stereo(x, x)` and pay for two identical filter chains.
     #[inline]
     pub fn process_mono(&mut self, x: f32) -> bool {
         let k = self.k_l.process(x);
-        self.block_sum += 2.0 * (k as f64) * (k as f64);
+        self.block_sum += (k as f64) * (k as f64);
         self.block_samples_remaining -= 1;
         if self.block_samples_remaining == 0 {
             self.commit_block();
@@ -165,26 +167,33 @@ impl LoudnessMeter {
         // (channel averaging) read 3.01 dB low on stereo and mis-calibrated
         // every master chain downstream (EBU 3341 case 1 regression test).
         let mean_square = self.block_sum / self.block_size as f64;
-        // History buffer of the most recent 30 blocks (Short-term).
-        if self.block_history.len() >= 30 {
+        // History buffer of the most recent 150 blocks (Short-term).
+        if self.block_history.len() >= 150 {
             self.block_history.remove(0);
         }
         self.block_history.push(mean_square);
-        self.valid_blocks = self.valid_blocks.saturating_add(1).min(30);
-        // Integrated accumulator — one histogram bin per block, gated at read
-        // time. Allocation-free and constant-memory however long the transport
-        // runs.
-        if let Some(bin) = histogram_bin(mean_square) {
-            self.histogram[bin] = self.histogram[bin].saturating_add(1);
+        self.hop_phase = (self.hop_phase + 1) % 5;
+        let n = self.block_history.len();
+        if self.gate_complete() {
+            let power = self.block_history[n-20..].iter().sum::<f64>() / 20.0;
+            if let Some(bin) = histogram_bin(power) {
+                self.histogram[bin] = self.histogram[bin].saturating_add(1);
+            }
         }
         self.block_sum = 0.0;
         self.block_samples_remaining = self.block_size;
     }
 
-    /// Momentary loudness — last 400 ms (4 blocks), LUFS. Returns
+    /// Check immediately after process_mono/stereo returns true.
+    /// The first complete gate spans 400 ms, further gates hop by 100 ms.
+    pub fn gate_complete(&self) -> bool {
+        self.hop_phase == 0 && self.block_history.len() >= 20
+    }
+
+    /// Momentary loudness — last 400 ms (20 blocks), LUFS. Returns
     /// `-100.0` when no samples have been processed yet.
     pub fn momentary_lufs(&self) -> f32 {
-        let n = self.block_history.len().min(4);
+        let n = self.block_history.len().min(20);
         if n == 0 {
             return -100.0;
         }
@@ -194,7 +203,7 @@ impl LoudnessMeter {
         mean_square_to_lufs(avg)
     }
 
-    /// Short-term loudness — last 3 s (30 blocks), LUFS.
+    /// Short-term loudness — last 3 s (150 blocks), LUFS.
     pub fn short_term_lufs(&self) -> f32 {
         let n = self.block_history.len();
         if n == 0 {
@@ -251,7 +260,7 @@ impl LoudnessMeter {
 /// Bin width in LU, and the range covered. -70 LUFS is the absolute gate, so
 /// anything below it is dropped rather than binned.
 const HISTOGRAM_BIN_LU: f64 = 0.1;
-const HISTOGRAM_BINS: usize = 750; // -70 .. +5 LUFS
+const HISTOGRAM_BINS: usize = 900; // -70 .. +20 LUFS
 
 /// Which bin a block's mean-square falls in, or None if below the gate.
 fn histogram_bin(mean_square: f64) -> Option<usize> {
@@ -542,5 +551,29 @@ mod tests {
             (i_lufs - (-20.0)).abs() < 1.5,
             "integrated should ignore silence, expected ~-20 LUFS, got {i_lufs}"
         );
+    }
+
+    #[test]
+    fn staggered_tone_and_long_pause() {
+        let mut m = LoudnessMeter::new(48000.0);
+        let mut peak = -100.0_f32;
+        for n in 0..48000 {
+            let x = if (1920..21120).contains(&n) {
+                10f32.powf(-23.0/20.0) * (std::f32::consts::TAU*(n%48) as f32/48.0).sin()
+            } else { 0.0 };
+            if m.process_stereo(x,x) { peak = peak.max(m.momentary_lufs()); }
+        }
+        assert!((peak + 23.0).abs() < 0.1);
+        m.reset();
+        for n in 0..(28*48000) {
+            let db = match n {
+                144000..=148799 => -23.0,
+                1108800..=1132799 => -30.0,
+                _ => -200.0,
+            };
+            let x = 10f32.powf(db/20.0) * (std::f32::consts::TAU*(n%48) as f32/48.0).sin();
+            m.process_stereo(x,x);
+        }
+        assert!((m.integrated_lufs() + 30.786).abs() < 0.1);
     }
 }

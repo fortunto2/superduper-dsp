@@ -92,7 +92,7 @@ pub struct SharedParamsInner {
     /// Currently-selected preset index — persisted via simple_state.
     pub active_preset: std::sync::atomic::AtomicU32,
     /// Latest LUFS / dBTP readings — audio thread updates whenever a
-    /// 100 ms block boundary rolls over; GUI samples at ~60 Hz.
+    /// 20 ms block rolls over. Integrated updates on each 100 ms gate hop.
     pub lufs_momentary: AtomicF32,
     pub lufs_short_term: AtomicF32,
     pub lufs_integrated: AtomicF32,
@@ -165,7 +165,7 @@ pub struct PluginAudioProcessor<'a> {
     sample_rate: f32,
     /// BS.1770 K-weighted loudness meter — fed from the stereo input
     /// per sample; readings published to shared atomics on every
-    /// 100 ms block boundary so the GUI can poll cheaply.
+    /// 20 ms boundary, with integrated updates on complete gate windows.
     loudness: superduper_synth_core::loudness::LoudnessMeter,
     true_peak: superduper_synth_core::loudness::TruePeakDetector,
 }
@@ -225,11 +225,13 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         }
         superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |_bypassed, left, l_out, r| {
             l_out.copy_from_slice(left);
+            let mono = r.is_none();
             let right: &[f32] = match r {
                 Some((r_in, r_out)) => { r_out.copy_from_slice(r_in); r_in }
                 None => left,
             };
             let mut block_rolled_over = false;
+            let mut gate_ready = false;
             let n = left.len().min(right.len());
             for i in 0..n {
                 // A non-finite sample would latch NaN in the K-filter and
@@ -237,14 +239,17 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 let fin = |v: f32| if v.is_finite() { v } else { 0.0 };
                 let (l, r) = (fin(left[i]), fin(right[i]));
                 true_peak.process_stereo(l, r);
-                if loudness.process_stereo(l, r) {
+                if loudness.process_stereo(l, if mono { 0.0 } else { r }) {
                     block_rolled_over = true;
+                    gate_ready |= loudness.gate_complete();
                 }
             }
             if block_rolled_over {
                 shared.lufs_momentary.store(loudness.momentary_lufs(), Ordering::Relaxed);
                 shared.lufs_short_term.store(loudness.short_term_lufs(), Ordering::Relaxed);
-                shared.lufs_integrated.store(loudness.integrated_lufs(), Ordering::Relaxed);
+                if gate_ready {
+                    shared.lufs_integrated.store(loudness.integrated_lufs(), Ordering::Relaxed);
+                }
                 shared.true_peak_dbtp.store(true_peak.dbtp(), Ordering::Relaxed);
             }
             push_mid_to_ring(producer, &left[..n], &right[..n]);

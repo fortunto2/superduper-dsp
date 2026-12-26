@@ -231,7 +231,7 @@ fn load_reference(path: &Path, span: Span) -> Result<(Vec<f64>, Option<f64>), St
     let mono: Vec<f64> = l.iter().zip(&r).map(|(x, y)| (x + y) * 0.5).collect();
     Ok((
         dsp::balance_bands(&mono, a.sr),
-        Some(check::lufs(&l, &r, a.sr).0),
+        Some(check::file_lufs(&l, &r, a.sr, a.mono).0),
     ))
 }
 
@@ -446,7 +446,7 @@ impl Evaluator {
             ));
         }
         if self.has("loudness") {
-            let lufs = check::lufs(&l, &r, a.sr).0;
+            let lufs = check::file_lufs(&l, &r, a.sr, a.mono).0;
             terms.vals.push((
                 "loudness",
                 if lufs.is_finite() {
@@ -957,4 +957,16 @@ fn write_best(
             .unwrap_or("")
     );
     Ok(())
+}
+
+#[test]
+fn mono_reference_matches_check() {
+    let path = std::env::temp_dir().join(format!("sdsp-opt-mono-{}.wav", std::process::id()));
+    let x: Vec<_> = (0..48000).map(|i| (i as f32 * 0.13).sin() * 0.2).collect();
+    superduper_synth_core::wav::write_mono_f32_wav(&path, &x, 48000).unwrap();
+    let reference = load_reference(&path, None).unwrap().1.unwrap();
+    let report = check::profile(&path, None, None).unwrap();
+    let _ = std::fs::remove_file(path);
+    let checked = report["lufs_integrated"].as_f64().unwrap();
+    assert!((reference - checked).abs() < 1e-6, "{reference} vs {checked}");
 }

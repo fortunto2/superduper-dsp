@@ -232,23 +232,19 @@ The VST3 wrappers load the matching `.clap`, so install both.
 
 ```bash
 # macOS, installed by hand
-rm -rf ~/Library/Audio/Plug-Ins/CLAP/SuperDuper*.clap
-rm -rf ~/Library/Audio/Plug-Ins/VST3/SuperDuper*.vst3
-rm -rf ~/Library/Audio/Plug-Ins/Components/SuperDuper*.component
+sh -c 'cd "$HOME/Library/Audio/Plug-Ins" && rm -rf CLAP/SuperDuper*.clap VST3/SuperDuper*.vst3 Components/SuperDuper*.component'
 
 # macOS, installed with the .pkg
-sudo rm -rf /Library/Audio/Plug-Ins/CLAP/SuperDuper*.clap
-sudo rm -rf /Library/Audio/Plug-Ins/VST3/SuperDuper*.vst3
-sudo rm -rf /Library/Audio/Plug-Ins/Components/SuperDuper*.component
+sh -c 'cd /Library/Audio/Plug-Ins && sudo rm -rf CLAP/SuperDuper*.clap VST3/SuperDuper*.vst3 Components/SuperDuper*.component'
 # only if you took the agent tools: the MCP entries, then the two links the .pkg made
 "/Library/Application Support/SuperDuperDSP/bin/sdsp-bus" setup --uninstall
 sudo rm -f /usr/local/bin/sdsp-bus /usr/local/bin/sdsp-chain
 # last: the agent tools themselves and the piano-sample downloader
 sudo rm -rf "/Library/Application Support/SuperDuperDSP"
 
-# Windows
+# Windows, Administrator Command Prompt (or uninstall from Settings → Apps)
 del "C:\Program Files\Common Files\CLAP\SuperDuper*.clap"
-rmdir /s "C:\Program Files\Common Files\VST3\SuperDuper*.vst3"   (or uninstall from Settings → Apps)
+for /d %D in ("C:\Program Files\Common Files\VST3\SuperDuper*.vst3") do rmdir /s "%D"
 
 # Homebrew (macOS)
 brew uninstall --cask superduper-dsp

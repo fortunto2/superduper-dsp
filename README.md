@@ -29,6 +29,9 @@ curl -fsSL https://raw.githubusercontent.com/fortunto2/superduper-dsp/main/insta
 Every plugin publishes its track's level and a 32-band spectrum while the song plays, and lets every parameter be read and
 set by name. `sdsp-bus` serves that as a local MCP server (`superduper-bus`), so an agent works from measurements.
 
+**See it on a real song (30 s):** [an agent reads the mix, names the two tracks that clash, lowers one by 3 dB and
+measures again](https://youtu.be/EyTziTSyjjc?t=272).
+
 1. Install with **Agent tools** ticked (the default). It registers the server in Claude Code, Claude Desktop, Cursor, Windsurf and
    Codex, whichever you have. Windows and Linux have it from 0.21.3.
 2. Put a SuperDuper plugin on each track the agent should hear. Spectrum is enough to measure; to fix something it needs a plugin

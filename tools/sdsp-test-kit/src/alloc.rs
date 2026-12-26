@@ -30,6 +30,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 // global flag made this count allocations belonging to whichever other test
 // happened to be running — 16 phantom allocations for a plugin that makes none.
 thread_local! {
+    static VIOLATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static IN_RT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 static ALLOCS: AtomicUsize = AtomicUsize::new(0);
@@ -51,6 +52,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         TOTAL_SEEN.fetch_add(1, Ordering::Relaxed);
         if IN_RT.with(|f| f.get()) {
+            VIOLATION.set(true);
             ALLOCS.fetch_add(1, Ordering::Relaxed);
             BYTES.fetch_add(layout.size(), Ordering::Relaxed);
             // SDSP_ALLOC_TRACE=1 prints where the first few came from. Printing
@@ -73,6 +75,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         if IN_RT.with(|f| f.get()) {
+            VIOLATION.set(true);
             FREES.fetch_add(1, Ordering::Relaxed);
         }
         unsafe { System.dealloc(ptr, layout) }
@@ -81,6 +84,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         TOTAL_SEEN.fetch_add(1, Ordering::Relaxed);
         if IN_RT.with(|f| f.get()) {
+            VIOLATION.set(true);
             ALLOCS.fetch_add(1, Ordering::Relaxed);
             BYTES.fetch_add(new_size, Ordering::Relaxed);
         }
@@ -95,6 +99,17 @@ pub fn enter_rt() {
 
 pub fn exit_rt() {
     IN_RT.with(|f| f.set(false));
+}
+
+// Snapshot tests can reset the global counters concurrently. Check this
+// callback on its own thread as well.
+pub(crate) fn check_reset(require_allocator: bool, f: impl FnOnce()) {
+    VIOLATION.set(false);
+    enter_rt();
+    f();
+    exit_rt();
+    assert!(!require_allocator || TOTAL_SEEN.load(Ordering::Relaxed) > 0, "install CountingAllocator");
+    assert!(!VIOLATION.get(), "allocation or free during reset");
 }
 
 pub fn reset() {

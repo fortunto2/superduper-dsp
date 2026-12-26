@@ -152,6 +152,8 @@ pub fn check_presets(
 
 /// Record the table's shape so a change to it shows up in review.
 pub fn record_table(suite: &mut crate::Suite, params: &[ParamDef]) {
+    crate::transitions::run(&suite.name, params);
+    suite.transitions_checked = true;
     suite.record("params_count", params.len() as f64);
     for p in params {
         let name = String::from_utf8_lossy(p.name).replace(' ', "_").to_lowercase();

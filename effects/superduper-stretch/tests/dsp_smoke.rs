@@ -425,7 +425,7 @@ fn a_loop_that_ends_during_bypass_leaves_nothing_behind() {
         run(&mut fx, &z[..512], &StretchParams { bypassed: true, ..on });
         assert!(fx.holds_loop(&on) && !fx.holds_loop(&end), "{name}");
         run(&mut fx, &z, &StretchParams { bypassed: true, ..end });
-        let (back, _) = run(&mut fx, &z, &StretchParams { freeze: true, ..end });
+        let (back, _) = run(&mut fx, &z, &StretchParams { freeze: true, length_s: 9., ..end });
         assert_eq!(rms(&back), 0., "{name}");
     }
 }
@@ -477,4 +477,29 @@ fn incomplete_freeze_clears_on_seek() {
         });
     assert!(rms(&l[..96000]) > 0.01);
     assert_eq!(rms(&l[96000..]), 0., "live audio survived seek");
+}
+
+#[test]
+fn a_loop_ending_on_exit_from_bypass_starts_a_new_take() {
+    let mut fx = PaulStretch::new(SR);
+    let live = StretchParams { window: 0, mix: 1., length_s: 0.5, ..Default::default() };
+    run(&mut fx, &sine(330., SR as usize * 2, 0.25), &live);
+    let z = vec![0.; SR as usize * 3];
+    run(&mut fx, &z[..512], &StretchParams { freeze: true, bypassed: true, ..live });
+    let (back, _) = run(&mut fx, &z, &live);
+    assert_eq!(rms(&back), 0., "the old loop played after bypass");
+}
+
+#[test]
+fn freeze_after_last_block_survives_host_reset() {
+    struct Target;
+    impl sdsp_test_kit::PluginUnderTest for Target {
+        type Plugin = superduper_stretch::SuperDuperStretch;
+        const ID: &'static std::ffi::CStr = c"co.superduperai.stretch";
+    }
+    let mut x = sine(330., 65536, 0.25);
+    x.resize(131072, 0.);
+    let (l, _) = sdsp_test_kit::host::render_layout_with_flush::<Target>(
+        48000., 512, &x, None, Some(65536), &[(5, 1.), (6, 1.)], |_, _| {}, false);
+    assert!(rms(&l[98304..]) > 0.01, "lost the take frozen immediately before reset");
 }

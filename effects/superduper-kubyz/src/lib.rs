@@ -798,7 +798,6 @@ impl<'a> PluginAudioProcessor<'a> {
             out_r[i] = final_r * cc_vol;
             // Feed the live oscilloscope with the mono mix-down so the GUI
             // can show what the listener hears (post CC7 VCA).
-            self.shared.scope.push((out_l[i] + out_r[i]) * 0.5);
         }
         // Write the advanced phase back so the GUI can read where the
         // cursor should sit right now.
@@ -873,6 +872,12 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.shared.scope.reset_fade();
+        for voice in &mut self.voices { *voice = KubyzVoice::default(); }
+        self.next_age = 0;
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -894,7 +899,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // them into the automation lane.
         superduper_dsp_sdk::clap_helpers::emit_param_edits(
             PARAMS, &self.shared.params, &self.shared.dirty_params, &self.shared.gesture_begin, &self.shared.gesture_end, events.output);
-        let bypassed = self.shared.bypass.load(Ordering::Relaxed);
+        let fade = self.shared.scope.fade(self.shared.bypass.load(Ordering::Relaxed), audio.frames_count() as usize);
 
         for mut port_pair in &mut audio {
             let Some(channel_pairs) = port_pair.channels()?.into_f32() else {
@@ -912,12 +917,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 continue;
             };
             let frames = out_l.len().min(out_r.len());
-            if bypassed {
-                out_l[..frames].fill(0.0);
-                out_r[..frames].fill(0.0);
-                continue;
-            }
-
             for batch in events.input.batch() {
                 for ev in batch.events() {
                     if let Some(core) = ev.as_core_event() {
@@ -965,6 +964,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                     ft,
                 );
             }
+            self.shared.scope.instrument(fade, out_l, out_r);
             // Anything past the first two channels gets silence. The
             // iterator already sits past them, so no length check is needed.
             for extra in writers {

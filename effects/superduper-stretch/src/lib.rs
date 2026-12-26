@@ -134,7 +134,7 @@ impl PluginShared {
             length_s: load(P_LENGTH),
             mix: load(P_MIX),
             output_lin: 10f32.powf(load(P_OUTPUT) / 20.0),
-            bypassed: self.bypass.load(Ordering::Relaxed),
+            bypassed: false, // set by the runner for each section
         }
     }
 
@@ -303,6 +303,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
     }
 
     fn reset(&mut self) {
+        self.shared.scope.reset_fade();
         if self.stretch.holds_loop(&self.shared.stretch_params()) { return; }
         self.stretch.reset();
         self.shared.read_phase.store(0., Ordering::Relaxed);
@@ -321,11 +322,10 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
         self.handle_events(events.input);
 
-        let params = shared.stretch_params();
+        let mut params = shared.stretch_params();
 
-        // Bypass stays the DSP's own (params.bypassed): its latency delay keeps
-        // running, so bypass never moves PDC. The runner feeds the bus scope.
-        superduper_synth_core::effect::run_main_port_with(&**shared, &mut audio, |_bypassed, read_l, write_l, r| {
+        superduper_synth_core::effect::run_main_fading(&**shared, &mut audio, |bypassed, read_l, write_l, r| {
+            params.bypassed = bypassed;
             match r {
                 Some((read_r, write_r)) => self.stretch.process(read_l, read_r, write_l, write_r, &params),
                 None => {

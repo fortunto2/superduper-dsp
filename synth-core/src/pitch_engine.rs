@@ -139,6 +139,8 @@ pub struct PitchEngine {
     /// Two fields rather than an array: index projections do not split a
     /// borrow, field projections do, so an array would need a destructure and
     /// `split_at_mut` just to hand both halves to `pvoc.process`.
+    wet_frames: u8,
+    dry: Box<[[f32; 2]]>,
     scratch_l: Box<[f32]>,
     scratch_r: Box<[f32]>,
 
@@ -219,6 +221,8 @@ impl PitchEngine {
             since_analysis: 0,
             analysis_hop,
             votes_to_switch,
+            wet_frames: u8::MAX,
+            dry: vec![[0.; 2]; max_frames.max(MIN_SCRATCH)].into_boxed_slice(),
             scratch_l: vec![0.0; max_frames.max(MIN_SCRATCH)].into_boxed_slice(),
             scratch_r: vec![0.0; max_frames.max(MIN_SCRATCH)].into_boxed_slice(),
             // Start on PSOLA: it is the engine with the independent formant
@@ -312,6 +316,7 @@ impl PitchEngine {
     }
 
     pub fn reset(&mut self) {
+        self.wet_frames = u8::MAX;
         self.psola.reset();
         self.pvoc.reset();
         self.hist.fill(0.0);
@@ -340,6 +345,13 @@ impl PitchEngine {
             out_r[..rn].copy_from_slice(&in_r[..rn]);
             return;
         }
+        self.process_host(in_l, in_r, out_l, out_r, p, false);
+    }
+
+    /// Host bypass uses one aligned dry tap even while the engines crossfade.
+    pub fn process_host(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32],
+        p: &PitchParams, off: bool) {
+        let n = in_l.len().min(out_l.len());
         // A host handing over more frames than it declared at activate would
         // otherwise index past the scratch buffers and panic. Every other
         // stage in the chain degrades instead, so chunk to the size we have.
@@ -356,7 +368,7 @@ impl PitchEngine {
                 let lo = at.min(out_r.len());
                 let hi = (at + k).min(out_r.len());
                 let (or, ol) = (&mut out_r[lo..hi], &mut out_l[at..at + k]);
-                self.process(il, ir, ol, or, p);
+                self.process_host(il, ir, ol, or, p, off);
                 at += k;
             }
             return;
@@ -367,6 +379,20 @@ impl PitchEngine {
         // epoch snap (always). The second matters most exactly where the
         // first is switched off — a user who forces Voice on a synth pad gets
         // +2.7 dB of noise with the snap and −33.4 dB without it.
+        let fade = crate::bypass::Fade::new(self.wet_frames, off);
+        self.wet_frames = fade.after(n);
+        if !fade.wet() { self.dry[..n].fill([0.; 2]); }
+        self.process_wet(in_l, in_r, out_l, out_r, p, n, !fade.wet());
+        if !fade.wet() {
+            for (i, d) in self.dry[..n].iter().enumerate() {
+                out_l[i] = fade.mix(i, d[0], out_l[i]);
+                if i < out_r.len() { out_r[i] = fade.mix(i, d[1], out_r[i]); }
+            }
+        }
+    }
+
+    fn process_wet(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32],
+        p: &PitchParams, n: usize, tap: bool) {
         self.route(in_l, in_r, n);
 
         // Where the fade will be by the end of this block decides whether the
@@ -382,9 +408,9 @@ impl PitchEngine {
             // fade has to wait for it again.
             self.warm_samples = 0;
             if self.want_psola {
-                self.psola.process(in_l, in_r, out_l, out_r, p);
+                self.psola.process_tapped(in_l, in_r, out_l, out_r, p, |i, l, r| { if tap { self.dry[i] = [l, r]; } });
             } else {
-                self.pvoc.process(in_l, in_r, out_l, out_r, p);
+                self.pvoc.process_tapped(in_l, in_r, out_l, out_r, p, |i, l, r| { if tap { self.dry[i] = [l, r]; } });
                 // PSOLA is idle, but its tracker is the one every reading in
                 // here is taken from: `tracked_hz` for the caller, and the
                 // period `route` measures sharpness at. Left unfed it freezes
@@ -397,8 +423,13 @@ impl PitchEngine {
         self.warm_samples = self.warm_samples.saturating_add(n);
 
         // PSOLA into the output, phase vocoder into scratch, then mix down.
-        self.psola.process(in_l, in_r, out_l, out_r, p);
-        self.pvoc.process(in_l, in_r, &mut self.scratch_l[..n], &mut self.scratch_r[..n], p);
+        let left = self.fade_pos >= 0.5;
+        self.psola.process_tapped(in_l, in_r, out_l, out_r, p, |i, l, r| {
+            if tap && left { self.dry[i] = [l, r]; }
+        });
+        self.pvoc.process_tapped(in_l, in_r, &mut self.scratch_l[..n], &mut self.scratch_r[..n], p, |i, l, r| {
+            if tap && !left { self.dry[i] = [l, r]; }
+        });
 
         // Equal-power, and that is a measurement rather than a habit. The
         // right law depends on how correlated the two renderings are, and they

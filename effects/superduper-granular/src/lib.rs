@@ -302,6 +302,15 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.shared.scope.reset_fade();
+        let freeze = self.shared.params[P_FREEZE].load(Ordering::Relaxed) >= 0.5;
+        let size = self.shared.params[P_SIZE].load(Ordering::Relaxed);
+        if !self.cloud.holds_loop(freeze, size) {
+            self.cloud.reset();
+        }
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -339,12 +348,10 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             shape: load(P_SHAPE).round() as u32,
             mix: load(P_MIX),
             output_lin: 10f32.powf(load(P_OUTPUT) / 20.0),
-            bypassed: shared.bypass.load(Ordering::Relaxed),
+            bypassed: false,
         };
 
-        // Bypass stays the DSP's own (params.bypassed): its latency delay keeps
-        // running, so bypass never moves PDC. The runner feeds the bus scope.
-        superduper_synth_core::effect::run_main_port_with(&**shared, &mut audio, |_bypassed, read_l, write_l, r| {
+        superduper_synth_core::effect::run_main_port(&**shared, &mut audio, |read_l, write_l, r| {
             match r {
                 Some((read_r, write_r)) => self.cloud.process(read_l, read_r, write_l, write_r, &params),
                 None => {

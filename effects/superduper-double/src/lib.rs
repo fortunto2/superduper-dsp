@@ -309,6 +309,10 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         Ok(Self { shared, dbl, key: KeyEnvelope::default(), key_picked: false, sr })
     }
 
+    fn reset(&mut self) {
+        self.dbl.reset();
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -323,17 +327,12 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let frames = audio.frames_count() as usize;
         let key_gain = self.key_gain(frames);
         shared.key_gain.store(key_gain, Ordering::Relaxed);
-        let params = bypass_as_dry(params_from(
-            &shared.params,
-            shared.bypass.load(Ordering::Relaxed),
-            key_gain,
-        ));
-
         // Bypass runs the doubler at Mix 0 / Dry 1 (`bypass_as_dry`): the dry
         // signal keeps going through the latency delay, so bypass never moves
         // PDC, and the input ring keeps being written.
         let dbl = &mut self.dbl;
-        superduper_synth_core::effect::run_main_port_with(&**shared, &mut audio, |_bypassed, read_l, write_l, r| {
+        superduper_synth_core::effect::run_main_port_with(&**shared, &mut audio, |off, read_l, write_l, r| {
+            let params = bypass_as_dry(params_from(&shared.params, off, key_gain));
             match r {
                 Some((read_r, write_r)) => dbl.process(read_l, read_r, write_l, write_r, &params),
                 None => {

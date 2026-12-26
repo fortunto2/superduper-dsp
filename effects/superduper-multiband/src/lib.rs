@@ -282,6 +282,14 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.shared.scope.reset_fade();
+        self.engine.reset();
+        self.meter_fall.fill(0.);
+        self.hold.fill(0.);
+        self.hold_left.fill(0.0);
+    }
+
     fn process(&mut self, process: Process, mut audio: Audio, mut events: Events) -> Result<ProcessStatus, PluginError> {
         // Events, dirty/gesture flags, bypass (which still feeds the bus
         // scope) and the port walk live in synth-core::effect.
@@ -291,11 +299,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let settings = settings_from(&shared.params);
         // Bus key, once per block: atomics only (the publisher thread fills them).
         let key_db = dsp::key_levels(&shared.scope, &settings, self.sample_rate);
-        if shared.bypass.load(Ordering::Relaxed) {
-            // run_main_port passes the dry signal through; the meters say so.
-            self.publish_meters(&dsp::BlockReport::default(), &key_db, audio.frames_count() as usize);
-        }
-
         let (engine, mono_r_in, mono_r_out) = (&mut self.engine, &mut self.mono_r_in, &mut self.mono_r_out);
         let mut report = None;
         superduper_synth_core::effect::run_main_port(&**shared, &mut audio, |l_read, l_write, r| {
@@ -311,6 +314,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })?;
         if let Some((rep, n)) = report {
             self.publish_meters(&rep, &key_db, n);
+        } else {
+            self.publish_meters(&dsp::BlockReport::default(), &key_db, audio.frames_count() as usize);
         }
         Ok(ProcessStatus::Continue)
     }

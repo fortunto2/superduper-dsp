@@ -262,6 +262,21 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.shared.scope.reset_fade();
+        self.dc_l = WetDcBlocker::new(self.sample_rate);
+        self.dc_r = WetDcBlocker::new(self.sample_rate);
+        self.tilt_l = Default::default();
+        self.tilt_r = Default::default();
+        self.os1_l = Default::default();
+        self.os1_r = Default::default();
+        self.os2_l = Default::default();
+        self.os2_r = Default::default();
+        for pad in self.pad_l.iter_mut().chain(&mut self.pad_r) { pad.reset(); }
+        self.dry_l.reset();
+        self.dry_r.reset();
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -273,7 +288,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let shared = self.shared;
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
 
-        let bypassed = shared.bypass.load(Ordering::Relaxed);
         let curve = shared.params[P_TYPE].load(Ordering::Relaxed).round() as u32;
         let inflate_curve = shared.params[P_CURVE].load(Ordering::Relaxed);
         let os_mode = shared.params[P_OS].load(Ordering::Relaxed).round() as u32;
@@ -286,13 +300,14 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // Bypass stays the DSP's own: the dry signal keeps going through the
         // latency delay, so bypass never moves PDC (run_ports_with hands the
         // flag in; the scope is fed from whatever comes out).
-        superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |_bypassed, l_read, l_write, r| {
+        superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |off, l_read, l_write, r| {
+            let fade = shared.scope.fade(off, l_read.len());
             process_channel(
                 &mut self.dc_l, &mut self.tilt_l, &mut self.os1_l, &mut self.os2_l, &mut self.pad_l, &mut self.dry_l,
                 &mut self.smooth_l,
                 l_read, l_write, sr, curve, inflate_curve, os_mode,
                 drive_db_target, tone_target, output_db_target, mix_target,
-                bypassed,
+                fade,
             );
             if let Some((r_read, r_write)) = r {
                 process_channel(
@@ -300,7 +315,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                     &mut self.smooth_r,
                     r_read, r_write, sr, curve, inflate_curve, os_mode,
                     drive_db_target, tone_target, output_db_target, mix_target,
-                    bypassed,
+                    fade,
                 );
             }
         })
@@ -326,18 +341,9 @@ fn process_channel(
     tone_target: f32,
     output_db_target: f32,
     mix_target: f32,
-    bypassed: bool,
+    fade: superduper_synth_core::bypass::Fade,
 ) {
-    if bypassed {
-        // Keep the delay lines running so un-bypassing is seamless, and
-        // stay at the reported latency (bypass must not move PDC).
-        for (i, o) in read.iter().zip(write.iter_mut()) {
-            *o = dry_delay.process(if i.is_finite() { *i } else { 0.0 });
-        }
-        return;
-    }
-
-    for (i, o) in read.iter().zip(write.iter_mut()) {
+    for (frame, (i, o)) in read.iter().zip(write.iter_mut()).enumerate() {
         // One NaN/inf sample would latch the DC blocker and Tilt (IIR) and
         // leave the wet path NaN until deactivate (review 2026-12-02).
         let input = if i.is_finite() { *i } else { 0.0 };
@@ -371,7 +377,7 @@ fn process_channel(
         let wet = toned * out_lin;
 
         let final_out = dry * (1.0 - mix) + wet * mix;
-        *o = final_out;
+        *o = fade.mix(frame, dry, final_out);
     }
 }
 

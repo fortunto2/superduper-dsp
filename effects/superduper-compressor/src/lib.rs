@@ -498,6 +498,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
     /// Transport jump / host reset: drop the delayed audio and every
     /// envelope, or the next block plays up to 15 ms of the old position.
     fn reset(&mut self) {
+        self.shared.scope.reset_fade();
         self.reduction = Reduction::default();
         self.look_l.clear();
         self.look_r.clear();
@@ -524,7 +525,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let shared = self.shared;
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
 
-        let bypassed = shared.bypass.load(Ordering::Relaxed);
         let sr = self.sample_rate;
 
         let threshold_target = shared.params[P_THRESHOLD].load(Ordering::Relaxed);
@@ -578,15 +578,12 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let sc_present = self.sc.capture(&mut audio, 1)?;
 
         // ---- Process main port (index 0) ----
-        if bypassed {
-            // run_main_port passes the dry signal through; the meter says so.
-            self.meter_smooth = 0.0;
-            shared.gain_reduction_db.store(0.0, Ordering::Relaxed);
-        }
-        // Bypass runs the whole DSP and outputs the dry tap it delayed: the
-        // plugin keeps its reported latency (PDC does not move on A/B) and
-        // the delay lines / detector stay warm for un-bypass.
-        superduper_synth_core::effect::run_main_port_with(&**shared, &mut audio, |_bypassed, l_read, l_write, r| {
+        // Both the guard and delay lines keep running at the reported latency.
+        superduper_synth_core::effect::run_main_port_with(&**shared, &mut audio, |bypassed, l_read, l_write, r| {
+            if bypassed {
+                self.meter_smooth = 0.0;
+                shared.gain_reduction_db.store(0.0, Ordering::Relaxed);
+            }
             if let Some((r_read, r_write)) = r {
                 process_stereo_block(
                     self, l_read, l_write, r_read, r_write, sr,
@@ -674,6 +671,7 @@ fn process_stereo_block(
     bypassed: bool,
 ) {
     let n = l_read.len().min(r_read.len());
+    let fade = p.shared.scope.fade(bypassed, n);
     // Decay from the actual transient, including the rest of its block.
     let meter_decay = (-1.0 / (0.15 * sr)).exp();
     let look_max_samples = sr * 0.001 * MAX_LOOKAHEAD_MS;
@@ -772,15 +770,16 @@ fn process_stereo_block(
             final_l = p.peak_delay_l.process(final_l) * gain;
             final_r = p.peak_delay_r.process(final_r) * gain;
         }
-        if bypassed {
-            // Keep the guard warm and bypass immediately, even mid-transient.
+        if enabled {
+            final_l = final_l.max(-limit).min(limit);
+            final_r = final_r.max(-limit).min(limit);
+        }
+        if !fade.wet() {
             let tap = look_samples + total_latency(sr, 0.0, ceiling_target, os_mode) as f32;
             let l = p.look_l.read_lagrange3(tap);
             let r = p.look_r.read_lagrange3(tap);
-            (final_l, final_r) = if ms_mode { (l + r, l - r) } else { (l, r) };
-        } else if enabled {
-            final_l = final_l.max(-limit).min(limit);
-            final_r = final_r.max(-limit).min(limit);
+            final_l = fade.mix(i, if ms_mode { l + r } else { l }, final_l);
+            final_r = fade.mix(i, if ms_mode { l - r } else { r }, final_r);
         }
         l_write[i] = final_l;
         r_write[i] = final_r;

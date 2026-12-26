@@ -911,7 +911,6 @@ impl<'a> PluginAudioProcessor<'a> {
             let final_r = mix_r * voice_scale * out_lin * cc_vol;
             out_l[i] = final_l;
             out_r[i] = final_r;
-            self.shared.scope.push((final_l + final_r) * 0.5);
         }
     }
 
@@ -1022,6 +1021,12 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.shared.scope.reset_fade();
+        for voice in &mut self.voices { *voice = WaveVoice::default(); }
+        self.next_age = 0;
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -1047,7 +1052,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // param, wake the main thread to recall it — apply_preset allocates
         // mip tables, which is forbidden on the audio thread.
 
-        let bypassed = self.shared.bypass.load(Ordering::Relaxed);
+        let fade = self.shared.scope.fade(self.shared.bypass.load(Ordering::Relaxed), audio.frames_count() as usize);
 
         for mut port_pair in &mut audio {
             let Some(channel_pairs) = port_pair.channels()?.into_f32() else {
@@ -1065,24 +1070,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 continue;
             };
             let frames = out_l.len().min(out_r.len());
-
-            if bypassed {
-                // Still read every event: a note-off or an automation point
-                // dropped here leaves a voice hung in sustain (or a param
-                // stale) once the plugin is un-bypassed. No render, so the
-                // bus/scope sees silence.
-                for ev in events.input.iter() {
-                    if let Some(core) = ev.as_core_event() {
-                        self.apply_core_event(&core);
-                    }
-                }
-                out_l[..frames].fill(0.0);
-                out_r[..frames].fill(0.0);
-                for extra in writers {
-                    extra.fill(0.0);
-                }
-                continue;
-            }
 
             for batch in events.input.batch() {
                 for ev in batch.events() {
@@ -1154,6 +1141,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 );
             }
 
+            self.shared.scope.instrument(fade, out_l, out_r);
             // Anything past the first two channels gets silence. The
             // iterator already sits past them, so no length check is needed.
             for extra in writers {

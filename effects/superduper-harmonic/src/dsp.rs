@@ -173,6 +173,18 @@ pub struct HarmonicCleaner {
 }
 
 impl HarmonicCleaner {
+    pub fn reset(&mut self) {
+        self.line_l.clear();
+        self.line_r.clear();
+        self.tracker.reset();
+        self.fast_env.reset();
+        self.slow_env.reset();
+        self.onset_gate = 0.;
+        self.voiced_gate = 0.;
+        self.last_f0 = 0.;
+        self.last_reduction = 0.;
+    }
+
     pub fn new(sr: f32) -> Self {
         let sr = sr.max(1.0);
         // Enough history for (K_MAX-1) periods of the lowest fundamental.

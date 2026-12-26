@@ -226,6 +226,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         Ok(Self { shared, engine, keydet })
     }
 
+    fn reset(&mut self) {
+        self.engine.reset();
+        self.keydet.reset();
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -243,26 +248,21 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             formant_st: load(P_FORMANT),
             mix: load(P_MIX),
             output_lin: 10f32.powf(load(P_OUTPUT) / 20.0),
-            bypassed: shared.bypass.load(Ordering::Relaxed),
+            bypassed: false,
         };
-        let params = bypass_as_dry(params);
         self.engine.set_mode(mode_from_param(load(P_MODE)));
-
-        // Bypass runs the engine at Mix 0 (see `bypass_as_dry`): the dry path
-        // stays on the latency delay, so bypass never moves PDC, and both
-        // engines keep being fed. The runner feeds the bus scope.
         let (engine, keydet) = (&mut self.engine, &mut self.keydet);
-        superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |_bypassed, read_l, write_l, r| {
+        superduper_synth_core::effect::run_ports_with(&**shared, &mut audio, |off, read_l, write_l, r| {
             let read_r: &[f32] = r.as_ref().map_or(read_l, |(rr, _)| rr);
             let kn = read_l.len().min(read_r.len());
             for i in 0..kn {
                 keydet.push((read_l[i] + read_r[i]) * 0.5);
             }
             match r {
-                Some((read_r, write_r)) => engine.process(read_l, read_r, write_l, write_r, &params),
+                Some((read_r, write_r)) => engine.process_host(read_l, read_r, write_l, write_r, &params, off),
                 None => {
                     let empty: &mut [f32] = &mut [];
-                    engine.process(read_l, read_l, write_l, empty, &params);
+                    engine.process_host(read_l, read_l, write_l, empty, &params, off);
                 }
             }
         })?;

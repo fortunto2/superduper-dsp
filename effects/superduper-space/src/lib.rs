@@ -197,11 +197,12 @@ impl<'a> PluginAudioProcessor<'a> {
         self.set_air(p.cutoff_hz);
         let sr = self.sample_rate;
         let bypassed = shared.bypass.load(Ordering::Relaxed);
+        let fade = shared.scope.fade(bypassed, n);
         let active = p.layout.channels();
         for c in 0..MAX_OUT {
             shared.live_gain[c].store(if bypassed { 0.0 } else { (p.gains[0][c] + p.gains[1][c]) * 0.5 }, Ordering::Relaxed);
         }
-        if bypassed {
+        if fade.dry() {
             // The input on its own two channels, the rest silent: what the
             // host hears with the plugin off, latency none.
             for (c, o) in outs.iter_mut().enumerate() {
@@ -235,14 +236,17 @@ impl<'a> PluginAudioProcessor<'a> {
                 mix[c] = 0.5 * (xl + xr) * lfe;
             }
             let (fl, fr) = mix.iter().enumerate().take(active).fold((0.0, 0.0), |acc, (c, v)| (acc.0 + v * fold[c].0, acc.1 + v * fold[c].1));
-            shared.scope.push(0.5 * (fl + fr));
+            shared.scope.push(fade.mix(i, 0.5 * (self.in_l[i] + self.in_r[i]), 0.5 * (fl + fr)));
             if p.monitor || outs[2].is_none() {
                 mix.fill(0.0);
                 mix[0] = fl;
                 mix[1] = fr;
             }
             for (c, o) in outs.iter_mut().enumerate() {
-                if let Some(o) = o { o[i] = mix[c]; }
+                if let Some(o) = o {
+                    let dry = match c { 0 => self.in_l[i], 1 => self.in_r[i], _ => 0. };
+                    o[i] = fade.mix(i, dry, mix[c]);
+                }
             }
         }
     }
@@ -287,6 +291,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             // a port rescan now that the plugin is inactive.
             main.rescan_ports();
         }
+    }
+
+    fn reset(&mut self) {
+        self.shared.scope.reset_fade();
+        self.air.fill(0.);
     }
 
     fn process(&mut self, process: Process, mut audio: Audio, mut events: Events) -> Result<ProcessStatus, PluginError> {

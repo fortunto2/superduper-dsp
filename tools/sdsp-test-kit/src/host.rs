@@ -70,8 +70,75 @@ pub fn render_layout<P: PluginUnderTest>(
     input_l: &[f32],
     input_r: Option<&[f32]>,
     reset_at: Option<usize>,
-    mut events: impl FnMut(usize, &mut EventBuffer) + Send,
+    events: impl FnMut(usize, &mut EventBuffer) + Send,
 ) -> (Vec<f32>, Vec<f32>) {
+    render_with_callbacks::<P>(sr, block, input_l, input_r, reset_at, events, false)
+}
+
+/// Service requested main-thread work between audio blocks in tests.
+pub fn render_with_callbacks<P: PluginUnderTest>(
+    sr: f64,
+    block: usize,
+    input_l: &[f32],
+    input_r: Option<&[f32]>,
+    reset_at: Option<usize>,
+    events: impl FnMut(usize, &mut EventBuffer) + Send,
+    callbacks: bool,
+) -> (Vec<f32>, Vec<f32>) {
+    render_layout_with_flush::<P>(sr, block, input_l, input_r, reset_at, &[], events, callbacks)
+}
+
+/// Flush these parameter changes immediately before reset, with no process
+/// call between them. Models a stopped transport and a GUI or host edit.
+pub fn render_layout_with_flush<P: PluginUnderTest>(
+    sr: f64,
+    block: usize,
+    input_l: &[f32],
+    input_r: Option<&[f32]>,
+    reset_at: Option<usize>,
+    before_reset: &[(u32, f64)],
+    events: impl FnMut(usize, &mut EventBuffer) + Send,
+    callbacks: bool,
+) -> (Vec<f32>, Vec<f32>) {
+    crate::transitions::rendered::<P>();
+    render_case::<P>(sr, block, input_l, input_r, reset_at, before_reset, events, callbacks, &[], &[], block).0
+}
+
+// Bypass is persisted state. Use the plugin's own schema between blocks.
+fn edited_state(instance: &mut PluginInstance<KitHost>, edits: &[(usize, f64)]) -> serde_json::Value {
+    use clack_extensions::state::PluginState;
+    let mut handle = instance.plugin_handle();
+    let mut bytes = Vec::new();
+    handle.get_extension::<PluginState>().expect("state").save(&mut handle, &mut bytes).unwrap();
+    let mut state: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(state["bypass"].is_boolean());
+    for &(id, v) in edits { state["params"][id] = v.into(); }
+    state
+}
+
+fn set_bypass(instance: &mut PluginInstance<KitHost>, state: &mut serde_json::Value, changes: &[(usize, bool)], pos: usize) {
+    use clack_extensions::state::PluginState;
+    if let Some(&(_, bypass)) = changes.iter().find(|(at, _)| *at == pos) {
+        state["bypass"] = bypass.into();
+        let bytes = serde_json::to_vec(state).unwrap();
+        let mut h = instance.plugin_handle();
+        h.get_extension::<PluginState>().unwrap().load(&mut h, &mut bytes.as_slice()).unwrap();
+    }
+}
+
+pub fn render_case<P: PluginUnderTest>(
+    sr: f64,
+    block: usize,
+    input_l: &[f32],
+    input_r: Option<&[f32]>,
+    reset_at: Option<usize>,
+    before_reset: &[(u32, f64)],
+    mut events: impl FnMut(usize, &mut EventBuffer) + Send,
+    callbacks: bool,
+    edits: &[(usize, f64)],
+    changes: &[(usize, bool)],
+    advertised: usize,
+) -> ((Vec<f32>, Vec<f32>), usize) {
     let channels = if input_r.is_some() { 2 } else { 1 };
     let input_r = input_r.unwrap_or(input_l);
     let entry =
@@ -84,21 +151,29 @@ pub fn render_layout<P: PluginUnderTest>(
         PluginInstance::<KitHost>::new(|_| KitHostShared, |_| (), &entry, P::ID, &host_info)
             .expect("plugin instantiates");
 
+    let mut state = if changes.is_empty() { serde_json::Value::Null } else { edited_state(&mut instance, edits) };
+    set_bypass(&mut instance, &mut state, changes, 0);
     let frames = input_l.len().min(input_r.len());
     let cfg = PluginAudioConfiguration {
         sample_rate: sr,
-        min_frames_count: block as u32,
-        max_frames_count: block as u32,
+        min_frames_count: 1,
+        max_frames_count: advertised as u32,
     };
     let stopped = instance.activate(|_, _| (), cfg).expect("activate");
 
+    let latency = {
+        let mut h = instance.plugin_handle();
+        h.get_extension::<clack_extensions::latency::PluginLatency>().map_or(0, |e| e.get(&mut h) as usize)
+    };
     let mut out_l = vec![0.0_f32; frames];
     let mut out_r = vec![0.0_f32; frames];
 
     // The API insists start_processing happens in an audio-thread context.
     let (ol, or) = (&mut out_l, &mut out_r);
     let stopped = std::thread::scope(|s| {
-        s.spawn(move || {
+        let (tick, ticks) = std::sync::mpsc::sync_channel(0);
+        let (done, resume) = std::sync::mpsc::sync_channel(0);
+        let audio = s.spawn(move || {
             let mut proc = stopped.start_processing().expect("start_processing");
             let mut in_ports = AudioPorts::with_capacity(2, 1);
             let mut out_ports = AudioPorts::with_capacity(2, 1);
@@ -111,12 +186,30 @@ pub fn render_layout<P: PluginUnderTest>(
             let mut out_ev = EventBuffer::with_capacity(256);
 
             let mut pos = 0;
-            while pos + block <= frames {
+            while pos < frames {
+                // Split at a state change, e.g. 47 frames then one more.
+                let block = changes.iter().map(|c| c.0).filter(|&at| at > pos)
+                    .min().unwrap_or(frames).min(pos + block).min(frames) - pos;
                 let mut in_l: Vec<f32> = input_l[pos..pos + block].to_vec();
                 let mut in_r: Vec<f32> = input_r[pos..pos + block].to_vec();
                 let mut chans: [&mut [f32]; 2] = [&mut in_l, &mut in_r];
 
-                if reset_at == Some(pos) { proc.reset(); }
+                if reset_at == Some(pos) {
+                    if !before_reset.is_empty() {
+                        use clack_common::events::{event_types::ParamValueEvent, Pckn};
+                        use clack_common::utils::{ClapId, Cookie};
+                        use clack_extensions::params::PluginParams;
+                        ev_buf.clear();
+                        out_ev.clear();
+                        for &(id, value) in before_reset {
+                            ev_buf.push(&ParamValueEvent::new(0, ClapId::new(id), Pckn::match_all(), value, Cookie::empty()));
+                        }
+                        let mut handle = proc.plugin_handle();
+                        let params = handle.get_extension::<PluginParams>().expect("params");
+                        params.flush_active(&mut handle, &ev_buf.as_input(), &mut OutputEvents::from_buffer(&mut out_ev));
+                    }
+                    crate::alloc::check_reset(!changes.is_empty(), || proc.reset());
+                }
                 ev_buf.clear();
                 out_ev.clear();
                 events(pos, &mut ev_buf);
@@ -162,14 +255,23 @@ pub fn render_layout<P: PluginUnderTest>(
                 ol[pos..pos + block].copy_from_slice(&blk_l);
                 or[pos..pos + block].copy_from_slice(&blk_r);
                 pos += block;
+                if callbacks || changes.iter().any(|&(at, _)| pos == at) {
+                    tick.send(pos).unwrap();
+                    resume.recv().unwrap();
+                }
             }
             proc.stop_processing()
-        })
-        .join()
+        });
+        while let Ok(pos) = ticks.recv() {
+            if callbacks { instance.call_on_main_thread_callback(); }
+            set_bypass(&mut instance, &mut state, changes, pos);
+            done.send(()).unwrap();
+        }
+        audio.join()
         .expect("audio thread")
     });
     drop(stopped);
-    (out_l, out_r)
+    ((out_l, out_r), latency)
 }
 
 /// Effects: signal in, signal out, no events.

@@ -210,6 +210,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) { self.shared.scope.reset_fade(); }
+
     fn process(
         &mut self,
         process: Process,
@@ -227,7 +229,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         superduper_dsp_sdk::clap_helpers::emit_param_edits(
             PARAMS, &self.shared.params, &self.shared.dirty_params, &self.shared.gesture_begin, &self.shared.gesture_end, events.output);
 
-        let bypassed = self.shared.bypass.load(Ordering::Relaxed);
+        let fade = self.shared.scope.fade(self.shared.bypass.load(Ordering::Relaxed), audio.frames_count() as usize);
         let sr = self.sample_rate;
 
         let root_target = self.shared.params[P_ROOT].load(Ordering::Relaxed);
@@ -253,7 +255,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                     Some(w) => w,
                     None => continue,
                 };
-                if bypassed {
+                if fade.dry() {
                     write.fill(0.0);
                     continue;
                 }
@@ -263,7 +265,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 // targets, so L and R follow one trajectory.
                 let sm = &mut self.smooth[ch_idx.min(1)];
 
-                for o in write.iter_mut() {
+                for (i, o) in write.iter_mut().enumerate() {
                     let root = sm.root.step(root_target, sr);
                     let cutoff = sm.cutoff.step(cutoff_target, sr);
                     let resonance = sm.resonance.step(resonance_target, sr);
@@ -292,7 +294,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                     mix *= 0.25; // normalise — 4 voices
 
                     let out_lin = 10f32.powf(output_db / 20.0);
-                    let final_sample = mix * out_lin;
+                    let final_sample = fade.mix(i, 0., mix * out_lin);
                     *o = final_sample;
                     if ch_idx == 0 { self.shared.scope.push(final_sample); } // one channel: L then R blocks read as seams
                 }

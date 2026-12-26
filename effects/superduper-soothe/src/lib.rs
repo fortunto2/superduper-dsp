@@ -577,6 +577,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         Ok(Self { shared, engine })
     }
 
+    fn reset(&mut self) { self.shared.scope.reset_fade(); }
+
     fn process(
         &mut self,
         process: Process,

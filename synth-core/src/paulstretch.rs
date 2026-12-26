@@ -458,10 +458,10 @@ impl PaulStretch {
         p: &StretchParams,
     ) {
         let n_frames = read_l.len().min(write_l.len());
-        // Start a new live take on bypass, or when a loop ends during it (Freeze
+        // Start a new live take on bypass, or when a loop ends during or on leaving it (Freeze
         // released, Length or Window raised past the take). Never replay pre-bypass
         // overlap or stop recording while dry. Frozen material stays put.
-        if p.bypassed && !self.holds_loop(p) && (!self.bypassed || self.was_frozen) {
+        if !self.holds_loop(p) && ((p.bypassed && !self.bypassed) || (self.bypassed && self.was_frozen)) {
             self.reset();
         }
         self.bypassed = p.bypassed;

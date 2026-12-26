@@ -612,6 +612,19 @@ pub struct Engine {
 }
 
 impl Engine {
+    pub fn reset(&mut self) {
+        for split in [&mut self.split_l, &mut self.split_r] {
+            for pair in split.lp.iter_mut().chain(&mut split.hp) {
+                pair.a.clear();
+                pair.b.clear();
+            }
+        }
+        self.shelf_l.fill(ShelfState::default());
+        self.shelf_r.fill(ShelfState::default());
+        self.env.fill(0.);
+        self.key_env.fill(0.);
+    }
+
     pub fn new(sr: f32, s: &Settings) -> Self {
         let s = s.sanitized(sr);
         let any_solo = (0..s.bands).any(|b| s.band[b].solo);

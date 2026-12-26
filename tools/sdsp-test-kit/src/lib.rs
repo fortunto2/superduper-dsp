@@ -34,6 +34,7 @@ pub mod host;
 pub mod params;
 pub mod probes;
 pub mod signals;
+pub mod transitions;
 pub mod window;
 
 pub use host::{render_effect, render_instrument, render_session, OutNote, PluginUnderTest, TransportSpec};
@@ -41,6 +42,7 @@ pub use host::{render_effect, render_instrument, render_session, OutNote, Plugin
 /// A set of named measurements compared against a stored snapshot.
 pub struct Suite {
     name: String,
+    transitions_checked: bool,
     path: PathBuf,
     measured: BTreeMap<String, f64>,
     /// Absolute tolerance per key, in the unit of that measurement.
@@ -51,8 +53,10 @@ pub struct Suite {
 impl Suite {
     /// `path` is usually `concat!(env!("CARGO_MANIFEST_DIR"), "/tests/quality.snap")`.
     pub fn new(name: impl Into<String>, path: impl AsRef<Path>) -> Self {
+        transitions::begin();
         Self {
             name: name.into(),
+            transitions_checked: false,
             path: path.as_ref().to_path_buf(),
             measured: BTreeMap::new(),
             tolerance: BTreeMap::new(),
@@ -78,6 +82,7 @@ impl Suite {
 
     /// Compare against the snapshot — or write it, with SDSP_UPDATE_SNAPSHOTS=1.
     pub fn finish(self) {
+        assert!(self.transitions_checked, "{}: missing record_table and transition checks", self.name);
         let updating = std::env::var("SDSP_UPDATE_SNAPSHOTS").is_ok();
         let existing = std::fs::read_to_string(&self.path).ok();
 

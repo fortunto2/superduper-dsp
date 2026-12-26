@@ -9,9 +9,10 @@ description = "Shared test harness for SuperDuper plugins — in-process CLAP ho
 atomic_float = "1"
 clack-host = { version = "0.1", features = ["clack-plugin"] }
 clack-plugin = "0.1"
-clack-extensions = { version = "0.1", features = ["params", "audio-ports", "log", "note-ports", "latency", "clack-host", "clack-plugin"] }
+clack-extensions = { version = "0.1", features = ["state", "params", "audio-ports", "log", "note-ports", "latency", "clack-host", "clack-plugin"] }
 clack-common = "0.1"
 superduper-synth-core = { path = "../../synth-core" }
 superduper-dsp-sdk = { path = "../../sdk" }
 clap-sys = "0.5"
+serde_json = "1"
 egui = "0.33"

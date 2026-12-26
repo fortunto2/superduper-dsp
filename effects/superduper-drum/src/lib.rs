@@ -369,6 +369,21 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.shared.scope.reset_fade();
+        self.kick = Kick::default();
+        self.snare = Snare::default();
+        self.hat_closed = HiHat::default();
+        self.hat_open = HiHat::default();
+        self.clap_voice = ClapVoice::default();
+        self.cowbell = Cowbell::default();
+        self.toms = Default::default();
+        for pad in &mut self.hits {
+            for hit in pad { hit.stop(); }
+        }
+        self.next_hit.fill(0);
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -385,7 +400,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         superduper_dsp_sdk::clap_helpers::emit_param_edits(
             PARAMS, &self.shared.params, &self.shared.dirty_params, &self.shared.gesture_begin, &self.shared.gesture_end, events.output);
 
-        let bypassed = self.shared.bypass.load(Ordering::Relaxed);
+        let fade = self.shared.scope.fade(self.shared.bypass.load(Ordering::Relaxed), audio.frames_count() as usize);
         let sr = self.sample_rate;
         let note_passthrough = self.shared.params[P_NOTE_OUT].load(Ordering::Relaxed) >= 0.5;
         // Read once per block: the layout must not change mid-batch, or a
@@ -444,13 +459,9 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 let start = batch.first_sample().min(frames);
                 let end = batch.next_batch_first_sample().unwrap_or(frames).min(frames);
                 if end <= start { continue; }
-                if bypassed {
-                    out_l[start..end].fill(0.0);
-                    out_r[start..end].fill(0.0);
-                } else {
-                    self.render_block(&mut out_l[start..end], &mut out_r[start..end], end - start, sr);
-                }
+                self.render_block(&mut out_l[start..end], &mut out_r[start..end], end - start, sr);
             }
+            self.shared.scope.instrument(fade, out_l, out_r);
         }
         if !handled {
             for ev in events.input {
@@ -722,7 +733,6 @@ impl<'a> PluginAudioProcessor<'a> {
 
             out_l[i] = l * master_lin;
             out_r[i] = r * master_lin;
-            self.shared.scope.push((out_l[i] + out_r[i]) * 0.5);
         }
     }
 }

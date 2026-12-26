@@ -187,6 +187,22 @@ pub struct Doubler {
 }
 
 impl Doubler {
+    pub fn reset(&mut self) {
+        self.ring_l.fill(0.);
+        self.ring_r.fill(0.);
+        self.ring_m.fill(0.);
+        self.hist.fill(150.);
+        self.write_pos = 0;
+        self.tracker.reset();
+        // Waking a dormant voice clears both of its overlap buffers.
+        for v in &mut self.voices { v.active = false; v.gain = 0.; }
+        self.lead.reset();
+        self.lead_running = false;
+        self.lead_warm = 0;
+        self.lead_blend = 0.;
+        self.lead_corr = 0.;
+    }
+
     pub fn new(sr: f32, max_frames: usize) -> Self {
         // The lead engine (Tuned Lead) is the same router Tune uses; its
         // latency is the instance's latency, so a mode switch never moves PDC.

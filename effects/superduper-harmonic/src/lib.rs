@@ -174,6 +174,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         Ok(Self { shared, cleaner })
     }
 
+    fn reset(&mut self) {
+        self.shared.scope.reset_fade();
+        self.cleaner.reset();
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -185,7 +190,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let shared = self.shared;
         let _denormals = superduper_synth_core::effect::begin_events(&**shared, &process, &mut events);
 
-        let bypassed = shared.bypass.load(Ordering::Relaxed);
         let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
         let p = HarmonicParams {
             amount: load(P_AMOUNT),
@@ -195,7 +199,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             output_lin: 10f32.powf(load(P_OUTPUT) / 20.0),
             range_hz: load(P_RANGE),
             mode: load(P_MODE).round() as u32,
-            bypassed,
+            bypassed: false,
         };
 
         let cleaner = &mut self.cleaner;

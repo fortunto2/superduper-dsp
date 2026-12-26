@@ -344,6 +344,11 @@ impl PitchShifter {
         out_r: &mut [f32],
         p: &PitchParams,
     ) {
+        self.process_tapped(in_l, in_r, out_l, out_r, p, |_, _, _| {});
+    }
+
+    pub(crate) fn process_tapped(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32],
+        out_r: &mut [f32], p: &PitchParams, mut dry_tap: impl FnMut(usize, f32, f32)) {
         let n = in_l.len().min(out_l.len());
         if p.bypassed {
             out_l[..n].copy_from_slice(&in_l[..n]);
@@ -416,6 +421,7 @@ impl PitchShifter {
                 let wr = self.out_ring[1][rp] / w;
                 let dl = self.in_ring[0][rp];
                 let dr = self.in_ring[1][rp];
+                dry_tap(i, dl, dr);
                 self.out_ring[0][rp] = 0.0;
                 self.out_ring[1][rp] = 0.0;
                 self.win_ring[rp] = 0.0;

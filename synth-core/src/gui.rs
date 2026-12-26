@@ -270,15 +270,10 @@ pub fn learn_param_row_g(
 }
 
 // ---------------------------------------------------------------------------
-// Live oscilloscope — a tiny lock-free ring buffer for the audio thread
-// to deposit recent samples in, and the GUI to read for visualisation.
-// Per-slot atomic so we never need a Mutex: audio thread bumps `head`
-// and stores into the slot; GUI walks backwards from head reading the
-// snapshot. Inconsistencies under load look like a slight wiggle, not
-// like dropouts — perfectly acceptable for a meter.
-// ---------------------------------------------------------------------------
-
+// Oscilloscope ring. A concurrent reader may see a partly refreshed trace.
 pub struct LiveScope {
+    // Per-instance audio-thread state. The UI never writes this during playback.
+    pub(crate) wet_frames: std::sync::atomic::AtomicU8,
     pub buf: Box<[AtomicF32]>,
     pub head: std::sync::atomic::AtomicUsize,
     /// For the bus publisher: the rate the pushed samples are at (plugins
@@ -309,6 +304,7 @@ impl LiveScope {
         let capacity = capacity.max(crate::bus_timeline::MIN_RING);
         let buf: Vec<AtomicF32> = (0..capacity).map(|_| AtomicF32::new(0.0)).collect();
         Self {
+            wet_frames: std::sync::atomic::AtomicU8::new(u8::MAX),
             buf: buf.into_boxed_slice(),
             head: std::sync::atomic::AtomicUsize::new(0),
             sample_rate: AtomicF32::new(48_000.0),
@@ -358,7 +354,11 @@ impl LiveScope {
         if v.is_finite() { v } else { -120.0 }
     }
 
-    pub fn set_sample_rate(&self, sr: f32) { self.sample_rate.store(sr, Ordering::Relaxed); }
+    pub fn set_sample_rate(&self, sr: f32) {
+        self.wet_frames.store(u8::MAX, Ordering::Relaxed);
+        self.sample_rate.store(sr, Ordering::Relaxed);
+    }
+
     /// Audio-thread: push one sample (mono). Lock-free.
     #[inline]
     pub fn push(&self, x: f32) {

@@ -306,6 +306,11 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.all_notes_off();
+        self.tune.reset();
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -320,7 +325,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
         let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
         let scale_idx = (load(P_SCALE).round() as usize).min(scale::NUM_SCALES - 1);
-        let params = TuneParams {
+        let mut params = TuneParams {
             key: load(P_KEY).round().clamp(0.0, 11.0) as u8,
             scale_mask: scale::SCALES[scale_idx].1,
             target: load(P_TARGET).round().clamp(0.0, 2.0) as u32,
@@ -332,7 +337,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             midi_note: self.midi_target(),
             use_swiftf0: load(P_MODEL) >= 0.5,
             engine: engine_from_param(load(P_ENGINE)),
-            bypassed: shared.bypass.load(Ordering::Relaxed),
+            bypassed: false,
         };
 
         // ---- Snapshot the sidechain reference (input port 1) ---------------
@@ -356,11 +361,9 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         }
 
         // ---- Process the main port (index 0) -------------------------------
-        // Bypass stays the DSP's own (params.bypassed): Tune drives its engine
-        // at Mix 0, so the dry path keeps its latency delay and bypass never
-        // moves PDC. The runner feeds the bus scope.
         let (sc_l, sc_r) = (&self.sc_l[..n_frames], &self.sc_r[..n_frames]);
-        superduper_synth_core::effect::run_main_port_with(&**shared, &mut audio, |_bypassed, read_l, write_l, r| {
+        superduper_synth_core::effect::run_main_port_with(&**shared, &mut audio, |off, read_l, write_l, r| {
+            params.bypassed = off;
             match r {
                 Some((read_r, write_r)) => self.tune.process(read_l, read_r, sc_l, sc_r, write_l, write_r, &params),
                 None => {

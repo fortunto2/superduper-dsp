@@ -346,3 +346,26 @@ fn max_feedback_with_coherent_grains_stays_bounded() {
     let peak = tail.iter().fold(0.0f32, |a, v| a.max(v.abs()));
     assert!(peak < 20.0, "feedback ran away: tail peak {peak}");
 }
+
+#[test]
+fn reset_keeps_a_frozen_grain_but_discards_unfinished_live_audio() {
+    struct Target;
+    impl sdsp_test_kit::PluginUnderTest for Target {
+        type Plugin = superduper_granular::SuperDuperGranular;
+        const ID: &'static std::ffi::CStr = c"co.superduperai.granular";
+    }
+    // The default grain spans 3840 frames. Freeze arrives in the host flush
+    // immediately before reset, with no intervening process call.
+    let residual = |at| {
+        let mut x = sine(375., at, 0.6);
+        x.resize(at + 96000, 0.);
+        let (l, r) = sdsp_test_kit::host::render_layout_with_flush::<Target>(
+            48000., 256, &x, Some(&x), Some(at),
+            &[(2, 0.), (3, 0.), (8, 1.)], |_, _| {}, false,
+        );
+        l[at..].iter().chain(&r[at..]).map(|v| v.abs()).fold(0., f32::max)
+    };
+    let short = residual(2560);
+    let held = residual(8192);
+    assert!(short < 1e-6 && held > 0.001, "unfinished {short}, held {held}");
+}

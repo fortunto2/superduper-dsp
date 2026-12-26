@@ -129,13 +129,13 @@ impl LoudnessMeter {
     /// Returns true when a 20 ms block
     /// boundary just rolled over (caller can poll meters at this rate
     /// to avoid per-sample read overhead).
-    /// Mono feed — BS.1770 dual-mono: one K-filter, channel sum = 2·k².
+    /// Mono feed — one K-filter, one channel of power.
     /// Exists because the limiter's mono branch used to call
     /// `process_stereo(x, x)` and pay for two identical filter chains.
     #[inline]
     pub fn process_mono(&mut self, x: f32) -> bool {
         let k = self.k_l.process(x);
-        self.block_sum += 2.0 * (k as f64) * (k as f64);
+        self.block_sum += (k as f64) * (k as f64);
         self.block_samples_remaining -= 1;
         if self.block_samples_remaining == 0 {
             self.commit_block();

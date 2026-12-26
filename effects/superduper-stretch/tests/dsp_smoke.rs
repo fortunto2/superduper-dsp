@@ -313,15 +313,53 @@ fn startup_obeys_mix_and_never_returns_to_an_empty_ring() {
             let p = StretchParams { window, stretch, mix, ..StretchParams::default() };
             let (l, r) = run(&mut fx, &input, &p);
             for out in [&l, &r] {
-                for (&y, &x) in out[..n - 1].iter().zip(&input) {
+                for (&y, &x) in out[..n / 2 - 1].iter().zip(&input) {
                     assert!((y - x * (1.0 - mix)).abs() < 1e-6);
                 }
                 if mix == 1.0 {
-                    for hop in out[n..].chunks_exact(n / 2) {
+                    for hop in out[n / 2..].chunks_exact(n / 2) {
                         assert!(rms(hop) > 1e-3, "empty hop at window {window}");
                     }
                 }
             }
         }
+    }
+}
+
+#[test]
+fn a_first_sample_hit_survives_and_reset_empties_the_tail() {
+    struct Target;
+    impl sdsp_test_kit::PluginUnderTest for Target {
+        type Plugin = superduper_stretch::SuperDuperStretch;
+        const ID: &'static std::ffi::CStr = c"co.superduperai.stretch";
+    }
+    let mut x = vec![0.; 65536];
+    x[0] = 1.;
+    let (hit, _) = sdsp_test_kit::render_effect::<Target>(48000., &x, &x);
+    assert!(rms(&hit[8192..16384]) > 1e-5, "lost first hit");
+}
+
+#[test]
+fn reset_discards_stretch_history() {
+    struct Target;
+    impl sdsp_test_kit::PluginUnderTest for Target {
+        type Plugin = superduper_stretch::SuperDuperStretch;
+        const ID: &'static std::ffi::CStr = c"co.superduperai.stretch";
+    }
+    let mut x = sine(330., 32768, 0.25);
+    x.resize(65536, 0.);
+    let (y, _) = sdsp_test_kit::host::render_layout::<Target>(48000., 512, &x, Some(&x), Some(32768), |_, _| {});
+    assert!(rms(&y[..32768]) > 0.001 && rms(&y[32768..]) == 0.);
+}
+
+#[test]
+fn larger_window_keeps_playing() {
+    let mut fx = PaulStretch::new(SR);
+    let mut p = StretchParams { window: 0, mix: 1., ..StretchParams::default() };
+    run(&mut fx, &sine(330., 8192, 0.25), &p);
+    p.window = 4;
+    let (l, _) = run(&mut fx, &sine(330., 98304, 0.25), &p);
+    for (i, hop) in l.chunks_exact(2048).enumerate() {
+        assert!(rms(hop) > 1e-4, "empty hop {i}");
     }
 }

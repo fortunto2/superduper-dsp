@@ -114,16 +114,15 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         // Paint per-band cut bars hanging from the top of the strip.
         // Deeper bar = more reduction at that band's centre frequency.
         let painter = ui.painter_at(scope_rect);
-        let max_cut = (state.shared.params[P_AMOUNT].load(Ordering::Relaxed)
-            + state.shared.params[P_KEY_DEPTH].load(Ordering::Relaxed)).max(1.0);
+        let max_cut = state.shared.params[P_AMOUNT].load(Ordering::Relaxed).max(1.0);
         let cut_colour = egui::Color32::from_rgb(230, 100, 90);
         let mut hottest = (0usize, 0.0f32);
         for b in 0..N_BANDS {
             let f = state.shared.band_freq_hz[b].load(Ordering::Relaxed);
             let cut = state.shared.band_cut_db[b].load(Ordering::Relaxed); // negative or zero
             let depth = (-cut).clamp(0.0, max_cut);
-            if -cut > hottest.1 {
-                hottest = (b, -cut);
+            if depth > hottest.1 {
+                hottest = (b, depth);
             }
             if depth < 0.05 {
                 continue;
@@ -189,7 +188,11 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 &[
                     (
                         "What it does",
-                        "The mid spectrum is compared with a trimmed average over 1.5 octaves. Peaks above |Sens| drive 24 stereo EQ cuts. Amount caps each resonance cut.",
+                        "24-band filter bank measures the energy in each log-spaced band \
+                         and compares it to a sliding average of its 4 neighbours \
+                         (\"baseline\"). When a band sticks out more than |`Sens`| dB above \
+                         baseline, the plugin drops a dynamic peaking-EQ cut at that band's \
+                         centre. Cut depth scales with the excess up to `Amount`.",
                     ),
                     (
                         "Tuning",
@@ -201,7 +204,10 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                     ),
                     (
                         "Modes",
-                        "Soft, Sharp and Hard request 1.71, 3 and 4.29 dB per dB over threshold.",
+                        "Soft (0.4×) — gentle, only the hottest peaks pull. Sharp (0.7×, \
+                         default) — leans into peaks but stays musical. Hard (1.0×) — \
+                         every dB above baseline = a dB cut. Mastering material → Soft. \
+                         Aggressive vocal cleanup → Hard.",
                     ),
                     (
                         "Spectrum readout",

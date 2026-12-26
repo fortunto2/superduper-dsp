@@ -5,35 +5,40 @@ differently than before.
 
 ## Unreleased
 
-- Soothe compares each peak with a wider stretch of the spectrum. At the old settings
-  (Amount 6 dB, Sharp, 100% wet), a steady 2 kHz tone lost 7.45 dB instead of 0.15 dB.
-  Check sustained notes and Hi automation. **Changes the sound of existing mixes.**
-- Delay in Slap leaves the left side direct and delays the right by 25 ms. Haas Width on a
-  mono line gained 3.5 LU in stereo. **Changes the sound of existing mixes** using Slap.
-- Stretch plays only the dry share until the first window fills (341 ms at the default window
-  at 48 kHz). The wash then continues through the old gap. On a six-second test the default
-  lost 0.3 LU and Classic gained 1.8 LU. **Changes the sound of existing mixes** at startup.
-- NAM passes the first stack's output to the second before projection and reads the last
-  scale from the weights. Three Fender captures gained 3.60–4.73 LU on a pluck. The model
-  starts with silence in its history and the wet path removes the settled offset. On the SM57
-  capture the first 100 ms of silence had peaked at −38.5 dBFS. **Changes the sound of existing mixes.**
-- Limiter checks four more positions between samples with True Peak on. The worst click went
-  from 0.150 to 0.024 dB over Ceiling. The dense music test changed by less than 0.001 LU.
-  **Changes the sound of existing mixes** where those peaks set the gain.
-- New instances, recipes that omit a setting and factory recalls can change level. On a drum
-  test Compressor gained 4.20 LU, Delay 1.70, Supermass 1.62, Chorus 2.38, Formant 4.96
-  and Granular 6.90. Space's stereo fold lost 3.44 LU. Explicitly saved values stay put.
-- Factory levels change on Sampler, Wave, Kubyz, Wind, Ambient and Drum. On one phrase the
-  Sampler 6 to 7 jump fell from 16.1 to 1.6 LU and the Wave 11 to 12 drop from 11.7 to
-  1.7 LU. Pad 10 starts closer to pitch (C4 went from 19.6 cents sharp to 0.2 cents flat).
-- Soothe adds Ring Hunter, revises the factory presets and lets Hi go down to 700 Hz.
-- NAM reads the capture rate at the file root for its warning. It still runs at the host rate.
-  A capture needing an external conditioning model (condition_dsp) is rejected.
-- Spectrum and the sdsp-chain render report gate long pauses correctly. A 20-second gap
-  had put the reading 3.08 LU high. The check command also counts mono once and checks
-  overlapping short-term windows.
-- Compressor and Limiter show reductions past the end of the bar. The reading now falls back
-  at the same rate at different host block sizes.
+- Delay in Slap keeps the left channel dry even while ducking. The right echo
+  starts at 25 ms, including after a seek. Mono uses 25 ms too.
+  **Changes the sound of existing mixes** using Slap.
+- Stretch includes the first hit in the wet sound. At 48 kHz the default wet
+  start takes 171 ms. The dry share plays while it fills. Larger windows
+  keep the previous size playing until enough audio arrives.
+  **Changes the sound of existing mixes** at startup and during window changes.
+- NAM adds the first stack's output before the next projection and reads the
+  final scale from the capture. Three Fender captures gained 3.60–4.73 LU on
+  a pluck. Peaks can rise too. WaveNet and LSTM start with a history of
+  silence. The wet path removes the settled offset.
+  **Changes the sound of existing mixes.**
+- Limiter checks four more positions between samples with True Peak on. The
+  worst test click went from 0.150 to 0.024 dB over Ceiling. Six dense renders
+  changed by less than 0.001 LU. **Changes the sound of existing mixes**
+  where those peaks set the gain.
+- New instances, omitted settings and factory recalls can change level. On a
+  drum test Delay gained 1.70 LU, Supermass 1.62, Chorus 2.38, Formant 4.96
+  and Granular 6.90. Space's stereo fold lost 3.44 LU. Peaks can rise too.
+  Compressor opens at 0 dB Makeup. Recalling its Default preset sets +4.2 dB.
+- Factory levels change on Sampler, Wave, Wind, Ambient and Drum. On one
+  phrase the Sampler 6 to 7 jump fell from 16.1 to 1.6 LU and the Wave
+  11 to 12 drop from 11.7 to 1.7 LU. Louder patches can raise peaks.
+  Pad 10 starts closer to pitch (C4 went from 19.6 cents sharp to 0.2 cents flat).
+- NAM reads the capture rate at the file root for its warning. It still runs
+  at the host rate. Captures needing an external conditioning model are
+  rejected. Missing or unsupported files recall Warm Tube and keep the path.
+- Stretch and Limiter clear old audio on a seek. Limiter treats non-finite input
+  as silence and counts one channel on its mono loudness display.
+- Spectrum and the sdsp-chain render report gate long pauses correctly. A
+  20-second gap had put the reading 3.08 LU high. The check command counts
+  mono once and checks overlapping short-term windows.
+- Compressor and Limiter show reductions past the end of the bar. The reading
+  falls back at the same rate at different host block sizes.
 
 ## 0.21.3 (2026-12-26)
 

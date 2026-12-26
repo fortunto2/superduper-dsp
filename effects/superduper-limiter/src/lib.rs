@@ -280,6 +280,26 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.look_l.clear();
+        self.look_r.clear();
+        self.upsampler_l = Upsampler4x::default();
+        self.upsampler_r = Upsampler4x::default();
+        self.smooth_gain = GainSmoother::default();
+        self.gain_env = 1.;
+        self.smooth_input = SmoothedParam::new(self.shared.params[P_INPUT].load(Ordering::Relaxed));
+        self.dither_rng_a = 0x1234_5678;
+        self.dither_rng_b = 0xABCD_EF01;
+        self.meter_smooth = 0.;
+        self.loudness.reset();
+        self.out_tp.reset();
+        self.shared.gain_reduction_db.store(0., Ordering::Relaxed);
+        self.shared.headroom_db.store(0., Ordering::Relaxed);
+        self.shared.lufs_short_term.store(-100., Ordering::Relaxed);
+        self.shared.lufs_integrated.store(-100., Ordering::Relaxed);
+        self.shared.true_peak_dbtp.store(f32::NEG_INFINITY, Ordering::Relaxed);
+    }
+
     fn process(
         &mut self,
         process: Process,
@@ -306,6 +326,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // 1/32768 of full scale. ±0.5 LSB → amplitude 1/65536.
         let dither_amp = if dither_on { 1.0 / 65536.0 } else { 0.0 };
 
+        let finite = |x: f32| if x.is_finite() { x } else { 0. };
         let ceiling_lin = 10f32.powf(ceiling_db / 20.0);
         let mut max_gr_db: f32 = 0.0;
         if self.shared.meter_reset.swap(false, Ordering::Relaxed) {
@@ -333,7 +354,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                     let input_db = self.smooth_input.step(input_target, sr);
                     let input_lin = 10f32.powf(input_db / 20.0);
 
-                    let x = l_read[i] * input_lin;
+                    let x = finite(l_read[i] * input_lin);
                     // Upsampler always fed, so toggling True Peak on finds warm history.
                     let tp = self.upsampler_l.peak8(x);
                     let peak = if true_peak_on { tp } else { self.look_l.read_int(DET_DELAY).abs() };
@@ -371,8 +392,8 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
                 let input_db = self.smooth_input.step(input_target, sr);
                 let input_lin = 10f32.powf(input_db / 20.0);
 
-                let xl = l_read[i] * input_lin;
-                let xr = r_read[i] * input_lin;
+                let xl = finite(l_read[i] * input_lin);
+                let xr = finite(r_read[i] * input_lin);
 
                 // Upsamplers always fed, so toggling True Peak on finds warm history.
                 let (tp_l, tp_r) = (self.upsampler_l.peak8(xl), self.upsampler_r.peak8(xr));
@@ -413,7 +434,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
             }        })?;
 
         // Meter smoothing — show the strongest GR with 150 ms decay.
-        let release_coef = meter_release(audio.frames_count() as u32, sr);
+        let release_coef = (-(audio.frames_count() as f32) / (0.15 * sr)).exp();
         if max_gr_db < self.meter_smooth {
             self.meter_smooth = max_gr_db;
         } else {
@@ -609,6 +630,8 @@ impl DefaultPluginFactory for SuperDuperLimiter {
         init_logging();
         slog!("new_shared: Limiter — build {} ({})", build_num!(), build_date!());
         let shared = PluginShared::new();
+        #[cfg(test)]
+        meter_tests::LAST.with(|v| v.replace(Some(shared.shared_handle())));
         superduper_synth_core::gui::spawn_bus_publisher_mcp("SuperDuper Limiter", &shared.inner, |s| &s.scope, Some(superduper_synth_core::gui::ParamsAccess { defs: PARAMS, values: |s| &s.params, dirty: Some(|s| &s.dirty_params) }), None);
         Ok(shared)
     }
@@ -639,18 +662,5 @@ fn gr_readout(db: f32) -> f32 {
     db.min(0.0)
 }
 
-#[test]
-fn reduction_beyond_bar_range() {
-    assert_eq!(gr_readout(-34.5), -34.5);
-}
-fn meter_release(frames: u32, sr: f32) -> f32 {
-    (-(frames as f32) / (0.15 * sr)).exp()
-}
-
-#[test]
-fn meter_decay_follows_elapsed_time() {
-    for n in [1, 64, 512] {
-        let fall = meter_release(n, 48000.0).powi(46080 / n as i32);
-        assert!((fall - (-6.4_f32).exp()).abs() < 0.00001);
-    }
-}
+#[cfg(test)]
+mod meter_tests;

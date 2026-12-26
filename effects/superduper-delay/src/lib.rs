@@ -261,14 +261,22 @@ fn store_host_tempo(shared: &PluginShared, t: &clack_plugin::events::event_types
 }
 
 impl<'a> PluginAudioProcessor<'a> {
+    fn initial_times(shared: &PluginShared, sr: f32) -> (f32, f32) {
+        let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
+        if load(P_MODE).round() == 2.0 {
+            return (0.025 * sr, 0.025 * sr);
+        }
+        let time = load(P_TIME);
+        (time * 0.001 * sr, (time + load(P_WIDTH)).max(1.0) * 0.001 * sr)
+    }
+
     /// Fresh state at `sr`, smoothers snapped to the current params (also the
     /// tests' way in, without a host).
     fn new(shared: &'a PluginShared, sr: f32, max_frames: usize) -> Self {
         let max_samples = (sr * MAX_DELAY_SECONDS) as usize;
 
         let load = |i: usize| shared.params[i].load(Ordering::Relaxed);
-        let time_l = load(P_TIME) * 0.001 * sr;
-        let time_r = (load(P_TIME) + load(P_WIDTH)).max(1.0) * 0.001 * sr;
+        let (time_l, time_r) = Self::initial_times(shared, sr);
 
         Self {
             shared,
@@ -312,9 +320,9 @@ impl PluginAudioProcessor<'_> {
         self.key = key::KeyEnvelope::default();
         let sr = self.sample_rate;
         let load = |i: usize| self.shared.params[i].load(Ordering::Relaxed);
-        let (time, width) = (load(P_TIME), load(P_WIDTH));
-        self.slew_time_l = SlewLimiter2Pole::new(time * 0.001 * sr);
-        self.slew_time_r = SlewLimiter2Pole::new((time + width).max(1.0) * 0.001 * sr);
+        let (l, r) = Self::initial_times(self.shared, sr);
+        self.slew_time_l = SlewLimiter2Pole::new(l);
+        self.slew_time_r = SlewLimiter2Pole::new(r);
         self.smooth_feedback = SmoothedParam::new(load(P_FEEDBACK));
         self.smooth_tone = SmoothedParam::new(load(P_TONE));
         self.smooth_drive = SmoothedParam::new(load(P_DRIVE));
@@ -452,7 +460,7 @@ fn stereo_process(
             let duck_gain = p.ducker.process(key, key, sr, duck_amount, duck_attack, duck_release)
                 * key::duck_gain(p.key.tick(), p.key_duck);
 
-            let time_l = p.slew_time_l.step(target_l, sr, 30.0);
+            let time_l = p.slew_time_l.step(if slap_mode { 0.025 * sr } else { target_l }, sr, 30.0);
             let cleaned = p.dc_l.process(dry);
             let tap_l = p.delay_l.read_lagrange3(time_l);
             let filtered = p.tone_l.process(tap_l, sr, tone);
@@ -557,8 +565,7 @@ fn stereo_process(
         // Final mix — dry passes through unaffected; wet is ducked by the
         // sidechain envelope so a loud vocal pushes the delay tail back.
         // Slap keeps L at zero delay. The R line already carries delayed L.
-        let wet_l = if slap_mode { dry_l } else { sat_l };
-        let out_l = dry_l * (1.0 - mix) + wet_l * duck_gain * mix;
+        let out_l = if slap_mode { dry_l } else { dry_l * (1.0 - mix) + sat_l * duck_gain * mix };
         let out_r = dry_r * (1.0 - mix) + sat_r * duck_gain * mix;
         l_write[i] = out_l;
         r_write[i] = out_r;

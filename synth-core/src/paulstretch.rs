@@ -139,7 +139,7 @@ pub struct PaulStretch {
     frozen: bool,
     /// Write position captured when Freeze engaged (end of the frozen region).
     anchor: usize,
-    /// True once the ring holds at least one full window of audio.
+    /// Number of input samples captured since reset.
     primed_samples: usize,
     /// Whether the read head has been placed relative to the write head yet.
     read_seeded: bool,
@@ -217,6 +217,7 @@ impl PaulStretch {
         self.frozen = false;
         self.primed_samples = 0;
         self.read_seeded = false;
+        self.rng = Xorshift::new(0x9E37_79B9);
     }
 
     /// Read position as a fraction of the ring — for a GUI playhead.
@@ -268,6 +269,9 @@ impl PaulStretch {
 
         // A window-size change invalidates the accumulator's overlap state.
         if self.cur_window != n {
+            if n > self.cur_window && !self.frozen {
+                self.read = self.write as f64 - n as f64;
+            }
             self.accum_l.fill(0.0);
             self.accum_r.fill(0.0);
             self.out_pos = 0;
@@ -478,7 +482,7 @@ impl PaulStretch {
             }
 
             // No wet frame yet. Keep only the requested dry contribution.
-            if self.primed_samples < n_window {
+            if !self.read_seeded && self.primed_samples < n_window / 2 {
                 write_l[i] = dry_l * (1.0 - mix) * p.output_lin;
                 if !write_r.is_empty() && i < write_r.len() {
                     write_r[i] = dry_r * (1.0 - mix) * p.output_lin;
@@ -487,14 +491,20 @@ impl PaulStretch {
             }
 
             if !self.read_seeded {
-                // First frame: read the window that was just captured, not a
-                // position half a ring back where the buffer is still empty.
+                // The zeroed ring supplies the first half of the frame.
+                // Sample zero now lands on the peak of the analysis window.
                 self.read = self.write as f64 - n_window as f64;
                 self.read_seeded = true;
             }
             // out_pos == 0 means the last hop is spent, so a frame is due.
             if self.out_pos == 0 {
-                self.render_frame(p);
+                // Keep draining the old size until the new frame has enough input.
+                if self.primed_samples < n_window / 2 {
+                    let window = WINDOW_SIZES.iter().position(|&n| n == self.cur_window).unwrap_or(0);
+                    self.render_frame(&StretchParams { window, ..*p });
+                } else {
+                    self.render_frame(p);
+                }
             }
 
             let wet_l = self.accum_l[self.out_pos];

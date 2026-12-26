@@ -104,6 +104,10 @@ code non-zero on failure so CI can gate on it.
   no batched matmuls, no allocations in `process()`.
 - The audio thread uses `try_lock` and defers a model swap if the lock is busy.
 
+If a saved capture cannot load, Warm Tube plays instead. The window
+distinguishes a missing file from an unsupported capture. Saving again
+keeps the path so the project can find the file later.
+
 ## Sample rate
 
 The network runs at the project's sample rate with no resampling. NAM captures

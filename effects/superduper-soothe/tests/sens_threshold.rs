@@ -25,11 +25,8 @@ fn rms(x: &[f32]) -> f32 {
 }
 
 fn defaults() -> (Engine, BlockParams) {
-    use superduper_soothe::*;
-    let v = |i: usize| PARAMS[i].default as f32;
-    let e = Engine::new(SR, v(P_LO), v(P_HI), v(P_Q), v(P_AMOUNT), v(P_SENS), v(P_MIX), v(P_OUTPUT));
-    let p = BlockParams { amount: v(P_AMOUNT), sens: v(P_SENS), mix: v(P_MIX), output_db: v(P_OUTPUT),
-        ratio: 3.0, attack_ms: v(P_ATTACK), release_ms: v(P_RELEASE) };
+    let e = Engine::new(SR, 300.0, 10_000.0, 5.0, 6.0, -6.0, 1.0, 0.0);
+    let p = BlockParams { amount: 6.0, sens: -6.0, mix: 1.0, output_db: 0.0, ratio: 0.7, attack_ms: 5.0, release_ms: 80.0 };
     (e, p)
 }
 
@@ -65,9 +62,12 @@ fn silence_opens_no_cuts() {
 
 #[test]
 fn a_real_resonance_is_still_cut() {
-    // A strong 2 kHz tone in noise must engage Hard mode.
+    // Noise plus a loud 2 kHz tone. The bandpass skirts overlap (bands are
+    // 0.245 octave apart), so the tone's band stands ~10 dB above its
+    // neighbours' mean: at Sens -6 that is a ~1 dB cut, at an aggressive
+    // Sens -1 / Hard it must be a deep one.
     let mut e = Engine::new(SR, 300.0, 10_000.0, 5.0, 12.0, -1.0, 1.0, 0.0);
-    let p = BlockParams { amount: 12.0, sens: -1.0, mix: 1.0, output_db: 0.0, ratio: 30.0 / 7.0, attack_ms: 5.0, release_ms: 80.0 };
+    let p = BlockParams { amount: 12.0, sens: -1.0, mix: 1.0, output_db: 0.0, ratio: 1.0, attack_ms: 5.0, release_ms: 80.0 };
     let n = 2 * SR as usize;
     let nz = noise(n, 0.05);
     let x: Vec<f32> = (0..n).map(|i| nz[i] + 0.3 * (core::f32::consts::TAU * 2000.0 * i as f32 / SR).sin()).collect();
@@ -81,7 +81,7 @@ fn a_real_resonance_is_still_cut() {
 #[test]
 fn output_trim_applies_at_mix_zero() {
     let mut e = Engine::new(SR, 300.0, 10_000.0, 5.0, 6.0, -6.0, 0.0, -6.0);
-    let p = BlockParams { amount: 6.0, sens: -6.0, mix: 0.0, output_db: -6.0, ratio: 3.0, attack_ms: 5.0, release_ms: 80.0 };
+    let p = BlockParams { amount: 6.0, sens: -6.0, mix: 0.0, output_db: -6.0, ratio: 0.7, attack_ms: 5.0, release_ms: 80.0 };
     let x = noise(SR as usize / 4, 0.3);
     let y = render(&mut e, &p, &x);
     let g = 20.0 * (rms(&y) / rms(&x)).log10();
@@ -99,16 +99,4 @@ fn a_nan_sample_does_not_latch() {
     let y = render(&mut e, &p, &x);
     assert!(y[3000..].iter().all(|v| v.is_finite()), "output went non-finite after the glitch");
     assert!(rms(&y[10_000..]) > 0.05);
-}
-
-#[test]
-fn ring_hunter_restarts_identically() {
-    let mut e = Engine::new(SR, 1000.0, 8000.0, 11.0, 7.0, -6.0, 1.0, 0.0);
-    let p = BlockParams { amount: 7.0, sens: -6.0, mix: 1.0, output_db: 0.0,
-        ratio: 3.0, attack_ms: 4.0, release_ms: 50.0 };
-    let x: Vec<_> = (0..24000).map(|i| (i as f32 * std::f32::consts::TAU * 2350.0 / SR).sin()).collect();
-    let first = render(&mut e, &p, &x);
-    assert!(rms(&first[12000..]) < 0.55 * rms(&x[12000..]));
-    e.reset();
-    assert_eq!(render(&mut e, &p, &x), first);
 }

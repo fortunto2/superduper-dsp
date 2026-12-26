@@ -285,6 +285,12 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         })
     }
 
+    fn reset(&mut self) {
+        self.stretch.reset();
+        self.shared.read_phase.store(0., Ordering::Relaxed);
+        self.shared.write_phase.store(0., Ordering::Relaxed);
+    }
+
     fn process(
         &mut self,
         process: Process,

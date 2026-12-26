@@ -3,7 +3,7 @@
 //!
 //! The 24 peaking cuts cascade 0.245 octave apart and their skirts overlap,
 //! so before 2026-10-21 a 12 dB key cut on every band measured −25.7 dB at
-//! the centres at Q 5 (the old default), −55 dB at Q 2 and a −15/−8 dB comb at
+//! the centres at Q 5 (the default), −55 dB at Q 2 and a −15/−8 dB comb at
 //! Q 12. The engine now scales the key cut per band by the cascade's
 //! response (`Engine::key_scale`), computed when the banks are rebuilt.
 //!
@@ -62,7 +62,7 @@ fn gain_at(inp: &[f32], out: &[f32], hz: f32) -> f32 {
 /// (0 dBFS everywhere) at Key Depth `depth`, Amount 0.
 fn render_keyed(q: f32, depth: f32) -> (Vec<f32>, Vec<f32>, [f32; N_BANDS]) {
     let mut e = Engine::new(SR, 300.0, 10_000.0, q, 0.0, -6.0, 1.0, 0.0);
-    let p = BlockParams { amount: 0.0, sens: -6.0, mix: 1.0, output_db: 0.0, ratio: 3.0, attack_ms: 5.0, release_ms: 80.0 };
+    let p = BlockParams { amount: 0.0, sens: -6.0, mix: 1.0, output_db: 0.0, ratio: 0.7, attack_ms: 5.0, release_ms: 80.0 };
     let key_cut = e.key_cuts(|_| 0.0, depth, 24.0);
     let x = noise(4 * SR as usize, 0.3);
     let mut out = vec![0.0; x.len()];

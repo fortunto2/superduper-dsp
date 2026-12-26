@@ -3,7 +3,7 @@ use crate::{P_ATTACK, P_CURVE, P_KNEE, P_MAKEUP, P_MIX, P_RANGE, P_RATIO, P_RELE
 superduper_dsp_sdk::define_preset!(PARAMS);
 
 pub static PRESETS: &[Preset] = &[
-    Preset::from_overrides("Default", &[]),
+    Preset::from_overrides("Default", &[(P_MAKEUP, 4.2)]),
 
     // Transparent vocal — gentle ratio, soft knee, medium release.
     Preset::from_overrides("Vocal Lead", &[
@@ -124,7 +124,7 @@ mod tests {
 
 #[test]
 fn factory_makeup_settings() {
-    assert_eq!(crate::PARAMS[crate::P_MAKEUP].default as f32, 4.2);
+    assert_eq!(crate::PARAMS[crate::P_MAKEUP].default as f32, 0.0);
     let expected = [
         [4.2],
         [3.0],

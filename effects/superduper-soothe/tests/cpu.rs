@@ -9,7 +9,7 @@ use superduper_soothe::{BlockParams, Engine, N_BANDS};
 fn engine_cost_per_sample() {
     let sr = 48_000.0;
     let mut e = Engine::new(sr, 300.0, 10_000.0, 5.0, 6.0, -6.0, 1.0, 0.0);
-    let p = BlockParams { amount: 6.0, sens: -6.0, mix: 1.0, output_db: 0.0, ratio: 3.0, attack_ms: 5.0, release_ms: 80.0 };
+    let p = BlockParams { amount: 6.0, sens: -6.0, mix: 1.0, output_db: 0.0, ratio: 0.7, attack_ms: 5.0, release_ms: 80.0 };
     let key = [0.0; N_BANDS];
     let mut s = 0x1234_5678u32;
     let x: Vec<f32> = (0..sr as usize)

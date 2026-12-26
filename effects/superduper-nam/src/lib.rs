@@ -195,6 +195,12 @@ struct NamState {
     model_path: Option<std::path::PathBuf>,
 }
 
+fn fallback_name(path: &std::path::Path) -> String {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("model");
+    let reason = if path.exists() { "not supported" } else { "not found" };
+    format!("{BUILTIN_NAME}: {stem} {reason}")
+}
+
 impl SharedParamsInner {
     /// Hand a freshly parsed model to the audio thread (main/GUI thread only). The model
     /// the previous swap retired is freed here, off the audio thread.
@@ -223,8 +229,7 @@ impl SharedParamsInner {
                 }
                 Err(e) => {
                     slog!("activate: saved model {:?} failed: {}", path, e);
-                    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("model");
-                    *self.current_model_name.lock() = format!("{BUILTIN_NAME}: {stem} not found");
+                    *self.current_model_name.lock() = fallback_name(&path);
                     self.model_sr.store(DEFAULT_MODEL_RATE, Ordering::Relaxed);
                     return make_default_net();
                 }
@@ -276,18 +281,12 @@ impl SharedParamsInner {
         self.active_preset.store(state.base.active_preset, Ordering::Relaxed);
         *self.scope.key_track.lock() = state.base.key_track;
         let Some(path) = state.model_path else { return Ok(()) };
-        if self.current_model_path.lock().as_ref() == Some(&path) {
-            return Ok(());
-        }
         match try_load_nam(&path) {
             Ok((net, name, rate)) => self.queue_model(net, name, Some(path), rate),
             Err(e) => {
                 // Keep the path, so saving again on this machine does not lose it.
                 slog!("state: model {:?} failed: {}", path, e);
-                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("model").to_string();
-                drop(self.pending_net.lock().take());
-                *self.current_model_name.lock() = format!("{BUILTIN_NAME}: {stem} not found");
-                *self.current_model_path.lock() = Some(path);
+                self.queue_model(make_default_net(), fallback_name(&path), Some(path), DEFAULT_MODEL_RATE);
             }
         }
         Ok(())
@@ -934,9 +933,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn refused_restore_replaces_the_running_amp() {
+        let dir = std::env::temp_dir().join(format!("sdsp-nam-refused-{}", std::process::id()));
+        let path = linear_nam(&dir);
+        let s = PluginShared::new();
+        let (mut net, name, rate) = try_load_nam(&path).unwrap();
+        s.queue_model(make_default_net(), name, Some(path.clone()), rate);
+        let json = s.save_state_json();
+        drop(s.pending_net.lock().take());
+        std::fs::write(&path, r#"{"architecture":"Unknown","config":{},"weights":[]}"#).unwrap();
+        s.load_state_json(&json).unwrap();
+        swap_pending_model(&s, &mut net, &mut None);
+        assert_eq!(net.param_count(), make_default_net().param_count());
+        assert!(s.current_model_name.lock().contains("not supported"));
+        assert!(s.save_state_json().contains("tiny.nam"));
+        assert_eq!(s.startup_model().param_count(), make_default_net().param_count());
+        assert!(s.current_model_name.lock().contains("not supported"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn refused_file_is_distinct_from_a_missing_file() {
+        let dir = std::env::temp_dir().join(format!("sdsp-nam-label-{}", std::process::id()));
+        let path = linear_nam(&dir);
+        let s = PluginShared::new();
+        *s.current_model_path.lock() = Some(path.clone());
+        let json = s.save_state_json();
+        std::fs::write(&path, "{}").unwrap();
+        let t = PluginShared::new();
+        t.load_state_json(&json).unwrap();
+        assert!(t.current_model_name.lock().contains("not supported"));
+        assert_eq!(t.startup_model().param_count(), make_default_net().param_count());
+        std::fs::remove_file(&path).unwrap();
+        t.load_state_json(&json).unwrap();
+        assert!(t.current_model_name.lock().contains("not found"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// Report a mismatch with the host.
     #[test]
     fn model_rate_mismatch_is_reported() {
+        let dir = std::env::temp_dir().join(format!("sdsp-nam-rate-{}", std::process::id()));
+        let path = linear_nam(&dir);
+        let mut file: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        file["sample_rate"] = 44100.into();
+        file["metadata"] = serde_json::json!({"sample_rate": 96000});
+        std::fs::write(&path, file.to_string()).unwrap();
+        let rate = try_load_nam(&path).unwrap().2;
+        let _ = std::fs::remove_dir_all(dir);
+        assert_eq!(rate, 44100.);
         assert!(rate_mismatch(48_000.0, 48_000.0).is_none());
         let w = rate_mismatch(48_000.0, 44_100.0).unwrap();
         assert!(w.contains("48.0") && w.contains("44.1") && w.contains("-8%"), "{w}");

@@ -494,6 +494,7 @@ macro_rules! check_note_priority {
                     let controls = v.borrow();
                     let $s = controls.as_ref().unwrap();
                     if move_knob {
+                        $s.dirty_params.set_lead(std::time::Duration::ZERO);
                         $s.dirty_params.set(&$s.params, $param, 0.5);
                         $s.dirty_params.set(&$s.params, $param, 0.25);
                     } else $init

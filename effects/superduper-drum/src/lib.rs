@@ -377,7 +377,6 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         mut audio: Audio,
         events: Events,
     ) -> Result<ProcessStatus, PluginError> {
-        self.shared.dirty_params.probe_block(audio.frames_count() as u32, self.sample_rate);
         // Song time for the bus key frames; their flush runs when this drops.
         let _block = self.shared.scope.block(process.transport);
         // Flush denormals to zero — long decays / feedback loops
@@ -458,7 +457,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         }
 
         // Reserve output space and timestamp order for forwarded notes first.
-        superduper_dsp_sdk::gestures::emit_after_notes(&self.shared.dirty_params, events.output, audio.frames_count() as usize);
+        superduper_dsp_sdk::gestures::emit_after_notes(&self.shared.dirty_params, &self.shared.params, events.output, audio.frames_count() as usize);
         Ok(ProcessStatus::Continue)
     }
 

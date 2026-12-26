@@ -1,4 +1,4 @@
-name: Gesture hold, throwaway build of two plugins
+name: Next version, throwaway build
 on:
   push:
     branches: [probe/next]
@@ -37,14 +37,353 @@ jobs:
           echo "SDSP_RELEASE_VERSION=$V" >> "$GITHUB_ENV"
           echo "Building $V"
 
-      - name: Build two plugins
+      - name: Build plugins
         run: |
-          cargo build --release -p superduper-eq -p superduper-drum
-          for c in superduper-eq superduper-drum; do
-            ./scripts/build_plugin_bundle.sh $c --no-build --no-install --out dist/macos --version 0.0.0-dev
+          # Every plugin crate in cmake/plugin_list.cmake — the one list the bundle,
+          # wrapper and installer steps also read (a hand-typed list here lost
+          # Multiband/Morph/Double/Space in 0.16.0).
+          cargo build --release $(grep -oE '^ +"superduper-[a-z0-9-]+' cmake/plugin_list.cmake | tr -d ' "' | sed 's/^/-p /')
+
+      - name: Run tests
+        run: |
+          # Every plugin in cmake/plugin_list.cmake plus synth-core, like the build step.
+          cargo test --release --no-fail-fast \
+            $(grep -oE '^ +"superduper-[a-z0-9-]+' cmake/plugin_list.cmake | tr -d ' "' | sed 's/^/-p /') \
+            -p superduper-synth-core
+
+      - name: Package .clap bundles
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The same script that builds a local bundle (one row of cmake/plugin_list.cmake
+          # each), so what ships is what was tested here.
+          ./scripts/build_plugin_bundle.sh --all --no-build --no-install --out dist/macos --version "$V"
+          names=()
+          while IFS='|' read -r _crate name _rest; do names+=("$name"); done < <(
+              grep -E '^\s+"superduper-' cmake/plugin_list.cmake | tr -d ' "')
+          for name in "${names[@]}"; do
+              (cd dist/macos && zip -qry "../${name}-${V}-macos-arm64.zip" "${name}.clap")
           done
-          (cd dist/macos && zip -qry ../hold.zip *.clap)
-      - uses: actions/upload-artifact@v4
+          # Every plugin, not a hand-typed 27 of 36 (that list stopped at Tune).
+          (cd dist/macos && zip -qry "../superduper-dsp-${V}-macos-arm64.zip" $(printf '%s.clap ' "${names[@]}"))
+          ls -la dist/
+
+      # The wrapper build is 30 plugins x (VST3 SDK + AudioUnit SDK) of C++.
+      # rust-cache does nothing for it, so every release recompiled the SDKs
+      # from scratch: v0.13.0 spent its entire six-hour job limit here and was
+      # killed before uploading a single macOS artifact.
+      - name: Install ccache
+        run: brew install ccache
+      - name: Cache ccache
+        uses: actions/cache@v4
         with:
-          name: hold-macos
-          path: dist/hold.zip
+          path: ~/Library/Caches/ccache
+          key: ccache-wrappers-${{ runner.os }}-${{ hashFiles('tools/clap-wrapper-patches/*.patch', 'cmake/plugin_list.cmake', 'CMakeLists.txt') }}
+          restore-keys: |
+            ccache-wrappers-${{ runner.os }}-
+      - name: Cache the CMake tree
+        uses: actions/cache@v4
+        with:
+          path: build-wrappers
+          key: cmake-wrappers-${{ runner.os }}-${{ hashFiles('cmake/plugin_list.cmake', 'CMakeLists.txt') }}
+          restore-keys: |
+            cmake-wrappers-${{ runner.os }}-
+
+      - name: Build VST3 + AU wrappers
+        # Guard, not the fix: v0.12.1 took 5.5 h here and v0.15.0-0.17.1 hit this
+        # limit, because a bare `--parallel` was `make -j` with no bound (210
+        # clang processes, 15 GB) on a 3-core 7 GB runner. build_wrappers.sh now
+        # runs one job per core and builds the VST3 glue once instead of 36 times:
+        # 67 s locally at 3 jobs. Not `timeout 90m` in the script: macOS runners
+        # have no GNU timeout, and that line failed 0.16.1 with 127.
+        timeout-minutes: 90
+        env:
+          V: ${{ steps.ver.outputs.version }}
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CCACHE_MAXSIZE: 2G
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Install the built .clap bundles into the user CLAP folder so
+          # the wrapper's runtime search can find them. (The wrapper does
+          # have a fallback to look inside its own bundle but the system
+          # path is simpler.)
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/CLAP"
+          cp -R dist/macos/SuperDuper*.clap "$HOME/Library/Audio/Plug-Ins/CLAP/"
+          # CMake configure + build. The script handles patch application
+          # idempotently and picks the right SDK if available.
+          bash scripts/build_wrappers.sh
+
+          mkdir -p dist/vst3 dist/au
+          for vst3 in build-wrappers/SuperDuper*.vst3; do
+              [[ -d "$vst3" ]] || continue
+              name="$(basename "$vst3" .vst3)"
+              cp -R "$vst3" "dist/vst3/${name}.vst3"
+              codesign --force --sign - --deep "dist/vst3/${name}.vst3" || true
+              (cd dist/vst3 && zip -qry "../${name}-${V}-macos-arm64-vst3.zip" "${name}.vst3")
+          done
+          for au in build-wrappers/SuperDuper*.component; do
+              [[ -d "$au" ]] || continue
+              name="$(basename "$au" .component)"
+              cp -R "$au" "dist/au/${name}.component"
+              codesign --force --sign - --deep "dist/au/${name}.component" || true
+              (cd dist/au && zip -qry "../${name}-${V}-macos-arm64-au.zip" "${name}.component")
+          done
+          (cd dist/vst3 && zip -qry "../superduper-dsp-${V}-macos-arm64-vst3.zip" SuperDuper*.vst3)
+          (cd dist/au && zip -qry "../superduper-dsp-${V}-macos-arm64-au.zip" SuperDuper*.component)
+          for archive in dist/SuperDuperPiano-*.zip dist/superduper-dsp-*.zip; do
+            zip -qj "$archive" scripts/get-piano-pack.sh
+          done
+          (cd dist && shasum -a 256 *.zip > SHA256SUMS-macos.txt)
+
+      - name: Build .pkg installer (CLAP / VST3 / AU chooser)
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDSP_RELEASE_VERSION="$V" bash scripts/stage_agent_tools.sh dist/agent
+          for b in dist/agent/bin/*; do codesign --force --sign - "$b" || true; done
+          bash installer/macos/build_pkg.sh "$V"
+          cp "dist/SuperDuperDSP-${V}-macos-arm64.pkg" dist/SuperDuperDSP-macos-arm64.pkg
+          (cd dist && shasum -a 256 *.pkg >> SHA256SUMS-macos.txt)
+          ls -la dist/*.pkg
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: 5
+          if-no-files-found: error
+          name: macos-arm64
+          path: |
+            dist/*.zip
+            dist/*.pkg
+            scripts/get-piano-pack.sh
+
+  build-windows:
+    name: Windows x86_64
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive   # clap-wrapper — needed for the VST3 build step
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            V="${GITHUB_REF_NAME#v}"
+          else
+            V="0.0.0-dev"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          # Every later cargo step sees it (the window footer compares it with the latest
+          # release); a test step without it would rebuild the plugins as local builds.
+          echo "SDSP_RELEASE_VERSION=$V" >> "$GITHUB_ENV"
+
+      - name: Build plugins
+        run: |
+          # Every plugin crate in cmake/plugin_list.cmake (see the macOS job).
+          $crates = Select-String -Path cmake/plugin_list.cmake -Pattern '^\s+"(superduper-[a-z0-9-]+)\|' | ForEach-Object { "-p"; $_.Matches[0].Groups[1].Value }
+          cargo build --release @crates
+
+      - name: Run tests
+        run: |
+          # Every plugin in cmake/plugin_list.cmake plus synth-core, like the build step.
+          $crates = Select-String -Path cmake/plugin_list.cmake -Pattern '^\s+"(superduper-[a-z0-9-]+)\|' | ForEach-Object { "-p"; $_.Matches[0].Groups[1].Value }
+          cargo test --release --no-fail-fast @crates -p superduper-synth-core
+
+      - name: Package .clap files
+        shell: pwsh
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          New-Item -ItemType Directory -Force -Path dist/clap | Out-Null
+          # From cmake/plugin_list.cmake, like the build step above.
+          $plugins = Select-String -Path cmake/plugin_list.cmake -Pattern '^\s+"(superduper-[a-z0-9-]+)\|([A-Za-z]+)\|' | ForEach-Object {
+            @{ dll = ($_.Matches[0].Groups[1].Value -replace '-', '_') + ".dll"; name = $_.Matches[0].Groups[2].Value }
+          }
+          foreach ($p in $plugins) {
+            $src = "target/release/$($p.dll)"
+            $clap = "dist/$($p.name).clap"
+            Copy-Item -Path $src -Destination $clap -Force
+            Copy-Item -Path $clap -Destination "dist/clap/$($p.name).clap" -Force  # installer payload
+            $files = @($clap)
+            if ($p.name -eq 'SuperDuperPiano') { $files += 'scripts/get-piano-pack.ps1' }
+            Compress-Archive -Path $files -DestinationPath "dist/$($p.name)-$env:V-windows-x64.zip" -Force
+          }
+          $combined = $plugins | ForEach-Object { "dist/$($_.name).clap" }
+          $combined += 'scripts/get-piano-pack.ps1'
+          Compress-Archive -Path $combined -DestinationPath "dist/superduper-dsp-$env:V-windows-x64.zip" -Force
+          Get-FileHash -Algorithm SHA256 dist/*.zip | Format-Table -AutoSize | Out-File -FilePath dist/SHA256SUMS-windows.txt -Encoding ascii
+          Get-ChildItem dist/
+
+      - name: Build VST3 wrappers
+        shell: bash
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          # clap-wrapper VST3 build (MSVC). AUv2 is Apple-only → off here.
+          # Align the MSVC runtime CRT across ALL targets: the VST3 SDK defaults
+          # to static /MT while clap-wrapper's export obj is /MD → LNK2038/LNK1169.
+          # Force everything to the dynamic CRT (/MD) to match.
+          # Our clap-wrapper patches, except the macOS-SDK one (the mac job applies
+          # all of them through build_wrappers.sh).
+          for patch in tools/clap-wrapper-patches/*.patch; do
+              case "$patch" in *macos*) continue ;; esac
+              git -C tools/clap-wrapper apply "$PWD/$patch"
+          done
+          cmake -B build-wrappers -DCMAKE_BUILD_TYPE=Release \
+            -DCLAP_WRAPPER_DOWNLOAD_DEPENDENCIES=ON \
+            -DCLAP_WRAPPER_BUILD_AUV2=OFF \
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL \
+            -DSMTG_USE_STATIC_CRT=OFF
+          cmake --build build-wrappers --config Release
+          mkdir -p dist/vst3
+          found=0
+          while IFS= read -r -d '' v; do
+            cp -R "$v" "dist/vst3/$(basename "$v")"; found=1
+          done < <(find build-wrappers -type d -name '*.vst3' -prune -print0)
+          [[ $found == 1 ]] || { echo "no VST3 bundles built under build-wrappers"; exit 1; }
+          cp scripts/get-piano-pack.ps1 dist/vst3/
+          (cd dist/vst3 && 7z a -tzip "../superduper-dsp-${V}-windows-x64-vst3.zip" . >/dev/null)
+          ls -la dist/vst3
+
+      - name: Agent tools (MCP gateway, sdsp-chain, skills)
+        shell: bash
+        run: bash scripts/stage_agent_tools.sh dist/agent
+
+      - name: Build Windows installer (Inno Setup)
+        shell: pwsh
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          # iscc ships on the windows-latest image.
+          & iscc "/DMyAppVersion=$env:V" installer\windows\superduper.iss
+          # Stable name for releases/latest/download (the site's Windows button).
+          Copy-Item "dist/SuperDuperDSP-$env:V-windows-x64-Setup.exe" "dist/SuperDuperDSP-windows-x64-Setup.exe"
+          Get-ChildItem dist/*.exe | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Add-Content dist/SHA256SUMS-windows.txt
+          Get-ChildItem dist/*.exe
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: 5
+          if-no-files-found: error
+          name: windows-x64
+          path: |
+            dist/*.zip
+            dist/*.exe
+            scripts/get-piano-pack.ps1
+
+  build-linux:
+    name: Linux x86_64
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive   # clap-wrapper — needed for the VST3 build step
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: System libraries (X11/GL for the GUI, GTK for file dialogs)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libx11-xcb-dev libxcb1-dev libxcb-icccm4-dev libxcb-dri2-0-dev \
+            libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libglu1-mesa-dev \
+            libgtk-3-dev libasound2-dev libjack-jackd2-dev pkg-config cmake ninja-build
+
+      - name: Resolve version
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            V="${GITHUB_REF_NAME#v}"
+          else
+            V="0.0.0-dev"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          # Every later cargo step sees it (the window footer compares it with the latest
+          # release); a test step without it would rebuild the plugins as local builds.
+          echo "SDSP_RELEASE_VERSION=$V" >> "$GITHUB_ENV"
+
+      - name: Build plugins
+        run: |
+          crates=$(grep -oE '^\s+"superduper-[a-z0-9-]+\|' cmake/plugin_list.cmake | tr -d ' "|' | sed 's/^/-p /' | tr '\n' ' ')
+          cargo build --release $crates
+
+      - name: Run tests
+        run: |
+          crates=$(grep -oE '^\s+"superduper-[a-z0-9-]+\|' cmake/plugin_list.cmake | tr -d ' "|' | sed 's/^/-p /' | tr '\n' ' ')
+          cargo test --release --no-fail-fast $crates -p superduper-synth-core
+
+      - name: Package .clap files
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          P="dist/SuperDuperDSP-${V}-linux-x64"
+          mkdir -p "$P/clap"
+          grep -oE '^\s+"superduper-[a-z0-9-]+\|[A-Za-z0-9]+\|' cmake/plugin_list.cmake | tr -d ' "' | \
+          while IFS='|' read -r crate name _; do
+            cp "target/release/lib${crate//-/_}.so" "$P/clap/${name}.clap"
+          done
+          ls "$P/clap" | wc -l
+
+      - name: Build VST3 wrappers
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          for patch in tools/clap-wrapper-patches/*.patch; do
+              case "$patch" in *macos*) continue ;; esac
+              git -C tools/clap-wrapper apply "$PWD/$patch"
+          done
+          # PIC: the static VST3 SDK and wrapper libs go into shared modules
+          # (ld: relocation R_X86_64_PC32 ... recompile with -fPIC).
+          cmake -B build-wrappers -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DCLAP_WRAPPER_DOWNLOAD_DEPENDENCIES=ON -DCLAP_WRAPPER_BUILD_AUV2=OFF
+          cmake --build build-wrappers --config Release
+          P="dist/SuperDuperDSP-${V}-linux-x64"
+          mkdir -p "$P/vst3"
+          found=0
+          while IFS= read -r -d '' v; do
+            cp -R "$v" "$P/vst3/$(basename "$v")"; found=1
+          done < <(find build-wrappers -type d -name '*.vst3' -prune -print0)
+          [[ $found == 1 ]] || { echo "no VST3 bundles built under build-wrappers"; exit 1; }
+          ls "$P/vst3"
+
+      - name: Tarball with installer
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          N="SuperDuperDSP-${V}-linux-x64"
+          bash scripts/stage_agent_tools.sh "dist/$N/agent"
+          cp installer/linux/install.sh scripts/get-piano-pack.sh INSTALL.md "dist/$N/"
+          (cd dist && tar czf "$N.tar.gz" "$N")
+          # Stable name for releases/latest/download.
+          cp "dist/$N.tar.gz" dist/SuperDuperDSP-linux-x64.tar.gz
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS-linux.txt)
+          ls -la dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: 5
+          if-no-files-found: error
+          name: linux-x64
+          path: dist/*.tar.gz

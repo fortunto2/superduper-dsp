@@ -748,13 +748,13 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // otherwise spin up ~10⁻³⁸ floats that murder CPU on long releases.
         let _denormals = superduper_dsp_sdk::denormals::Guard::new();
 
-        // What the user moved in the window, to the host: per parameter
-        // gesture Begin, Value, End.
-        superduper_dsp_sdk::clap_helpers::emit_param_edits(&self.shared.dirty_params, events.output);
-
         // Params still land at block start; notes are applied at their own
         // sample offset in the Instrument render below (sub-blocks per batch).
         superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, events.input);
+
+        // What the user moved in the window, to the host: per parameter
+        // gesture Begin, Value, End.
+        superduper_dsp_sdk::clap_helpers::emit_param_edits(&self.shared.dirty_params, &self.shared.params, events.output);
 
         let load = |i: usize| self.shared.params[i].load(Ordering::Relaxed);
         let mode_overlay = load(P_MODE) >= MODE_OVERLAY_THRESHOLD;

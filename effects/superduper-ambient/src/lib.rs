@@ -222,7 +222,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let _denormals = superduper_dsp_sdk::denormals::Guard::new();
         // Drain all events, ignoring notes on the VST3 instrument input.
         apply_param_events(self.shared, events.input);
-        superduper_dsp_sdk::clap_helpers::emit_param_edits(&self.shared.dirty_params, events.output);
+        superduper_dsp_sdk::clap_helpers::emit_param_edits(&self.shared.dirty_params, &self.shared.params, events.output);
 
         let fade = self.shared.scope.fade(self.shared.bypass.load(Ordering::Relaxed), audio.frames_count() as usize);
         let sr = self.sample_rate;

@@ -17,19 +17,20 @@ impl OutputEventBuffer for Full {
 fn edit_queue_never_allocates_on_pressure_restart_refusal_or_delivery() {
     let p = [AtomicF32::new(0.)];
     let q = Edits::new(&[ParamDef { id: 0, name: b"Mix", min: 0., max: 1., default: 0., unit: "" }]);
+    q.set_lead(std::time::Duration::ZERO);
     let mut out = EventBuffer::with_capacity(512);
     reset();
     q.restore(|| {
         enter_rt();
-        emit_param_edits(&q, &mut out.as_output());
+        emit_param_edits(&q, &p, &mut out.as_output());
         exit_rt();
         Ok::<_, ()>(())
     }).unwrap();
     enter_rt();
     for _ in 0..10000 { q.set(&p, 0, 1.); }
     q.restart();
-    emit_param_edits(&q, &mut OutputEvents::from_buffer(&mut Full));
-    emit_param_edits(&q, &mut out.as_output());
+    emit_param_edits(&q, &p, &mut OutputEvents::from_buffer(&mut Full));
+    emit_param_edits(&q, &p, &mut out.as_output());
     exit_rt();
     assert_rt_clean("editor queue", 3);
     assert_eq!(out.iter().count(), 3);

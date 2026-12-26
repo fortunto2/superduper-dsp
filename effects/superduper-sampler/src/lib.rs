@@ -479,7 +479,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // periodic ticks at the buffer rate. RAII restores host CSR.
         let _denormals = superduper_dsp_sdk::denormals::Guard::new();
         superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, events.input);
-        superduper_dsp_sdk::clap_helpers::emit_param_edits(&self.shared.dirty_params, events.output);
+        superduper_dsp_sdk::clap_helpers::emit_param_edits(&self.shared.dirty_params, &self.shared.params, events.output);
 
         // If the Sample param was moved by the host / MCP / producer-pal to a
         // different library index than what's loaded, wake the main thread to

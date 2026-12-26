@@ -79,7 +79,7 @@ where
 #[must_use = "hold the guard for the whole process(): let _denormals = begin_events(..)"]
 pub fn begin_events<S: SharedHost>(shared: &S, process: &Process, events: &mut Events) -> superduper_dsp_sdk::denormals::Guard {
     let guard = begin_inputs(shared, process, events);
-    emit_param_edits(shared.dirty_params(), events.output);
+    emit_param_edits(shared.dirty_params(), shared.params(), events.output);
     guard
 }
 
@@ -307,12 +307,14 @@ mod tests {
     }
 
     fn shared() -> Shared {
-        Shared {
+        let s = Shared {
             params: [AtomicF32::new(0.25), AtomicF32::new(0.5)],
             dirty_params: superduper_dsp_sdk::gestures::Edits::new(PARAMS),
             bypass: AtomicBool::new(false),
             scope: LiveScope::new(64),
-        }
+        };
+        s.dirty_params.set_lead(std::time::Duration::ZERO);
+        s
     }
 
     /// The window and the audio thread really run at once: whichever store of
@@ -371,9 +373,10 @@ mod tests {
         let defs = [ParamDef { id: 0, name: b"Decay", min: 0.01, max: 0.3, default: 0.1, unit: "" }];
         for end in [0.01f32, 0.3] {
             let dirty = superduper_dsp_sdk::gestures::Edits::new(&defs);
+            dirty.set_lead(std::time::Duration::ZERO);
             dirty.set(&[AtomicF32::new(end)], 0, end);
             let mut out = Queue(EventBuffer::new(), 3);
-            emit_param_edits(&dirty, &mut OutputEvents::from_buffer(&mut out));
+            emit_param_edits(&dirty, &[], &mut OutputEvents::from_buffer(&mut out));
             let sent = out.0.iter().find_map(|e| e.as_event::<ParamValueEvent>()).expect("no value sent").value();
             assert!((0.01..=0.3).contains(&sent), "{end} went out as {sent}");
         }

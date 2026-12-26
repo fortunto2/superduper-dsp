@@ -876,7 +876,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // Flush any GUI-driven param changes into the host's output queue
         // FIRST so REAPER sees them at the start of this block and records
         // them into the automation lane.
-        superduper_dsp_sdk::clap_helpers::emit_param_edits(&self.shared.dirty_params, events.output);
+        superduper_dsp_sdk::clap_helpers::emit_param_edits(&self.shared.dirty_params, &self.shared.params, events.output);
         let fade = self.shared.scope.fade(self.shared.bypass.load(Ordering::Relaxed), audio.frames_count() as usize);
 
         for mut port_pair in &mut audio {

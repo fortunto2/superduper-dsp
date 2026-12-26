@@ -807,7 +807,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         let _denormals = superduper_dsp_sdk::denormals::Guard::new();
         // Flush GUI-driven param changes back to the host so REAPER can
         // record the move into the automation lane.
-        superduper_dsp_sdk::clap_helpers::emit_param_edits(&self.shared.dirty_params, events.output);
+        superduper_dsp_sdk::clap_helpers::emit_param_edits(&self.shared.dirty_params, &self.shared.params, events.output);
         let bypassed = self.shared.bypass.load(Ordering::Relaxed);
 
         // Walk the output port. Pad is a generator — we ignore any input

@@ -8,7 +8,13 @@ use clack_plugin::events::event_types::{ParamGestureBeginEvent, ParamGestureEndE
 use clack_plugin::events::io::{InputEvents, OutputEvents};
 use parking_lot::{Mutex, MutexGuard};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// A host in Touch or Latch takes a block or two to notice the hand: until then it still sends the
+/// lane's old value, and then holds that value for the whole gesture. So the hand comes first and
+/// moves this much later, as a real one does.
+const LEAD: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Copy)]
 enum Event { Begin, Value(f64), Follow(f64), End }
@@ -18,9 +24,8 @@ struct Param {
     max: f64,
     drag: bool,
     host_open: bool,
-    remaining: u32,
-    ending: bool,
-    last: f64,
+    /// When the host got the open gesture's Begin.
+    begun: Option<Instant>,
     seen: bool,
 }
 
@@ -29,6 +34,7 @@ struct History {
     events: VecDeque<(usize, Event)>,
     latest: Vec<(usize, Event)>,
     generation: u64,
+    lead: Duration,
 }
 
 impl History {
@@ -36,6 +42,15 @@ impl History {
         if std::mem::take(&mut self.params[i].drag) {
             self.events.push_back((i, Event::End));
         }
+    }
+
+    /// What the host is told about `v`. A value outside the range stays inside the plugin, and an
+    /// older one still waiting must not come back over it.
+    fn host_value(&mut self, i: usize, v: f32) -> Option<f64> {
+        let p = &self.params[i];
+        if (p.min as f32..=p.max as f32).contains(&v) { return Some((v as f64).max(p.min).min(p.max)); }
+        self.events.retain(|&(j, event)| j != i || matches!(event, Event::Begin | Event::End));
+        None
     }
 
     // At most four entries per ID after compaction: an owed End and a
@@ -49,7 +64,7 @@ impl History {
         }
         self.events.clear();
         for (i, p) in self.params.iter().enumerate() {
-            if p.host_open && !p.ending { self.events.push_back((i, Event::End)); }
+            if p.host_open { self.events.push_back((i, Event::End)); }
         }
         while let Some((i, event)) = self.latest.pop() {
             let p = &mut self.params[i];
@@ -82,38 +97,24 @@ pub struct Edits {
     flushed: Vec<AtomicBool>,
     invalid: AtomicBool,
     restart: AtomicBool,
-    hold_ms: u32,
-    mode: u32,
-    hold: AtomicU32,
-    frames: AtomicU32,
 }
 
 impl Edits {
     pub fn new(defs: &[ParamDef]) -> Self {
         let params = defs.iter().map(|d| Param {
-            min: d.min, max: d.max, drag: false, host_open: false, remaining: 0, ending: false, last: 0., seen: false,
+            min: d.min, max: d.max, drag: false, host_open: false, begun: None, seen: false,
         }).collect();
         let n = defs.len();
         Self {
             queue: Mutex::new(History {
                 generation: 0,
+                lead: LEAD,
                 params, events: VecDeque::with_capacity(5 * n + 516), latest: Vec::with_capacity(n),
             }),
             flushed: (0..n).map(|_| AtomicBool::new(false)).collect(),
             invalid: AtomicBool::new(false),
             restart: AtomicBool::new(false),
-            hold_ms: std::env::var("SDSP_HOLD_MS").ok().and_then(|x| x.parse::<u32>().ok()).unwrap_or(0).min(2000),
-            // Probe only. 0: hold. 1: repeat the value every block while held. 2: once more, just before End.
-            mode: std::env::var("SDSP_HOLD_MODE").ok().and_then(|x| x.parse::<u32>().ok()).unwrap_or(0),
-            hold: AtomicU32::new(0),
-            frames: AtomicU32::new(0),
         }
-    }
-
-    // Probe only. Render time, including offline processing. One consumer.
-    pub fn probe_block(&self, frames: u32, rate: f32) {
-        self.frames.store(frames, Ordering::Relaxed);
-        self.hold.store((self.hold_ms as f64 * rate as f64 / 1000.).ceil() as u32, Ordering::Relaxed);
     }
 
     pub fn flush_main(&self, input: &InputEvents, apply: impl FnOnce()) {
@@ -138,6 +139,10 @@ impl Edits {
         if let Some(q) = gate.as_mut() { self.cancel_flushed(q); }
     }
 
+    /// For tests of what is sent and in which order, not when.
+    #[doc(hidden)]
+    pub fn set_lead(&self, lead: Duration) { self.writer().lead = lead; }
+
     pub fn restart(&self) { self.restart.store(true, Ordering::Release); }
 
     fn acquire(&self) -> Option<MutexGuard<'_, History>> {
@@ -161,8 +166,6 @@ impl Edits {
             for i in 0..q.params.len() {
                 if std::mem::take(&mut q.params[i].seen) {
                     q.params[i].drag = false;
-                    q.params[i].remaining = 0;
-                    q.params[i].ending = false;
                     if q.params[i].host_open {
                         q.events.push_front((i, Event::End));
                     }
@@ -219,7 +222,7 @@ impl Edits {
         let mut q = self.writer();
         if !q.params[i].drag { return; }
         params[i].store(v, Ordering::Relaxed);
-        if let Some(v) = q.params[i].host_value(v) { q.events.push_back((i, Event::Value(v))); }
+        if let Some(v) = q.host_value(i, v) { q.events.push_back((i, Event::Value(v))); }
         q.trim();
     }
 
@@ -229,7 +232,7 @@ impl Edits {
         let mut q = self.writer();
         q.end(i);
         slot.store(v, Ordering::Relaxed);
-        if let Some(v) = q.params[i].host_value(v) {
+        if let Some(v) = q.host_value(i, v) {
             q.events.push_back((i, Event::Begin));
             q.events.push_back((i, Event::Value(v)));
             q.events.push_back((i, Event::End));
@@ -247,7 +250,7 @@ impl Edits {
             params[i].store(v, Ordering::Relaxed);
         }
         q.end(i);
-        if let Some(v) = q.params[i].host_value(v) { q.events.push_back((i, Event::Follow(v))); }
+        if let Some(v) = q.host_value(i, v) { q.events.push_back((i, Event::Follow(v))); }
         q.trim();
     }
 
@@ -261,8 +264,6 @@ impl Edits {
         events.clear();
         for (i, p) in params.iter_mut().enumerate() {
             p.drag = false;
-            p.ending = false;
-            p.remaining = 0;
             if p.host_open { events.push_back((i, Event::End)); }
         }
         Ok(value)
@@ -274,87 +275,47 @@ impl Edits {
     }
 }
 
-impl Param {
-    fn host_value(&self, v: f32) -> Option<f64> {
-        (self.min as f32..=self.max as f32).contains(&v).then(|| (v as f64).max(self.min).min(self.max))
-    }
-}
-
-pub fn emit_param_edits(edits: &Edits, output: &mut OutputEvents) {
-    emit_param_edits_at(edits, output, 0);
+pub fn emit_param_edits(edits: &Edits, params: &[AtomicF32], output: &mut OutputEvents) {
+    emit_param_edits_at(edits, params, output, 0);
 }
 
 /// Note producers spend output slots on notes first. Stamp remaining
 /// edits at the last frame so CLAP timestamps stay in order.
-pub fn emit_after_notes(edits: &Edits, output: &mut OutputEvents, frames: usize) {
-    emit_param_edits_at(edits, output, frames.saturating_sub(1) as u32);
+pub fn emit_after_notes(edits: &Edits, params: &[AtomicF32], output: &mut OutputEvents, frames: usize) {
+    emit_param_edits_at(edits, params, output, frames.saturating_sub(1) as u32);
 }
 
-/// A failed push leaves the exact event and all successors queued.
-fn emit_param_edits_at(edits: &Edits, output: &mut OutputEvents, time: u32) {
+/// A failed push leaves the exact event and all successors queued. A value whose gesture the host
+/// has only just seen waits for `LEAD`, and what follows it for the same control waits behind it.
+fn emit_param_edits_at(edits: &Edits, slots: &[AtomicF32], output: &mut OutputEvents, time: u32) {
     let Some(mut q) = edits.acquire() else { return };
-    let hold = edits.hold.load(Ordering::Relaxed);
-    let frames = edits.frames.load(Ordering::Relaxed);
-    let mut budget = 512;
-    if hold != 0 {
-        for (i, p) in q.params.iter_mut().enumerate() {
-            let again = p.ending && if p.remaining == 0 { edits.mode == 2 } else { edits.mode == 1 };
-            if again {
-                let v = ParamValueEvent::new(time, ClapId::new(i as u32), Pckn::match_all(), p.last, Cookie::empty());
-                if output.try_push(&v).is_err() { return; }
-                budget -= 1;
-                if budget == 0 { return; }
-            }
-            if p.ending && p.remaining == 0 {
-                if output.try_push(&ParamGestureEndEvent::new(time, ClapId::new(i as u32))).is_err() { return; }
-                p.host_open = false;
-                p.ending = false;
-                budget -= 1;
-                if budget == 0 { return; }
-            }
+    if q.events.is_empty() { return; }
+    let now = Instant::now();
+    let mut room = 512;
+    let History { params, events, lead, .. } = &mut *q;
+    events.retain(|&(i, event)| {
+        let (id, p) = (ClapId::new(i as u32), &mut params[i]);
+        if matches!(event, Event::Value(_)) && p.begun.is_some_and(|t| now.duration_since(t) < *lead) { p.seen = true; }
+        // The hand wins over what the host sent before it noticed: the control stays where it was put.
+        if let (Event::Value(v), _) | (Event::Follow(v), true) = (event, p.seen) {
+            if let Some(slot) = slots.get(i) { slot.store(v as f32, Ordering::Relaxed); }
         }
-    }
-    for _ in 0..budget {
-        let Some(&(i, event)) = q.events.front() else { break };
-        let id = ClapId::new(i as u32);
-        let p = &mut q.params[i];
-        match event {
-            Event::End if p.remaining > 0 => {
-                p.ending = true;
-                q.events.pop_front();
-                continue;
-            }
-            Event::Begin if p.ending => {
-                p.ending = false;
-                q.events.pop_front();
-                continue;
-            }
-            Event::Follow(_) if p.ending => {
-                if output.try_push(&ParamGestureEndEvent::new(time, id)).is_err() { break; }
-                p.host_open = false;
-                p.ending = false;
-                p.remaining = 0;
-                continue;
-            }
-            _ => (),
-        }
+        if room == 0 || p.seen { return true; }
         let sent = match event {
             Event::Begin => output.try_push(&ParamGestureBeginEvent::new(time, id)),
             Event::Value(v) | Event::Follow(v) => output.try_push(&ParamValueEvent::new(time, id, Pckn::match_all(), v, Cookie::empty())),
             Event::End => output.try_push(&ParamGestureEndEvent::new(time, id)),
         };
-        if sent.is_err() { break; }
+        if sent.is_err() { room = 0; return true; }
+        room -= 1;
         match event {
-            Event::Begin => p.host_open = true,
-            Event::Value(v) => { p.remaining = hold; p.last = v; }
-            Event::End => p.host_open = false,
+            Event::Begin => (p.host_open, p.begun) = (true, Some(now)),
+            Event::End => (p.host_open, p.begun) = (false, None),
             _ => (),
         }
-        q.events.pop_front();
-    }
-    if hold != 0 {
-        for p in &mut q.params { p.remaining = p.remaining.saturating_sub(frames); }
-    }
+        false
+    });
+    for p in params { p.seen = false; }
 }
 
 #[cfg(test)]
@@ -377,9 +338,11 @@ mod tests {
     }
 
 
-    fn drain(q: &Edits, room: usize) -> Vec<String> {
+    fn drain(q: &Edits, room: usize) -> Vec<String> { drain_into(q, &[], room) }
+
+    fn drain_into(q: &Edits, params: &[AtomicF32], room: usize) -> Vec<String> {
         let mut out = Queue(EventBuffer::new(), room);
-        emit_param_edits(q, &mut OutputEvents::from_buffer(&mut out));
+        emit_param_edits(q, params, &mut OutputEvents::from_buffer(&mut out));
         let id = |p: Option<ClapId>| p.map_or(u32::MAX, |i| i.get());
         // clack's `as_core_event` does not know the gesture events: ask by type.
         out.0.iter()
@@ -399,7 +362,35 @@ mod tests {
 
 
     fn setup() -> (Edits, [AtomicF32; 2]) {
-        (Edits::new(PARAMS), [AtomicF32::new(0.5), AtomicF32::new(0.0)])
+        let q = Edits::new(PARAMS);
+        q.set_lead(Duration::ZERO);
+        (q, [AtomicF32::new(0.5), AtomicF32::new(0.0)])
+    }
+
+    // REAPER 7.80 in Touch: the lane's old value arrives 10 to 25 ms after a Begin, and REAPER then
+    // holds it for the whole gesture if ours was sent before it.
+    #[test]
+    fn the_hand_comes_first_and_wins_over_the_value_the_host_still_sends() {
+        let (q, p) = setup();
+        q.set_lead(Duration::from_secs(600));
+        q.set(&p, 0, 0.25);
+        q.set(&p, 1, 3.);
+        q.begin(0);
+        q.drag_to(&p, 0, 0.75);
+        assert_eq!(drain_into(&q, &p, 9), ["begin 0", "begin 1"], "one control does not hold up another");
+        p[0].store(0.5, Ordering::Relaxed);
+        p[1].store(0., Ordering::Relaxed);
+        assert!(drain_into(&q, &p, 9).is_empty(), "neither the value nor what follows it");
+        assert_eq!([&p[0], &p[1]].map(|p| p.load(Ordering::Relaxed)), [0.75, 3.], "the control stays where it was put");
+        q.set_lead(Duration::ZERO);
+        assert_eq!(drain_into(&q, &p, 9), ["0 = 0.25", "end 0", "1 = 3", "end 1", "begin 0", "0 = 0.75"]);
+        p[0].store(0.5, Ordering::Relaxed);
+        assert!(drain_into(&q, &p, 9).is_empty());
+        assert_eq!(p[0].load(Ordering::Relaxed), 0.5, "sent: the host's word counts again");
+        q.set(&p, 1, 2.);
+        q.set(&p, 1, 100.);
+        drain_into(&q, &p, 9);
+        assert_eq!(p[1].load(Ordering::Relaxed), 100., "a waiting value does not undo a later one the host cannot hold");
     }
 
     #[test]

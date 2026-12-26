@@ -104,7 +104,8 @@ pub fn check_table(plugin: &str, params: &[ParamDef], stepped: &[u32]) {
 pub fn heard_by_host(defs: &[ParamDef], params: &[AtomicF32], dirty: &superduper_dsp_sdk::gestures::Edits) -> Vec<(f32, Option<f64>)> {
     assert_eq!(defs.len(), params.len());
     let mut out = EventBuffer::new();
-    emit_param_edits(dirty, &mut out.as_output());
+    dirty.set_lead(std::time::Duration::ZERO);
+    emit_param_edits(dirty, params, &mut out.as_output());
     let mut heard: Vec<_> = params.iter().map(|p| (p.load(Ordering::Relaxed), None)).collect();
     let mut events = out.iter();
     while let Some(e) = events.next() {

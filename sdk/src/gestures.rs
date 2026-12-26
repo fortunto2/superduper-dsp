@@ -20,6 +20,7 @@ struct Param {
     host_open: bool,
     remaining: u32,
     ending: bool,
+    last: f64,
     seen: bool,
 }
 
@@ -82,6 +83,7 @@ pub struct Edits {
     invalid: AtomicBool,
     restart: AtomicBool,
     hold_ms: u32,
+    mode: u32,
     hold: AtomicU32,
     frames: AtomicU32,
 }
@@ -89,7 +91,7 @@ pub struct Edits {
 impl Edits {
     pub fn new(defs: &[ParamDef]) -> Self {
         let params = defs.iter().map(|d| Param {
-            min: d.min, max: d.max, drag: false, host_open: false, remaining: 0, ending: false, seen: false,
+            min: d.min, max: d.max, drag: false, host_open: false, remaining: 0, ending: false, last: 0., seen: false,
         }).collect();
         let n = defs.len();
         Self {
@@ -101,6 +103,8 @@ impl Edits {
             invalid: AtomicBool::new(false),
             restart: AtomicBool::new(false),
             hold_ms: std::env::var("SDSP_HOLD_MS").ok().and_then(|x| x.parse::<u32>().ok()).unwrap_or(0).min(2000),
+            // Probe only. 0: hold. 1: repeat the value every block while held. 2: once more, just before End.
+            mode: std::env::var("SDSP_HOLD_MODE").ok().and_then(|x| x.parse::<u32>().ok()).unwrap_or(0),
             hold: AtomicU32::new(0),
             frames: AtomicU32::new(0),
         }
@@ -294,6 +298,13 @@ fn emit_param_edits_at(edits: &Edits, output: &mut OutputEvents, time: u32) {
     let mut budget = 512;
     if hold != 0 {
         for (i, p) in q.params.iter_mut().enumerate() {
+            let again = p.ending && if p.remaining == 0 { edits.mode == 2 } else { edits.mode == 1 };
+            if again {
+                let v = ParamValueEvent::new(time, ClapId::new(i as u32), Pckn::match_all(), p.last, Cookie::empty());
+                if output.try_push(&v).is_err() { return; }
+                budget -= 1;
+                if budget == 0 { return; }
+            }
             if p.ending && p.remaining == 0 {
                 if output.try_push(&ParamGestureEndEvent::new(time, ClapId::new(i as u32))).is_err() { return; }
                 p.host_open = false;
@@ -335,7 +346,7 @@ fn emit_param_edits_at(edits: &Edits, output: &mut OutputEvents, time: u32) {
         if sent.is_err() { break; }
         match event {
             Event::Begin => p.host_open = true,
-            Event::Value(_) => p.remaining = hold,
+            Event::Value(v) => { p.remaining = hold; p.last = v; }
             Event::End => p.host_open = false,
             _ => (),
         }

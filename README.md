@@ -9,6 +9,12 @@ CLAP and VST3 on all three, plus AU on Mac. [Unsigned installer help](INSTALL.md
 Put [Spectrum](effects/superduper-spectrum/README.md) on your kick and bass. Press play. Click **mix** to see both tracks.<br>
 [Connect Claude or Codex](#mix-with-an-ai-agent) and ask “Is the bass masking my kick?” · [Watch an agent mix (30 s)](https://youtu.be/EyTziTSyjjc?t=272)
 
+**Hear it, 10 seconds each** (off, then on, same loudness; opens the page with sound)
+
+| [![Plate reverb, off then on](docs/examples/hear/plate.jpg)](https://rustman.org/projects/project-superduper-dsp/#hear-it) | [![Sidechain compressor, off then on](docs/examples/hear/pump.jpg)](https://rustman.org/projects/project-superduper-dsp/#hear-it) | [![EQ and Saturator, off then on](docs/examples/hear/open.jpg)](https://rustman.org/projects/project-superduper-dsp/#hear-it) |
+|---|---|---|
+| Plate reverb: the plucks ring into the gaps | Sidechain: the chord dips after each kick | EQ and Saturator: brighter hi-hats |
+
 <p align="center"><a href="effects/superduper-spectrum/README.md"><img src="docs/screenshots/spectrum.png" width="600" alt="Spectrum in Split view with mix switched off"></a></p>
 
 The collection includes a [vocal chain](effects/superduper-vocal/README.md) with a de-esser, a BS.1770 [LUFS meter](effects/superduper-spectrum/README.md), a [resonance suppressor](effects/superduper-soothe/README.md), a jaw-harp synth and a polyphonic sampler. Built in Rust with custom egui GUIs, a retro phosphor-green theme and CLAP state persistence.

@@ -3,6 +3,47 @@
 Newest first. A line marked **changes the sound of existing mixes** means that the same TOML renders
 differently than before.
 
+## Unreleased
+
+- `sdsp-chain opt` and `check --ref` compare a mono file and a stereo file
+  as they play back on two speakers. With a mono loudness reference, our
+  test mix came out 3 LU louder than in v0.22.0. Recreate mono JSON profiles
+  without `lufs_as_stereo` using `sdsp-chain check song.wav --json`.
+  **Changes the sound of existing mixes** when you run the optimiser again.
+- Double and Vocoder now start from the current settings when you seek.
+  A bypass fade interrupted by a seek used to carry into the next passage.
+  **Changes the sound of existing mixes** at that transition.
+- All 37 plugins keep edits in order per knob. Other knobs can go first.
+  Quick clicks on one knob join into one move and keep only the last value;
+  a drag keeps its steps. A full queue can skip drag steps. Presets, A/B
+  switches and agent edits signal the start and end of a move. Loading
+  clears pending edits. Drum and Audio2MIDI send notes first. Automatic pad
+  and sample changes no longer start a recording gesture.
+- REAPER’s Touch mode returns to the old line about 200 ms after release.
+  v0.22.0 held the last value. You hear edits immediately. The DAW gets the
+  first value at least 50 ms after the start signal (Begin). Later values
+  can follow immediately. REAPER 7.80 on macOS recorded 438 of 440 Touch
+  and Latch edits (EQ, Drum, Wave, 512–4096 samples). REAPER’s clock had
+  stopped for the other two. Other DAWs are untested.
+- LinEQ used 1.69% of the time available per block, down from 13.99%.
+  NAM with its built-in amp went from 3.06% to 2.66%, Wind from 2.29% to
+  2.12%. These are medians on an Apple M5 at 48 kHz with a 64-sample buffer.
+- Stretch spreads the work across blocks without adding latency. In a minute
+  with Glacier, 87 blocks missed the 1.33 ms deadline before and none after.
+  The first wet block and moving several controls together still cost more.
+  Pitch tracking skips silent windows, including an unused sidechain in Tune.
+- `sdsp-chain clash kick.wav bass.wav chords.wav` ranks overlapping tracks
+  by song score and gives a listening window, band and frame percentage for
+  each. It reads the exported levels and leaves the files untouched.
+- `sdsp-chain check --json` adds `band_rms_db`, the level of each band in the
+  selected seconds. The older `bands_db` only shows balance: when hiss fell
+  7.66 dB in a pause it read 0 in both files.
+- Both `sdsp-chain` and `sdsp-bus` accept `--version`. The updated agent
+  skills and [first mix guide](docs/first-mix-with-an-agent.md) cover
+  loudness matching and finding overlap without a DAW.
+- `sdsp-mash` and `vocal-inspect` include true peaks at the end of a file.
+  The last two samples of one test moved the reading from −0.9 to +1.1 dBTP.
+
 ## 0.22.0 (2026-12-26)
 
 - Limiter keeps a separate dry delay and takes 5 ms to switch bypass in

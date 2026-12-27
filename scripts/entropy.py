@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Where the tree repeats itself and where a file has no place: three masks over a repository.
+"""Where the tree repeats itself and where a file has no place: four masks over a repository.
 
 FIXED       decided facts (`scripts/entropy.toml`). `owned`: a name from a contract is typed by the code
             that owns it; hand-typed uses elsewhere are counted and the count may only fall.
@@ -13,9 +13,13 @@ TREE        every file git would take has a named place (`place`), with who read
             `reader` and `ext` make two of those columns checked. Folder rules, maps that must list every
             file of a kind, paths a map names, banned kinds, depth, links, empty folders.
 
-    python3 scripts/entropy.py            the three masks, top 25 candidates
+SCRATCH     work that outlived its scratch folder. git ignores `_work/`, so the masks above are blind there: a job
+            worked on for days, outside git and its project, is told and never fails (it is this machine's state).
+
+    python3 scripts/entropy.py            the four masks, top 25 candidates
     python3 scripts/entropy.py --check    exit 1 on any failure (the Stop gate, pre-commit and a test run it)
     python3 scripts/entropy.py --explain <path>   which place takes a path and which rules judge it
+    python3 scripts/entropy.py --scratch          the scratch mask alone (a session-start hook prints it)
     python3 scripts/entropy.py --selftest         plant each known disorder, expect its refusal by name
     python3 scripts/entropy.py --init             a first data file for a repository that has none
     python3 scripts/entropy.py --top 60 [--also <dir>]   more candidates; --also adds a folder (a space)
@@ -32,7 +36,10 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import time
 from collections import defaultdict
+from datetime import date
 from itertools import combinations
 from pathlib import Path
 
@@ -108,6 +115,16 @@ TEXT = {
     ".yml",
     "",
 }
+WRITTEN = {
+    *CODE,
+    ".sh",
+    ".mjs",
+    ".md",
+    ".toml",
+    ".tsv",
+    ".tex",
+}  # typed by a person or an agent
+CLIPS = {".mp4", ".mov", ".wav"}
 STRING = re.compile(r'"((?:[^"\\\n]|\\.){4,80})"')
 LIST = re.compile(r"\[((?:\s*\"[^\"\n]{1,40}\"\s*,?){3,})\s*\]")
 
@@ -889,6 +906,63 @@ def tree(files: list[Path], config: dict) -> tuple[list[str], list[str]]:
     return bad, soft
 
 
+def scratch(root: Path, config: dict) -> list[str]:
+    """Jobs in a scratch folder (`[scratch] dirs`) that stopped being scratch: written on `days` different days of
+    the last `within`, with `files` hand-written files or `clips` media files of 3 MB or more. A checkout of its own,
+    a link (the job already lives elsewhere) and a path in `[scratch.stays]` ("<path>" = "why") are not counted."""
+    rule = config.get("scratch", {})
+    skip = set(config.get("repo", {}).get("skip_folders", [])) - set(
+        rule.get("dirs", [])
+    )
+    stays = {(root / p).as_posix() for p in rule.get("stays", {})}
+    since = time.time() - rule.get("within", 14) * 86400
+    told = []
+    for job in sorted(j for d in rule.get("dirs", []) for j in (root / d).glob("*/")):
+        if job.is_symlink() or job.parent.is_symlink():
+            continue
+        made, clips, days = 0, 0, set()
+        for at, dirs, names in os.walk(job):
+            if at in stays or ".git" in dirs or ".git" in names:
+                dirs[:] = []
+                continue
+            dirs[:] = [d for d in dirs if d not in skip]
+            for name in names:
+                kind = Path(name).suffix.lower()
+                if kind not in WRITTEN and kind not in CLIPS:
+                    continue
+                s = (Path(at) / name).lstat()
+                if s.st_mtime < since or (kind in CLIPS and s.st_size < 3 << 20):
+                    continue
+                made, clips = made + (kind in WRITTEN), clips + (kind in CLIPS)
+                days.add(date.fromtimestamp(s.st_mtime))
+        if len(days) >= rule.get("days", 3) and (
+            made >= rule.get("files", 10) or clips >= rule.get("clips", 3)
+        ):
+            told.append(
+                f"OUTLIVED SCRATCH  {job.relative_to(root).as_posix()}: {len(days)} days of work, {made} written files, {clips} clips "
+                f"outside git: move it to its project, or say why it stays ([scratch.stays] in {CONFIG})"
+            )
+    return told
+
+
+def scratch_missed() -> list[str]:
+    """The scratch mask on planted jobs: only the one worked on for days, in no other home, is told."""
+    rule = {"scratch": {"dirs": ["_work"], "stays": {"_work/kept": "why"}}}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        for job, days in (("film", 3), ("test", 1), ("kept", 3), ("clone", 3)):
+            (root / "_work" / job).mkdir(parents=True)
+            for i in range(12):
+                f = root / "_work" / job / f"s{i}.py"
+                f.touch()
+                at = time.time() - i % days * 86400
+                os.utime(f, (at, at))
+        (root / "_work/clone/.git").mkdir()
+        (root / "_work/moved").symlink_to(root / "_work/film")
+        told = [line.split()[2] for line in scratch(root, rule)]
+    return [] if told == ["_work/film:"] else [f"scratch mask told {told}"]
+
+
 def selftest(config: dict) -> int:
     """The tree mask on known-bad cases: plant each, expect its refusal by name, take every plant away.
     A rule that cannot fail is not a rule (two of these were first written so that they could not).
@@ -1056,6 +1130,7 @@ def selftest(config: dict) -> int:
     finally:
         for p in reversed(made):
             p.rmdir() if p.is_dir() and not p.is_symlink() else p.unlink()
+    missed += scratch_missed()
     print(
         "\n".join(missed)
         or f"selftest ok: {len(plants)} planted disorders, each refused by name"
@@ -1236,11 +1311,18 @@ def main() -> int:
         action="store_true",
         help="write a first data file for this repository",
     )
+    ap.add_argument(
+        "--scratch", action="store_true", help="only jobs that outlived scratch"
+    )
     args = ap.parse_args()
     if args.init:
         return init()
-    files = tracked(REPO)
     config = load(REPO / CONFIG)
+    told = scratch(REPO, config)
+    if args.scratch:
+        print("\n".join(told))
+        return 0
+    files = tracked(REPO)
     if args.selftest:
         return selftest(config)
     if args.explain:
@@ -1282,6 +1364,8 @@ def main() -> int:
         or "  ok  every file has a named place"
     )
     bad = bad or bool(unplaced)
+    if told:  # told, never a failure: what git ignores differs from machine to machine
+        print("\nSCRATCH\n" + "\n".join("  " + line for line in told))
     if args.check:
         return 1 if bad else 0
     if args.also:

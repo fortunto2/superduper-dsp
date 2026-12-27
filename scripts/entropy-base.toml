@@ -35,6 +35,13 @@ deep = 8                        # folders down, at most
 docs_deep = 3                   # docs/ folders down, at most
 skip_folders = ["_work", "node_modules", ".venv", "dist", "build", "target", ".next", ".wrangler", "__pycache__"]
 
+[scratch]                       # jobs that outlived a scratch folder: told, never a failure
+dirs = ["_work"]
+days = 3                        # written on this many different days
+within = 14                     # of the last so many
+files = 10                      # with this many hand-written files
+clips = 3                       # or this many media files of 3 MB or more
+
 [repo.banned]
 ".env" = "an env file (keys live in env or the Keychain; `.env.example` is fine)"
 ".pem" = "a private key or certificate"

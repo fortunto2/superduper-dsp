@@ -18,11 +18,7 @@ pub static PRESETS: &[Preset] = &[
 /// Recall a preset: every value written, every param marked dirty so the
 /// host and an agent reading params see the move.
 pub fn apply(shared: &crate::SharedParamsInner, preset: &Preset) {
-    use std::sync::atomic::Ordering;
     for (i, v) in preset.values.iter().enumerate() {
-        if let Some(a) = shared.params.get(i) {
-            a.store(*v, Ordering::Relaxed);
-            shared.dirty_params[i].store(true, Ordering::Relaxed);
-        }
+        shared.dirty_params.set(&shared.params, i, *v);
     }
 }

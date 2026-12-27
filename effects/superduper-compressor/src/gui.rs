@@ -163,7 +163,7 @@ fn control_text(i: usize, v: f32) -> Option<String> {
 }
 
 fn ctl(sh: &crate::SharedParamsInner) -> Ctl<'_> {
-    Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+    Ctl::new(&sh.params, PARAMS, &sh.dirty_params)
         .with_names(control_name)
         .with_display(control_text)
 }
@@ -258,19 +258,18 @@ fn transfer_curve(ui: &mut egui::Ui, state: &GuiState, side: f32) {
 
     // Drag sideways = Threshold, one gesture per drag (lesson 21g).
     if resp.drag_started() {
-        sh.gesture_begin[P_THRESHOLD].store(true, Ordering::Release);
+        sh.dirty_params.begin(P_THRESHOLD);
     }
     if resp.dragged() {
         let dx = resp.drag_delta().x;
         if dx != 0.0 {
             let def = &PARAMS[P_THRESHOLD];
             let v = (th + dx * -DB_FLOOR / r.width()).clamp(def.min as f32, def.max as f32);
-            sh.params[P_THRESHOLD].store(v, Ordering::Relaxed);
-            sh.dirty_params[P_THRESHOLD].store(true, Ordering::Release);
+            sh.dirty_params.drag_to(&sh.params, P_THRESHOLD, v);
         }
     }
     if resp.drag_stopped() {
-        sh.gesture_end[P_THRESHOLD].store(true, Ordering::Release);
+        sh.dirty_params.end(P_THRESHOLD);
     }
 
     let grid = egui::Stroke::new(1.0_f32, t.lcd_dim);

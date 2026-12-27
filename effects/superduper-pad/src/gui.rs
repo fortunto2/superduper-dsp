@@ -111,7 +111,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 
         let active = state.shared.active_voices.load(Ordering::Relaxed);
         let sh = &state.shared;
-        let ctl = superduper_synth_core::ui_kit::Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+        let ctl = superduper_synth_core::ui_kit::Ctl::new(&sh.params, PARAMS, &sh.dirty_params)
             .with_learn(&sh.midi_learn);
         use superduper_synth_core::ui_kit::card;
         ui.add_space(4.0);

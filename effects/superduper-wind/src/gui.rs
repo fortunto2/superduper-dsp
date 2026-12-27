@@ -115,7 +115,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         core_gui::draw_spectrum_strip(ui, &state.shared.scope, scope_rect, 48_000.0);
 
         let sh = &state.shared;
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params);
         egui::ScrollArea::vertical().show(ui, |ui| {
             card(ui, "Mode", |ui| {
                 let on_overlay = state.shared.params[P_MODE].load(Ordering::Relaxed) >= 0.5;

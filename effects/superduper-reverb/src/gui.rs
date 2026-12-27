@@ -117,7 +117,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         state.waterfall.draw(ui, 104.0, superduper_synth_core::ui_kit::Family::Space.tint(), "DECAY WATERFALL");
         ui.add_space(4.0);
         let sh = &state.shared;
-        let ctl = superduper_synth_core::ui_kit::Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+        let ctl = superduper_synth_core::ui_kit::Ctl::new(&sh.params, PARAMS, &sh.dirty_params)
             .with_display(|i, v| match i {
                 P_PD_DIV => Some(superduper_synth_core::dsp_blocks::sync_division_label(v.round() as u32).to_string()),
                 _ => None,

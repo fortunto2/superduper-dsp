@@ -191,7 +191,10 @@ fn load_wanted(shared: &SharedParamsInner) {
             let pos = lists[pad].iter().position(|&li| lib.get(li).is_some_and(|s| s.path == p));
             match pos {
                 Some(i) => {
-                    shared.params[P_SMP0 + pad].store(i as f32, Ordering::Relaxed);
+                    let old = shared.params[P_SMP0 + pad].load(Ordering::Relaxed);
+                    if old != i as f32 {
+                        shared.dirty_params.follow(&shared.params, P_SMP0 + pad, i as f32, Some(old));
+                    }
                     (i as i32, p)
                 }
                 // Not in the library (drive unplugged, moved): load it anyway.
@@ -305,16 +308,14 @@ pub fn request_pack_kit(shared: &SharedParamsInner, pack_index: usize, dice: u32
     // Fill pressed again after hand edits must rebuild: forget the last pack.
     shared.pads.applied_kit[0].store(0, Ordering::Relaxed);
     for (i, v) in [(P_KIT_PACK, pack_index as f32 + 1.0), (P_KIT_DICE, dice as f32)] {
-        shared.params[i].store(v, Ordering::Relaxed);
-        shared.dirty_params[i].store(true, Ordering::Relaxed);
+        shared.dirty_params.set(&shared.params, i, v);
     }
 }
 
 pub fn request_kit_file(shared: &SharedParamsInner, file_index: usize) {
     // Re-picking the same file must reload it: step through 0 first.
     shared.pads.applied_kit[2].store(0, Ordering::Relaxed);
-    shared.params[P_KIT_FILE].store(file_index as f32 + 1.0, Ordering::Relaxed);
-    shared.dirty_params[P_KIT_FILE].store(true, Ordering::Relaxed);
+    shared.dirty_params.set(&shared.params, P_KIT_FILE, file_index as f32 + 1.0);
 }
 
 /// The song key Auto would use right now.
@@ -370,16 +371,14 @@ pub fn assign(shared: &SharedParamsInner, pad: usize, idx: usize) {
 /// fire six pads together.
 pub fn assign_quiet(shared: &SharedParamsInner, pad: usize, idx: usize) {
     if idx >= pad_len(shared, pad) { return; }
-    shared.params[P_SMP0 + pad].store(idx as f32, Ordering::Relaxed);
-    shared.dirty_params[P_SMP0 + pad].store(true, Ordering::Relaxed);
+    shared.dirty_params.set(&shared.params, P_SMP0 + pad, idx as f32);
     if shared.params[P_SRC0 + pad].load(Ordering::Relaxed).round() as u8 == src::SYNTH {
         set_source(shared, pad, src::SAMPLE);
     }
 }
 
 pub fn set_source(shared: &SharedParamsInner, pad: usize, value: u8) {
-    shared.params[P_SRC0 + pad].store(value as f32, Ordering::Relaxed);
-    shared.dirty_params[P_SRC0 + pad].store(true, Ordering::Release);
+    shared.dirty_params.set(&shared.params, P_SRC0 + pad, value as f32);
 }
 
 /// Step through `pad`'s list (optionally only `positions`, a filtered view).
@@ -414,12 +413,12 @@ pub fn kit_from_pack(shared: &SharedParamsInner, pack: &str, seed: Option<u32>) 
     };
     for (pad, opts) in choices.iter().enumerate() {
         if opts.is_empty() {
-            set_source(shared, pad, src::SYNTH);
+            shared.dirty_params.follow(&shared.params, P_SRC0 + pad, src::SYNTH as f32, None);
             continue;
         }
         let pick = if seed.is_some() { opts[rng.next_u32() as usize % opts.len()] } else { opts[0] };
-        assign_quiet(shared, pad, pick);
-        set_source(shared, pad, src::SAMPLE);
+        shared.dirty_params.follow(&shared.params, P_SMP0 + pad, pick as f32, None);
+        shared.dirty_params.follow(&shared.params, P_SRC0 + pad, src::SAMPLE as f32, None);
     }
 }
 
@@ -463,16 +462,15 @@ pub fn load_kit_sfz(shared: &SharedParamsInner, file: &Path) -> Result<usize, St
         let set = |o: usize, v: f32| {
             let i = voice_param_idx(pad, o);
             let d = &crate::PARAMS[i];
-            shared.params[i].store(v.clamp(d.min as f32, d.max as f32), Ordering::Relaxed);
-            shared.dirty_params[i].store(true, Ordering::Relaxed);
+            shared.dirty_params.follow(&shared.params, i, v.clamp(d.min as f32, d.max as f32), None);
         };
         set(0, r.tune_cents / 100.0);
         set(2, 10f32.powf(r.volume_db / 20.0));
         set(3, r.pan / 100.0);
-        set_source(shared, pad, src::SAMPLE);
+        shared.dirty_params.follow(&shared.params, P_SRC0 + pad, src::SAMPLE as f32, None);
     }
     for (pad, f) in filled.iter().enumerate() {
-        if !f { set_source(shared, pad, src::SYNTH); }
+        if !f { shared.dirty_params.follow(&shared.params, P_SRC0 + pad, src::SYNTH as f32, None); }
     }
     Ok(filled.iter().filter(|f| **f).count())
 }
@@ -508,4 +506,39 @@ pub fn save_kit_sfz(shared: &SharedParamsInner, dir: &Path, name: &str) -> Resul
     let file = dir.join(format!("{name}.sfz"));
     std::fs::write(&file, body).map_err(|e| e.to_string())?;
     Ok(file)
+}
+
+#[test]
+fn automatic_pack_and_sfz_path_emit_once_without_latching() {
+    use superduper_synth_core::drumlib::{ClassSource, DrumClass};
+    use clack_common::events::event_types::ParamValueEvent;
+    let s = crate::PluginShared::new();
+    let entry = |pack: &str| DrumSample {
+        pack: pack.into(), path: PathBuf::from(format!("{pack}.wav")), name: pack.into(),
+        class: DrumClass::Kick, source: ClassSource::Name, key: None, key_guessed: false, duration_s: 1.,
+    };
+    s.pads.library.lock().extend([entry("a"), entry("b")]);
+    s.pads.lists.lock()[0].extend([0, 1]);
+    s.pads.scanned.store(true, Ordering::Relaxed);
+    s.pads.activated.store(true, Ordering::Relaxed);
+    s.pads.key_tick.store(1, Ordering::Relaxed);
+    let values = || {
+        let mut out = clack_plugin::events::io::EventBuffer::new();
+        superduper_dsp_sdk::gestures::emit_param_edits(&s.dirty_params, &mut out.as_output());
+        let mut sent = std::collections::BTreeMap::new();
+        for event in out.iter() {
+            let v = event.as_event::<ParamValueEvent>().expect("automatic values only");
+            let id = v.param_id().unwrap().get() as usize;
+            assert!(sent.insert(id, v.value()).is_none(), "duplicate {id}");
+        }
+        sent
+    };
+    kit_from_pack(&s, "a", None);
+    let sent = values();
+    assert_eq!(sent.len(), PADS + 1);
+    assert_eq!((sent[&P_SRC0], sent[&P_SMP0]), (1., 0.));
+    // SFZ requests a path. Resolving it must supersede an older queued slot.
+    *s.pads.requested_path[0].lock() = Some(PathBuf::from("b.wav"));
+    loader_step(&s);
+    assert_eq!(values()[&P_SMP0], 1.);
 }

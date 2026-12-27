@@ -105,7 +105,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         }
 
         let sh = &state.shared;
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params);
         egui::ScrollArea::vertical().show(ui, |ui| {
             // ---- Auto-Tune-style pitch wheel + keyboard ------------------------
             {

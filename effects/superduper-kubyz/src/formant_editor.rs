@@ -85,6 +85,7 @@ pub struct Drag {
 pub struct EditorState {
     selected: Option<usize>,
     drag: Option<Drag>,
+    generation: u64,
 }
 
 // ---------------------------------------------------------------------------
@@ -280,18 +281,19 @@ fn handle_input(
     st: &mut EditorState,
     hover: Option<(usize, Grab)>,
 ) {
-    let gesture = |slot: usize, flags: &[std::sync::atomic::AtomicBool]| {
+    let gesture = |slot: usize, begin: bool| {
         // Only F1–F3 are host params; a centre drag on them is a gesture.
         if slot < PARAM_BANDS {
-            flags[P_F1 + slot].store(true, Ordering::Release);
+            if begin { shared.dirty_params.begin(P_F1 + slot); } else { shared.dirty_params.end(P_F1 + slot); }
         }
     };
     if response.drag_started() {
         let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or_default();
         if let Some((slot, grab)) = hit_test(set, g, origin, st.selected) {
+            st.generation = shared.dirty_params.generation();
             let d = begin_drag(set, slot, grab, g.f_of(origin.x), g.db_of(origin.y));
             if matches!(grab, Grab::Centre | Grab::Body) {
-                gesture(slot, &shared.gesture_begin);
+                gesture(slot, true);
             }
             st.drag = Some(d);
             st.selected = Some(slot);
@@ -301,16 +303,17 @@ fn handle_input(
         if response.dragged() {
             let lock = ui.input(|i| i.modifiers.shift);
             drag_to(set, &d, g.f_of(p.x), g.db_of(p.y), lock);
-            formants::store(shared, set);
+            let centre = matches!(d.grab, Grab::Centre | Grab::Body);
+            formants::store_drag(shared, set, d.slot, centre, st.generation);
         }
     }
-    if response.drag_stopped() {
+    let release = |st: &mut EditorState| {
         if let Some(d) = st.drag.take() {
-            if matches!(d.grab, Grab::Centre | Grab::Body) {
-                gesture(d.slot, &shared.gesture_end);
-            }
+            if matches!(d.grab, Grab::Centre | Grab::Body) { gesture(d.slot, false); }
         }
-    }
+    };
+    if response.drag_stopped() { release(st); }
+
     if response.clicked() {
         st.selected = hover.map(|h| h.0);
     }
@@ -328,9 +331,9 @@ fn handle_input(
         .or(if delete_key { st.selected } else { None });
     if let Some(slot) = victim {
         if set.remove(slot) {
+            release(st);
             formants::store(shared, set);
             st.selected = None;
-            st.drag = None;
         }
     }
 }
@@ -551,5 +554,44 @@ mod tests {
         let b = new_band(2500.0, -6.0);
         assert!((b.bw - 500.0).abs() < 1e-3 && (gain_to_db(b.gain) + 6.0).abs() < 1e-3);
         assert_eq!(new_band(1000.0, -80.0).gain, GAIN_MIN);
+    }
+
+    #[test]
+    fn click_overrides_motion_even_after_cancel() {
+        for cancelled in [false, true] {
+            let s = crate::PluginShared::new();
+            s.dirty_params.begin(P_F1);
+            if cancelled { s.dirty_params.restore(|| Ok::<_, ()>(())).unwrap(); }
+            crate::write_param(&s, P_F1, 650.);
+            s.dirty_params.drag_to(&s.params, P_F1, 530.);
+            assert_eq!(s.params[P_F1].load(std::sync::atomic::Ordering::Relaxed), 650.);
+            let mut out = clack_plugin::events::io::EventBuffer::new();
+            superduper_dsp_sdk::gestures::emit_param_edits(&s.dirty_params, &mut out.as_output());
+            assert_eq!(out.iter().count(), if cancelled { 3 } else { 5 });
+        }
+    }
+
+    #[test]
+    fn deleting_the_last_band_ends_the_drag_without_a_release_frame() {
+        use clack_common::events::event_types::ParamGestureEndEvent;
+        let s = crate::PluginShared::new();
+        let mut set = set3();
+        let mut st = EditorState { generation: 0, selected: Some(2), drag: Some(begin_drag(&set, 2, Grab::Centre, 2500., 0.)) };
+        s.dirty_params.begin(P_F1 + 2);
+        let mut input = egui::RawInput::default();
+        input.events.push(egui::Event::Key {
+            key: egui::Key::Delete, physical_key: None, pressed: true, repeat: false, modifiers: Default::default(),
+        });
+        let _ = egui::Context::default().run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let response = ui.label("bands");
+                handle_input(ui, &s.inner, &response, &geom(), &mut set, &mut st, None);
+            });
+        });
+        assert!(st.drag.is_none());
+        let mut out = clack_plugin::events::io::EventBuffer::new();
+        superduper_dsp_sdk::gestures::emit_param_edits(&s.dirty_params, &mut out.as_output());
+        assert_eq!(out.iter().nth(1).unwrap().as_event::<ParamGestureEndEvent>().unwrap()
+            .param_id().unwrap().get() as usize, P_F1 + 2);
     }
 }

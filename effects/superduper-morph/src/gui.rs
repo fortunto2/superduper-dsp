@@ -157,7 +157,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         }
         ui.add_space(6.0);
         harmonic_display(ui, &s);
-        let ctl = Ctl::new(&s.params, PARAMS, &s.dirty_params, &s.gesture_begin, &s.gesture_end);
+        let ctl = Ctl::new(&s.params, PARAMS, &s.dirty_params);
         egui::ScrollArea::vertical().show(ui, |ui| {
             card(ui, "Morph · voice → target", |ui| {
                 ctl.knobs_lead(ui, 1, &[P_MORPH, P_VOWELS, P_BREATH, P_TILT]);

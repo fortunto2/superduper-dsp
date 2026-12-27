@@ -134,10 +134,8 @@ pub const PRESETS: &[Preset] = &[
 ];
 
 pub fn apply(shared: &crate::SharedParamsInner, preset: &Preset) {
-    use std::sync::atomic::Ordering;
     let values = preset.default_values();
     for (i, v) in values.iter().enumerate() {
-        shared.params[i].store(*v, Ordering::Relaxed);
-        shared.dirty_params[i].store(true, Ordering::Relaxed);
+        shared.dirty_params.set(&shared.params, i, *v);
     }
 }

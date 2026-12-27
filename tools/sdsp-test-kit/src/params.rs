@@ -18,10 +18,10 @@
 //! breaks every saved project that automates the plugin; until now the only
 //! guard against that was memory.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
 use atomic_float::AtomicF32;
-use clack_plugin::events::event_types::ParamValueEvent;
+use clack_plugin::events::event_types::{ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent};
 use clack_plugin::events::io::EventBuffer;
 use superduper_dsp_sdk::clap_helpers::{emit_param_edits, ParamDef};
 
@@ -101,13 +101,20 @@ pub fn check_table(plugin: &str, params: &[ParamDef], stepped: &[u32]) {
 
 /// What the next block tells the host about each parameter: the live value and
 /// the one sent, if any. For the `recall` of [`check_presets`].
-pub fn heard_by_host(defs: &[ParamDef], params: &[AtomicF32], dirty: &[AtomicBool]) -> Vec<(f32, Option<f64>)> {
-    let idle: Vec<AtomicBool> = params.iter().map(|_| AtomicBool::new(false)).collect();
+pub fn heard_by_host(defs: &[ParamDef], params: &[AtomicF32], dirty: &superduper_dsp_sdk::gestures::Edits) -> Vec<(f32, Option<f64>)> {
+    assert_eq!(defs.len(), params.len());
     let mut out = EventBuffer::new();
-    emit_param_edits(defs, params, dirty, &idle, &idle, &mut out.as_output());
+    emit_param_edits(dirty, &mut out.as_output());
     let mut heard: Vec<_> = params.iter().map(|p| (p.load(Ordering::Relaxed), None)).collect();
-    for v in out.iter().filter_map(|e| e.as_event::<ParamValueEvent>()) {
-        if let Some(id) = v.param_id() { heard[id.get() as usize].1 = Some(v.value()); }
+    let mut events = out.iter();
+    while let Some(e) = events.next() {
+        let b = e.as_event::<ParamGestureBeginEvent>().expect("preset Begin");
+        let v = events.next().and_then(|e| e.as_event::<ParamValueEvent>()).expect("preset Value");
+        let end = events.next().and_then(|e| e.as_event::<ParamGestureEndEvent>()).expect("preset End");
+        assert_eq!(b.param_id(), v.param_id());
+        assert_eq!(b.param_id(), end.param_id());
+        let i = v.param_id().unwrap().get() as usize;
+        assert!(heard[i].1.replace(v.value()).is_none(), "duplicate preset value for {i}");
     }
     heard
 }

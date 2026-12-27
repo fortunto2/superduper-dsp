@@ -90,8 +90,7 @@ pub fn open_window<P: HasRawWindowHandle>(parent: &P, shared: SharedParams, resi
 /// Store a param while its drag gesture is open; a click goes through
 /// `Ctl::set`, which is a whole gesture.
 pub(crate) fn set_param(sh: &crate::SharedParamsInner, i: usize, v: f32) {
-    sh.params[i].store(v, Ordering::Relaxed);
-    sh.dirty_params[i].store(true, Ordering::Release);
+    sh.dirty_params.drag_to(&sh.params, i, v);
 }
 
 /// The plugin window without a host, for ui-gallery.
@@ -130,7 +129,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             crate::gui_spectrum::draw(ui, state);
             ui.add_space(4.0);
             let sh = state.shared.clone();
-            let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
+            let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params);
             band_tabs(ui, state, &ctl);
             ui.add_space(2.0);
 

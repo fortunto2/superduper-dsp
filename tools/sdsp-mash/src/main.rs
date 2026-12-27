@@ -53,7 +53,7 @@ fn measure(name: &str, l: &[f32], r: &[f32], sr: f32) {
     let n = (l.len() + r.len()) as f32;
     let sum_sq: f32 = l.iter().map(|x| x * x).sum::<f32>() + r.iter().map(|x| x * x).sum::<f32>();
     let rms = (sum_sq / n.max(1.0)).sqrt();
-    let tp_db = tp.dbtp();
+    let tp_db = tp.finish();
     let tp_disp = if tp_db.is_finite() {
         format!("{tp_db:>6.1}")
     } else {

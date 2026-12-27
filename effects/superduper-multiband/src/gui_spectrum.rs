@@ -102,7 +102,7 @@ fn interact(
     let sh = state.shared.clone();
     if resp.drag_started() {
         state.drag = resp.interact_pointer_pos().and_then(&near);
-        if let Some(c) = state.drag { sh.gesture_begin[P_XOVER[c]].store(true, Ordering::Release); }
+        if let Some(c) = state.drag { sh.dirty_params.begin(P_XOVER[c]); }
     }
     if let (Some(c), Some(p)) = (state.drag, resp.interact_pointer_pos()) {
         if resp.dragged() {
@@ -112,7 +112,7 @@ fn interact(
         }
     }
     if resp.drag_stopped() {
-        if let Some(c) = state.drag.take() { sh.gesture_end[P_XOVER[c]].store(true, Ordering::Release); }
+        if let Some(c) = state.drag.take() { sh.dirty_params.end(P_XOVER[c]); }
     }
     if resp.clicked() {
         if let Some(p) = resp.interact_pointer_pos() {

@@ -104,7 +104,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         draw_eq_curve_overlay(ui, sh, rect.shrink(3.0), 48_000.0);
         ui.add_space(6.0);
 
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end);
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params);
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.columns(3, |c| {
                 ui_kit::card(&mut c[0], "Low shelf", |ui| ctl.knobs(ui, &[P_LOW_FREQ, P_LOW_GAIN]));

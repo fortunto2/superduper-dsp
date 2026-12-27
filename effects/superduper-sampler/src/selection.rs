@@ -13,8 +13,7 @@ pub fn pick_sample(shared: &SharedParamsInner, idx: usize) -> Result<String, Str
     let entry = lib.get(idx).ok_or_else(|| format!("sample index {idx} out of range"))?;
     *shared.failed.lock() = None;
     clear_request(shared);
-    shared.params[P_SAMPLE].store(idx as f32, Ordering::Relaxed);
-    shared.dirty_params[P_SAMPLE].store(true, Ordering::Release);
+    shared.dirty_params.set(&shared.params, P_SAMPLE, idx as f32);
     Ok(entry.path.display().to_string())
 }
 
@@ -37,9 +36,8 @@ pub fn refresh_library(shared: &SharedParamsInner) -> usize {
         .or_else(|| lib.get((want as usize).min(lib.len().saturating_sub(1)))
             .filter(|_| want >= 0).map(|e| e.path.clone()));
     if let Some(next) = selected.as_ref().and_then(index) {
-        if old.round() as usize != next &&
-            sample.compare_exchange(old, next as f32, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
-            shared.dirty_params[P_SAMPLE].store(true, Ordering::Release);
+        if old.round() as usize != next {
+            shared.dirty_params.follow(&shared.params, P_SAMPLE, next as f32, Some(old));
         }
     } else {
         *missing = selected.map(|path| (want, path));

@@ -100,7 +100,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
 
         draw_keyboard(ui, &s, info.key_range);
 
-        let ctl = Ctl::new(&s.params, PARAMS, &s.dirty_params, &s.gesture_begin, &s.gesture_end);
+        let ctl = Ctl::new(&s.params, PARAMS, &s.dirty_params);
         egui::ScrollArea::vertical().show(ui, |ui| {
             card(ui, "Instruments", |ui| {
                 ui.horizontal_wrapped(|ui| {

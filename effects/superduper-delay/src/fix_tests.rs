@@ -62,7 +62,7 @@ fn tempo_is_read_only_when_the_transport_has_one() {
 fn preset_apply_marks_every_param_dirty() {
     let shared = PluginShared::new();
     presets::apply(&shared, &presets::PRESETS[1]);
-    assert!(shared.dirty_params.iter().all(|d| d.load(Ordering::Relaxed)));
+    assert!((0..PARAMS.len()).all(|i| shared.dirty_params.pending(i)));
 }
 
 /// One NaN / Inf sample used to poison the loop and the output (even dry).

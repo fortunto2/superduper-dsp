@@ -160,7 +160,7 @@ pub fn load(shared: &SharedParamsInner) -> FormantSet {
 
 /// Write a set back. Only values that changed are stored, so dragging band 2
 /// does not stamp automation points onto F1 and F3. F1–F3 go through
-/// `write_param` (dirty flag → host automation), the rest are plain stores.
+/// `write_param` (host automation), the rest are plain stores.
 pub fn store(shared: &SharedParamsInner, set: &FormantSet) {
     for (i, b) in set.bands.iter().enumerate() {
         if centre(shared, i) != b.f {
@@ -174,6 +174,23 @@ pub fn store(shared: &SharedParamsInner, set: &FormantSet) {
         shared.formant_gain[i].store(b.gain, Ordering::Relaxed);
     }
     shared.formant_count.store(set.count as u32, Ordering::Relaxed);
+}
+
+// A drag never adds bands and must not write a stale snapshot of other bands.
+pub fn store_drag(shared: &SharedParamsInner, set: &FormantSet, i: usize, move_centre: bool, generation: u64) {
+    let b = set.bands[i];
+    let id = (move_centre && i < PARAM_BANDS).then_some(P_F1 + i);
+    if let Some(id) = id {
+        if centre(shared, i) != b.f { shared.dirty_params.drag_to(&shared.params, id, b.f); }
+    }
+    shared.dirty_params.drag_aux(generation, id, || {
+        if move_centre {
+            if i >= PARAM_BANDS { shared.formant_hi_f[i - PARAM_BANDS].store(b.f, Ordering::Relaxed); }
+            shared.formant_gain[i].store(b.gain, Ordering::Relaxed);
+        } else {
+            shared.formant_bw[i].store(b.bw, Ordering::Relaxed);
+        }
+    });
 }
 
 /// Bands 4–6 as saved in state / presets.
@@ -255,6 +272,24 @@ mod tests {
         assert!(s.remove(1));
         assert!(!s.remove(0), "the last band stays");
         assert_eq!(s.count, MIN_FORMANTS);
+    }
+
+    #[test]
+    fn cancelled_drag_cannot_write_a_band_or_the_count() {
+        let s = crate::PluginShared::new();
+        let original = load(&s.inner);
+        let mut stale = original.clone();
+        stale.count = 4;
+        for b in &mut stale.bands { b.f += 100.; b.bw += 12.; b.gain += 0.5; }
+        let generation = s.dirty_params.generation();
+        s.dirty_params.begin(P_F1);
+        s.dirty_params.restore(|| Ok::<_, ()>(())).unwrap();
+        for i in [0, 3] {
+            for centre in [true, false] { store_drag(&s.inner, &stale, i, centre, generation); }
+        }
+        assert_eq!(load(&s.inner), original);
+        store_drag(&s.inner, &stale, 0, false, s.dirty_params.generation());
+        assert_eq!(load(&s.inner).bands[0].bw, stale.bands[0].bw);
     }
 
     #[test]

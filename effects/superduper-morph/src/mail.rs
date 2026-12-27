@@ -124,4 +124,31 @@ mod tests {
         assert!(handle(s, "target", "set", json!({})).is_err());
         assert!(handle(s, "target", "set", json!({"formants": []})).is_err());
     }
+
+    #[test]
+    fn half_kubyz_and_mail_supersede_live_or_cancelled_motion() {
+        use crate::{presets, P_MORPH};
+        for cancelled in [false, true] {
+            for (id, expected) in [(P_MORPH, 0.5), (P_SOURCE, 2.0)] {
+                let s = crate::PluginShared::new();
+                s.dirty_params.begin(id);
+                s.dirty_params.drag_to(&s.params, id, 0.);
+                if cancelled {
+                    let json = s.save_state_json();
+                    s.load_state_json(&json).unwrap();
+                }
+                if id == P_MORPH { presets::apply(&s, &presets::PRESETS[3]); }
+                else { handle(&s, "target", "set", json!({"harmonics":[1.0, 0.5]})).unwrap(); }
+                s.dirty_params.drag_to(&s.params, id, 0.);
+                assert_eq!(s.params[id].load(std::sync::atomic::Ordering::Relaxed), expected);
+                let mut out = clack_plugin::events::io::EventBuffer::new();
+                superduper_dsp_sdk::gestures::emit_param_edits(&s.dirty_params, &mut out.as_output());
+                let values: Vec<_> = out.iter().filter_map(|e| e.as_event::<clack_common::events::event_types::ParamValueEvent>())
+                    .filter(|e| e.param_id().unwrap().get() as usize == id).map(|e| e.value()).collect();
+                let mut want = if cancelled { vec![] } else { vec![0.] };
+                want.push(expected as f64);
+                assert_eq!(values, want);
+            }
+        }
+    }
 }

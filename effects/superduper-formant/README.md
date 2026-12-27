@@ -69,8 +69,7 @@ Matches the live2play gesture defaults, so the phone articulates the formants:
 | 73 | Drive |
 | 76 | Depth (motion amount) |
 
-CC moves deliberately do **not** raise the automation-dirty flag, so they stay in
-the MIDI clip instead of feeding back into the FX envelope.
+CC moves stay in the MIDI clip. The plugin does not send them back to the FX envelope.
 
 ## Routing the voice (REAPER)
 

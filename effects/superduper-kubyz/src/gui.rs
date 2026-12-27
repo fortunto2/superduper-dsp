@@ -7,7 +7,7 @@ use superduper_synth_core::ui_kit::{card, Ctl};
 
 use crate::presets::{presets, N_HARMONICS};
 use crate::{
-    apply_preset, write_param, PARAMS, P_ATTACK, P_BRIGHT, P_DECAY, P_F1, P_F2, P_F3,
+    write_param, PARAMS, P_ATTACK, P_BRIGHT, P_DECAY, P_F1, P_F2, P_F3,
     P_MOUTH_DEPTH, P_MOUTH_DIV, P_MOUTH_RATE, P_MOUTH_SHAPE, P_MOUTH_STEREO, P_MOUTH_SYNC,
     P_OUTPUT, P_RELEASE, P_SUSTAIN, P_TONGUE_ST, P_VEL_SHIFT, P_VOX_MIX, SharedParams,
 };
@@ -228,11 +228,18 @@ fn draw_vowel_pad(ui: &mut egui::Ui, shared: &SharedParams, rect: egui::Rect) {
     // weighted-nearest reference vowel.
     let id = ui.id().with("kubyz_vowel_pad");
     let response = ui.interact(rect, id, egui::Sense::click_and_drag());
+    if response.drag_started() {
+        for i in [P_F1, P_F2, P_F3] { shared.dirty_params.begin(i); }
+    }
     if let Some(p) = response.interact_pointer_pos() {
         if response.dragged() || response.clicked() {
             let (f1, f2) = from_screen(p);
-            write_param(shared, P_F1, f1);
-            write_param(shared, P_F2, f2);
+            let move_band = |idx, value| {
+                if response.clicked() { write_param(shared, idx, value); }
+                else { shared.dirty_params.drag_to(&shared.params, idx, value); }
+            };
+            move_band(P_F1, f1);
+            move_band(P_F2, f2);
             // Inverse-distance weighted F3 — closer to vowel X = more
             // influence of vowel X's F3.
             let mut acc = 0.0_f32;
@@ -244,8 +251,12 @@ fn draw_vowel_pad(ui: &mut egui::Ui, shared: &SharedParams, rect: egui::Rect) {
                 w_sum += w;
             }
             let f3 = acc / w_sum.max(1e-6);
-            write_param(shared, P_F3, f3);
+            move_band(P_F3, f3);
         }
+    }
+
+    if response.drag_stopped() {
+        for i in [P_F1, P_F2, P_F3] { shared.dirty_params.end(i); }
     }
 
     // Centre dot (= the F1/F2 params). Drag-anchor for manual mode and
@@ -415,12 +426,8 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
             &state.preset_names,
             &mut state.selected_preset,
         ) {
-            let p = presets();
-            if let Some(preset) = p.get(i) {
-                apply_preset(&state.shared, preset);
-                state.selected_user_preset = None;
-                state.shared.active_preset.store(i as u32, std::sync::atomic::Ordering::Relaxed);
-            }
+            crate::apply_preset_idx(&state.shared, i);
+            state.selected_user_preset = None;
         }
 
         // User-preset toolbar (file-backed under
@@ -453,12 +460,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
                 match crate::user_extra::repo().load(&name, PARAMS.len()) {
                     Ok(preset) => {
                         for (j, v) in preset.params.iter().enumerate() {
-                            if let Some(slot) = state.shared.params.get(j) {
-                                slot.store(*v, Ordering::Relaxed);
-                            }
-                            if let Some(d) = state.shared.dirty_params.get(j) {
-                                d.store(true, Ordering::Relaxed);
-                            }
+                            state.shared.dirty_params.set(&state.shared.params, j, *v);
                         }
                         for (j, h) in preset.extra.harmonics.iter().enumerate() {
                             if let Some(slot) = state.shared.harmonics.get(j) {
@@ -563,7 +565,7 @@ fn draw(ctx: &egui::Context, state: &mut GuiState) {
         ui.add_space(4.0);
 
         let sh = &state.shared;
-        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params, &sh.gesture_begin, &sh.gesture_end)
+        let ctl = Ctl::new(&sh.params, PARAMS, &sh.dirty_params)
             .with_learn(&sh.midi_learn)
             .with_display(|i, v| match i {
                 P_MOUTH_SHAPE => Some(MouthShape::from_index(v as u32).label().to_string()),

@@ -8,9 +8,9 @@
 //! panels, black LCD readouts in the VT323 pixel font, segmented meters.
 //! Family colour is a tint for the title LED only. Token names match the
 //! design's CSS custom properties. Everything here runs on the GUI thread: controls
-//! write the param atomic + its dirty flag + the gesture flags.
+//! write the live value and enqueue its gesture.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use atomic_float::AtomicF32;
 use egui::{Color32, Stroke};
@@ -432,14 +432,12 @@ fn from_norm(def: &ParamDef, n: f32) -> f32 {
 // ---------------------------------------------------------------------------
 
 /// Everything a control touches, gathered once per frame:
-/// `let ctl = Ctl::new(&s.params, PARAMS, &s.dirty_params, &s.gesture_begin, &s.gesture_end);`
+/// `let ctl = Ctl::new(&s.params, PARAMS, &s.dirty_params);`
 #[derive(Copy, Clone)]
 pub struct Ctl<'a> {
     pub params: &'a [AtomicF32],
     pub defs: &'static [ParamDef],
-    pub dirty: &'a [AtomicBool],
-    pub begin: &'a [AtomicBool],
-    pub end: &'a [AtomicBool],
+    pub dirty: &'a superduper_dsp_sdk::gestures::Edits,
     pub learn: Option<&'a MidiLearnState>,
     /// Plugin-specific value text (enum names, divisions). `None` = generic.
     pub display: Option<fn(usize, f32) -> Option<String>>,
@@ -470,11 +468,9 @@ impl<'a> Ctl<'a> {
     pub fn new(
         params: &'a [AtomicF32],
         defs: &'static [ParamDef],
-        dirty: &'a [AtomicBool],
-        begin: &'a [AtomicBool],
-        end: &'a [AtomicBool],
+        dirty: &'a superduper_dsp_sdk::gestures::Edits,
     ) -> Self {
-        Self { params, defs, dirty, begin, end, learn: None, display: None, names: None }
+        Self { params, defs, dirty, learn: None, display: None, names: None }
     }
 
     pub fn with_learn(mut self, learn: &'a MidiLearnState) -> Self {
@@ -507,17 +503,12 @@ impl<'a> Ctl<'a> {
     /// A discrete edit (click, wheel step, reset): a whole gesture at once, in
     /// the order `emit_param_edits` relies on.
     pub fn set(&self, i: usize, v: f32) {
-        flag(self.begin, i);
-        self.drag_to(i, v);
-        flag(self.end, i);
+        self.dirty.set(self.params, i, v);
     }
 
     /// A value inside a gesture that is already open.
     fn drag_to(&self, i: usize, v: f32) {
-        if let Some(a) = self.params.get(i) {
-            a.store(v, Ordering::Relaxed);
-        }
-        flag(self.dirty, i);
+        self.dirty.drag_to(self.params, i, v);
     }
 
     fn text(&self, i: usize, v: f32) -> String {
@@ -574,7 +565,7 @@ impl<'a> Ctl<'a> {
         let mut n = to_norm(def, v);
         let mut changed = false;
         if resp.drag_started() {
-            flag(self.begin, i);
+            self.dirty.begin(i);
         }
         if resp.dragged() {
             let fine = ui.input(|inp| inp.modifiers.shift);
@@ -600,7 +591,7 @@ impl<'a> Ctl<'a> {
             if resp.dragged() || resp.drag_stopped() { self.drag_to(i, v) } else { self.set(i, v) }
         }
         if resp.drag_stopped() {
-            flag(self.end, i);
+            self.dirty.end(i);
         }
 
         let painter = ui.painter_at(rect.expand(2.0));
@@ -729,14 +720,14 @@ impl<'a> Ctl<'a> {
             ui.spacing_mut().slider_width = w;
             let r = ui.add(egui::Slider::new(&mut n, 0.0..=1.0).show_value(false));
             if r.drag_started() {
-                flag(self.begin, i);
+                self.dirty.begin(i);
             }
-            if r.changed() {
+            if r.changed() && !r.double_clicked() {
                 let v = from_norm(def, n);
                 if r.dragged() || r.drag_stopped() { self.drag_to(i, v) } else { self.set(i, v) }
             }
             if r.drag_stopped() {
-                flag(self.end, i);
+                self.dirty.end(i);
             }
             if r.double_clicked() {
                 self.set(i, def.default as f32);
@@ -748,13 +739,6 @@ impl<'a> Ctl<'a> {
             r
         })
         .inner
-    }
-}
-
-/// `Release`: the audio thread that sees this flag sees every store before it.
-fn flag(flags: &[AtomicBool], i: usize) {
-    if let Some(f) = flags.get(i) {
-        f.store(true, Ordering::Release);
     }
 }
 

@@ -214,8 +214,7 @@ fn draw_kit_bar(ui: &mut egui::Ui, state: &mut GuiState) {
                     state.selected_preset = Some(i);
                     for v in 0..6 { pads::set_source(&s, v, pads::src::SYNTH); }
                     for idx in [crate::P_KIT_PACK, crate::P_KIT_FILE] {
-                        s.params[idx].store(0.0, Ordering::Relaxed);
-                        s.dirty_params[idx].store(true, Ordering::Relaxed);
+                        s.dirty_params.set(&s.params, idx, 0.0);
                     }
                     pads::mark_kit_applied(&s);
                 }
@@ -247,8 +246,7 @@ fn draw_kit_bar(ui: &mut egui::Ui, state: &mut GuiState) {
         };
         egui::ComboBox::from_id_salt("drum_key").selected_text(key_label).width(110.0).show_ui(ui, |ui| {
             let set = |v: i32| {
-                s.params[crate::P_KEY].store(v as f32, Ordering::Relaxed);
-                s.dirty_params[crate::P_KEY].store(true, Ordering::Relaxed);
+                s.dirty_params.set(&s.params, crate::P_KEY, v as f32);
             };
             if ui.selectable_label(key_now == 0, "Off").clicked() { set(0); }
             if ui.selectable_label(key_now == crate::KEY_AUTO, "Auto — song key / bass notes").clicked() { set(crate::KEY_AUTO); }
@@ -322,9 +320,7 @@ fn draw_editor(ui: &mut egui::Ui, state: &mut GuiState) {
         let src = pad_src(&s, v);
         for (val, name) in SRC_NAMES.iter().enumerate() {
             if ui.selectable_label(src == val as u8, *name).clicked() && src != val as u8 {
-                s.gesture_begin[P_SRC0 + v].store(true, Ordering::Release);
                 pads::set_source(&s, v, val as u8);
-                s.gesture_end[P_SRC0 + v].store(true, Ordering::Release);
             }
         }
         ui.separator();
@@ -352,7 +348,7 @@ fn draw_editor(ui: &mut egui::Ui, state: &mut GuiState) {
         }
     }
     ui.add_space(4.0);
-    let ctl = Ctl::new(&s.params, PARAMS, &s.dirty_params, &s.gesture_begin, &s.gesture_end);
+    let ctl = Ctl::new(&s.params, PARAMS, &s.dirty_params);
     card(ui, voice_name(v), |ui| {
         ctl.knobs(ui, &[0, 1, 2, 3].map(|offset| voice_param_idx(v, offset)));
     });

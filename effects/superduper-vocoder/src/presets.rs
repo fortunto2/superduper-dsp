@@ -257,16 +257,7 @@ pub static PRESETS: &[Preset] = &[
 ];
 
 pub fn apply(shared: &crate::SharedParamsInner, preset: &Preset) {
-    use std::sync::atomic::Ordering;
     for (i, v) in preset.values.iter().enumerate() {
-        if let Some(atom) = shared.params.get(i) {
-            atom.store(*v, Ordering::Relaxed);
-            // Mark dirty so the audio thread emits ParamValueEvents — a preset
-            // switch (incl. Bands / Pitch Src) is recorded into the host's
-            // automation lane instead of silently reverting on playback (#24).
-            if let Some(d) = shared.dirty_params.get(i) {
-                d.store(true, Ordering::Relaxed);
-            }
-        }
+        shared.dirty_params.set(&shared.params, i, *v);
     }
 }

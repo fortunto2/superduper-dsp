@@ -3,7 +3,7 @@
 Newest first. A line marked **changes the sound of existing mixes** means that the same TOML renders
 differently than before.
 
-## Unreleased
+## 0.23.0 (2026-12-28)
 
 - `sdsp-chain opt` and `check --ref` compare a mono file and a stereo file
   as they play back on two speakers. With a mono loudness reference, our

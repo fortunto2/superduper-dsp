@@ -35,6 +35,11 @@ pub fn load(path: &Path, start: Option<f64>, end: Option<f64>) -> Result<Audio, 
     read(path, start, end, false).map(|(a, _)| a)
 }
 
+// Decimal seconds can fall just below an exact sample boundary.
+pub(super) fn sample_at(seconds: f64, sr: f64) -> usize {
+    (seconds * sr).round() as usize
+}
+
 fn read(path: &Path, start: Option<f64>, end: Option<f64>, measure: bool) -> Result<(Audio, f64), String> {
     let w = parse_wav_file(path).map_err(|e| format!("{}: {e:?}", path.display()))?;
     let ch = w.channels as usize;
@@ -45,8 +50,8 @@ fn read(path: &Path, start: Option<f64>, end: Option<f64>, measure: bool) -> Res
         r.push(w.samples[i * ch + if ch > 1 { 1 } else { 0 }] as f64);
     }
     let sr = w.sample_rate as f64;
-    let i0 = (start.unwrap_or(0.0) * sr) as usize;
-    let i1 = end.map(|e| (e * sr) as usize).unwrap_or(n).min(n);
+    let i0 = sample_at(start.unwrap_or(0.0), sr);
+    let i1 = end.map(|e| sample_at(e, sr)).unwrap_or(n).min(n);
     if i1 <= i0 || i0 >= n {
         return Err(format!(
             "{}: empty section {:?}..{:?} s (file is {:.1} s)",
@@ -99,6 +104,33 @@ pub fn band_energy(mono: &[f64], sr: f64) -> Vec<f64> {
     let top = acc.iter().cloned().fold(0.0, f64::max);
     let top = if top == 0.0 { 1.0 } else { top };
     acc.iter().map(|v| 10.0 * (v / top + 1e-12).log10()).collect()
+}
+
+/// Mono band RMS over the whole selection. The two overlapping sine windows
+/// have squared weights summing to one, including at the padded ends.
+fn band_rms_db(x: &[f64], sr: f64) -> Value {
+    let half = N_FFT / 2;
+    let fft = RealFftPlanner::<f64>::new().plan_fft_forward(N_FFT);
+    let mut buf = fft.make_input_vec();
+    let mut spec = fft.make_output_vec();
+    let mut scratch = fft.make_scratch_vec();
+    let win: Vec<_> = (0..N_FFT).map(|i| (std::f64::consts::PI * i as f64 / N_FFT as f64).sin()).collect();
+    let mut power = vec![0.; spec.len()];
+    for centre in (0..x.len() + half).step_by(half) {
+        for (i, sample) in buf.iter_mut().enumerate() {
+            *sample = x.get((centre + i).wrapping_sub(half)).copied().unwrap_or_default() * win[i];
+        }
+        fft.process_with_scratch(&mut buf, &mut spec, &mut scratch).expect("FFT buffer sizes");
+        for (p, bin) in power.iter_mut().zip(&spec) { *p += bin.norm_sqr(); }
+    }
+    let mut levels = Map::new();
+    for (lo, hi, name) in BANDS {
+        let bin = |hz: f64| ((hz * N_FFT as f64 / sr).ceil() as usize).min(power.len());
+        let energy: f64 = (bin(lo)..bin(hi)).map(|k| power[k] * if k == half { 1. } else { 2. }).sum();
+        let mean = energy / (N_FFT as f64 * x.len().max(1) as f64);
+        levels.insert(name.into(), json!((mean > 0.).then(|| 10. * mean.log10())));
+    }
+    Value::Object(levels)
 }
 
 /// Direct-form-I biquad, f64, coefficients (b0,b1,b2,a1,a2) with a0 = 1.
@@ -359,7 +391,10 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
     Ok(o)
 }
 
-pub const USAGE: &str = "Usage: sdsp-chain check <mix.wav> [--ref ref.wav] [--start S --end E] [--ref-start S --ref-end E]\n                          [--bpm B --bars 8,16,32] [--target profile.json|dir ...] [--json]";
+pub const USAGE: &str = "Usage: sdsp-chain check <mix.wav> [--ref ref.wav] [--start S --end E] [--ref-start S --ref-end E]\n                          [--bpm B --bars 8,16,32] [--target profile.json|dir ...] [--json]
+  JSON includes peak_db, true_peak_dbtp, mono_loss_db and mono band_rms_db (dBFS, null for zero),
+  reference.delta_db with --ref and section RMS in bars with --bpm and --bars.
+  For mono, lufs_as_stereo is the integrated level when rendered on both channels.";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let o = parse_args(args)?;
@@ -367,17 +402,23 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if o.json {
         let (a, tp) = read(mix, o.span.0, o.span.1, true)?;
         let mut p = audio_profile(mix, o.span.0, o.span.1, &a, tp);
+        p["band_rms_db"] = band_rms_db(&mono_of(&a.l, &a.r), a.sr);
+        if a.mono {
+            p["lufs_as_stereo"] = json!(lufs(&a.l, &a.r, a.sr).0);
+        }
         if let Some(rf) = &o.reference {
-            let (ri, bands) = reference(rf, o.ref_span)?;
+            let (ri, bands, mixed) = reference(rf, o.ref_span, a.mono)?;
             let mut levels = Map::new();
             let mut delta = Map::new();
             for ((_, _, name), level) in BANDS.iter().zip(bands) {
                 levels.insert(name.to_string(), json!(level));
                 delta.insert(name.to_string(), json!(p["bands_db"][*name].as_f64().map(|x| x - level)));
             }
+            let level = if mixed && a.mono { &p["lufs_as_stereo"] } else { &p["lufs_integrated"] };
             p["reference"] = json!({
+                "compared_as_stereo": mixed,
                 "file": rf, "start": o.ref_span.0, "end": o.ref_span.1,
-                "lufs_integrated": ri, "delta_lu": p["lufs_integrated"].as_f64().map(|x| x - ri),
+                "lufs_integrated": ri, "delta_lu": level.as_f64().map(|x| x - ri),
                 "bands_db": levels, "delta_db": delta,
             });
         }
@@ -406,10 +447,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     report(&o)
 }
 
-fn reference(path: &str, span: (Option<f64>, Option<f64>)) -> Result<(f64, Vec<f64>), String> {
+fn reference(path: &str, span: (Option<f64>, Option<f64>), mono: bool) -> Result<(f64, Vec<f64>, bool), String> {
     let b = load(Path::new(path), span.0, span.1)?;
-    let (ri, _) = file_lufs(&b.l, &b.r, b.sr, b.mono);
-    Ok((ri, band_energy(&mono_of(&b.l, &b.r), b.sr)))
+    let (ri, _) = file_lufs(&b.l, &b.r, b.sr, mono && b.mono);
+    Ok((ri, band_energy(&mono_of(&b.l, &b.r), b.sr), mono != b.mono))
 }
 
 fn report(o: &Opts) -> Result<(), String> {
@@ -425,14 +466,25 @@ fn report(o: &Opts) -> Result<(), String> {
     println!("   peak {:+6.2} dBFS    true peak {:+6.2} dBTP    rms {:+6.2} dB    crest {:5.1} dB{note}", db(peak), tp, db(rms(&mono)), crest);
     let (integrated, short_max) = file_lufs(l, r, a.sr, a.mono);
     println!("   loudness {integrated:6.1} LUFS integrated    {short_max:6.1} LUFS loudest 3 s");
+    let stereo = if a.mono { lufs(l, r, a.sr).0 } else { integrated };
+    if a.mono {
+        if stereo.is_finite() && integrated.is_finite() {
+            println!("   mono: as stereo it reads {:.1} LU louder ({stereo:.2} LUFS)", stereo - integrated);
+        } else {
+            println!("   mono: as stereo {stereo:.2} LUFS");
+        }
+    }
     let corr = correlation(l, r);
     println!("   correlation {corr:+.2}{}", if corr < 0.2 { "   ← sides cancel in mono" } else { "" });
     print_mono(l, r, a.sr);
     let mine = band_energy(&mono, a.sr);
     let theirs = match &o.reference {
         Some(rf) => {
-            let (ri, bands) = reference(rf, o.ref_span)?;
-            let d = integrated - ri;
+            let (ri, bands, mixed) = reference(rf, o.ref_span, a.mono)?;
+            let d = if mixed { stereo } else { integrated } - ri;
+            if mixed {
+                println!("   comparing both as stereo");
+            }
             println!("   reference {ri:6.1} LUFS — this mix is {d:+.1} LU{}", if d.abs() > 1.0 { "   ← gain-match before comparing by ear" } else { "" });
             Some(bands)
         }

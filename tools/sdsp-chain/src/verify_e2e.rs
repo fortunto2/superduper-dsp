@@ -213,3 +213,26 @@ fn finite_file_edges_and_empty_bars() {
     assert!(last["rms_db"].is_null() && last["delta_db"].is_null() && text.contains("no audio"));
     std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn check_band_rms_covers_short_bursts_and_quiet_sections() {
+    let d = fixture("band_level");
+    // All three bursts fall between the sparse profile's frames.
+    let mut x = vec![0.0; SR as usize];
+    for i in 4800..9600 {
+        x[i] = 0.2 * (2.0 * std::f64::consts::PI * 7500.0 * i as f64 / SR as f64).sin();
+    }
+    for scale in [1.0, 0.5, 0.0] {
+        let wav = d.join("burst.wav");
+        write_wav(&wav, &x.iter().map(|v| v * scale).collect::<Vec<_>>());
+        let out = Command::new(chain_bin()).arg("check").arg(&wav).arg("--json").output().unwrap();
+        let p: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let air = &p["band_rms_db"]["air"];
+        if scale == 0.0 { assert!(air.is_null()); }
+        else {
+            let expected = 10.0 * (0.002_f64 * scale * scale).log10();
+            assert!((air.as_f64().expect("missing absolute air level") - expected).abs() < 0.02);
+        }
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}

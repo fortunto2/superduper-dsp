@@ -14,3 +14,6 @@ rmcp = { version = "1.7", features = ["server", "macros", "transport-streamable-
 tokio = { workspace = true, features = ["rt", "macros", "net", "time", "io-std"] }
 tokio-util = "0.7"
 axum.workspace = true
+
+[build-dependencies]
+superduper-dsp-sdk-build = { path = "../../sdk-build" }

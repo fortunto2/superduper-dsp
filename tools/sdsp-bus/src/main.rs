@@ -32,6 +32,19 @@ fn strip(bands: &[f32; BANDS]) -> String {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--version") {
+        if args.len() != 2 {
+            eprintln!("--version takes no other arguments");
+            std::process::exit(1);
+        }
+        let v = option_env!("SDSP_RELEASE_VERSION").unwrap_or("local build");
+        println!("{} {} b{} {}", env!("CARGO_PKG_NAME"), v, env!("SDSP_BUILD_NUM"), env!("SDSP_BUILD_DATE"));
+        return;
+    }
+    if matches!(args.get(1).map(String::as_str), Some("-h" | "--help")) {
+        println!("Usage: sdsp-bus --version | [--watch] [--json] | serve [--stdio | --port N] | controls | setup [--dry-run | --uninstall]");
+        return;
+    }
     if args.get(1).map(String::as_str) == Some("controls") {
         std::process::exit(controls::main());
     }

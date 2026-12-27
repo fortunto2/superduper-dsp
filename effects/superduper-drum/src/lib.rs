@@ -383,7 +383,7 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
         // otherwise generate ≈10⁻³⁸ floats that murder CPU and cause
         // periodic ticks at the buffer rate. RAII restores host CSR.
         let _denormals = superduper_dsp_sdk::denormals::Guard::new();
-        superduper_dsp_sdk::clap_helpers::apply_param_events(&self.shared.params, events.input);
+        superduper_dsp_sdk::gestures::apply_host_values(&self.shared.dirty_params, &self.shared.params, events.input);
 
         let fade = self.shared.scope.fade(self.shared.bypass.load(Ordering::Relaxed), audio.frames_count() as usize);
         let sr = self.sample_rate;

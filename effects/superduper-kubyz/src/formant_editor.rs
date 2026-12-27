@@ -560,6 +560,7 @@ mod tests {
     fn click_overrides_motion_even_after_cancel() {
         for cancelled in [false, true] {
             let s = crate::PluginShared::new();
+            s.dirty_params.send_at_once();
             s.dirty_params.begin(P_F1);
             if cancelled { s.dirty_params.restore(|| Ok::<_, ()>(())).unwrap(); }
             crate::write_param(&s, P_F1, 650.);
@@ -567,7 +568,7 @@ mod tests {
             assert_eq!(s.params[P_F1].load(std::sync::atomic::Ordering::Relaxed), 650.);
             let mut out = clack_plugin::events::io::EventBuffer::new();
             superduper_dsp_sdk::gestures::emit_param_edits(&s.dirty_params, &mut out.as_output());
-            assert_eq!(out.iter().count(), if cancelled { 3 } else { 5 });
+            assert_eq!(out.iter().count(), 3, "one gesture: begin, 650, end");
         }
     }
 

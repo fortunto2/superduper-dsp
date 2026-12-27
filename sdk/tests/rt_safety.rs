@@ -128,6 +128,14 @@ fn edits_leave_through_one_door_and_restore_cancels_them() {
                 offenders.push(format!("{crate_name} must send notes first and run the four-slot test"));
             }
         }
+        // An instrument has its own order of taking and sending, and a store hidden in a helper is not
+        // seen here: the test through its real process() is what proves it.
+        if src.contains("dirty_params") && !code.contains("begin_events(") && !code.contains("stereo_block(") {
+            let test = std::fs::read_to_string(dir.join("tests/quality.rs")).unwrap();
+            if !strip_comments(&test).contains("check_hand_wins!(") {
+                offenders.push(format!("{crate_name} must run check_hand_wins!"));
+            }
+        }
         let calls = ["emit_param_edits(", "emit_after_notes(", "begin_events(", "stereo_block("];
         let bodies = process_bodies(&src);
         if src.contains("dirty_params") && !bodies.iter().any(|(_, b)| calls.iter().any(|c| strip_comments(b).contains(c))) {
@@ -142,6 +150,19 @@ fn edits_leave_through_one_door_and_restore_cancels_them() {
                 if code.contains(own) {
                     offenders.push(format!("{crate_name}/src/lib.rs:{line} sends its own {own}..): use emit_param_edits"));
                 }
+            }
+            // And one door in: a plain store takes the lane's old value over an edit the host has
+            // not heard yet. After it, since sending an edit lets the host's values in again.
+            for own in ["apply_param_events(", ".value() as f32, "] {
+                if code.contains(own) {
+                    offenders.push(format!("{crate_name}/src/lib.rs:{line} stores host values with {own}..): use apply_host_values"));
+                }
+            }
+            // For the whole block at once, or for each event at its sample.
+            let taken = code.rfind("apply_host_values(").or_else(|| code.rfind("events.input.batch()"));
+            let sent = ["emit_param_edits(", "emit_after_notes("].iter().filter_map(|t| code.find(t)).min();
+            if taken.zip(sent).is_some_and(|(t, s)| s < t) {
+                offenders.push(format!("{crate_name}/src/lib.rs:{line} sends edits before it takes the host's values"));
             }
             if calls.iter().any(|c| code.contains(c)) { scanned += 1; }
             if code.contains("dirty_params.") {

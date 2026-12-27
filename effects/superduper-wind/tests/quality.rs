@@ -76,3 +76,5 @@ fn process_does_not_allocate() {
     let _ = render_effect::<Target>(SR, &noise, &noise);
     sdsp_test_kit::alloc::assert_rt_clean("superduper-wind", frames / 512);
 }
+
+sdsp_test_kit::check_hand_wins!(superduper_wind, SuperDuperWind, P_OUTPUT);

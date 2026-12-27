@@ -24,7 +24,8 @@ use atomic_float::AtomicF32;
 use clack_plugin::prelude::*;
 use clack_plugin::process::audio::PortPair;
 use std::sync::atomic::{AtomicBool, Ordering};
-use superduper_dsp_sdk::clap_helpers::{apply_param_events, emit_param_edits, split_io, ParamDef};
+use superduper_dsp_sdk::clap_helpers::{split_io, ParamDef};
+use superduper_dsp_sdk::gestures::{apply_host_values, emit_param_edits};
 
 use crate::gui::LiveScope;
 
@@ -88,7 +89,7 @@ pub fn begin_events<S: SharedHost>(shared: &S, process: &Process, events: &mut E
 pub fn begin_inputs<S: SharedHost>(shared: &S, process: &Process, events: &Events) -> superduper_dsp_sdk::denormals::Guard {
     let guard = superduper_dsp_sdk::denormals::Guard::new();
     shared.scope().begin_block(process.transport);
-    apply_param_events(shared.params(), events.input);
+    apply_host_values(shared.dirty_params(), shared.params(), events.input);
     guard
 }
 
@@ -307,12 +308,14 @@ mod tests {
     }
 
     fn shared() -> Shared {
-        Shared {
+        let s = Shared {
             params: [AtomicF32::new(0.25), AtomicF32::new(0.5)],
             dirty_params: superduper_dsp_sdk::gestures::Edits::new(PARAMS),
             bypass: AtomicBool::new(false),
             scope: LiveScope::new(64),
-        }
+        };
+        s.dirty_params.send_at_once();
+        s
     }
 
     /// The window and the audio thread really run at once: whichever store of
@@ -371,6 +374,7 @@ mod tests {
         let defs = [ParamDef { id: 0, name: b"Decay", min: 0.01, max: 0.3, default: 0.1, unit: "" }];
         for end in [0.01f32, 0.3] {
             let dirty = superduper_dsp_sdk::gestures::Edits::new(&defs);
+            dirty.send_at_once();
             dirty.set(&[AtomicF32::new(end)], 0, end);
             let mut out = Queue(EventBuffer::new(), 3);
             emit_param_edits(&dirty, &mut OutputEvents::from_buffer(&mut out));

@@ -72,3 +72,5 @@ fn process_does_not_allocate() {
     let _ = render_instrument::<Target>(SR, 60, 0.3, 0.6);
     sdsp_test_kit::alloc::assert_rt_clean("superduper-wave", 56);
 }
+
+sdsp_test_kit::check_hand_wins!(superduper_wave, SuperDuperWave, P_OUTPUT);

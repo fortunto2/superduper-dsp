@@ -73,3 +73,5 @@ fn process_does_not_allocate() {
 sdsp_test_kit::check_note_priority!(superduper_drum, SuperDuperDrum, P_MASTER, |s| {
     s.params[superduper_drum::P_NOTE_MAP].store(2., std::sync::atomic::Ordering::Relaxed);
 });
+
+sdsp_test_kit::check_hand_wins!(superduper_drum, SuperDuperDrum, P_MASTER);

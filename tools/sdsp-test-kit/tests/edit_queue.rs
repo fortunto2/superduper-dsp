@@ -17,6 +17,7 @@ impl OutputEventBuffer for Full {
 fn edit_queue_never_allocates_on_pressure_restart_refusal_or_delivery() {
     let p = [AtomicF32::new(0.)];
     let q = Edits::new(&[ParamDef { id: 0, name: b"Mix", min: 0., max: 1., default: 0., unit: "" }]);
+    q.send_at_once();
     let mut out = EventBuffer::with_capacity(512);
     reset();
     q.restore(|| {
@@ -26,7 +27,11 @@ fn edit_queue_never_allocates_on_pressure_restart_refusal_or_delivery() {
         Ok::<_, ()>(())
     }).unwrap();
     enter_rt();
-    for _ in 0..10000 { q.set(&p, 0, 1.); }
+    // Quick `set`s replace each other; a drag is what piles up.
+    q.set(&p, 0, 0.5);
+    q.begin(0);
+    for _ in 0..10000 { q.drag_to(&p, 0, 1.); }
+    q.end(0);
     q.restart();
     emit_param_edits(&q, &mut OutputEvents::from_buffer(&mut Full));
     emit_param_edits(&q, &mut out.as_output());

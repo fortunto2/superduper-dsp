@@ -175,6 +175,7 @@ impl Edits {
 
     /// `waiting` as the queue has it now.
     fn settle(&self, q: &mut History) {
+        q.trim();
         for &(i, event) in &q.events {
             if let Event::Value(_) = event { q.params[i].seen = true; }
         }
@@ -199,6 +200,7 @@ impl Edits {
         self.cancel_flushed(&mut q);
         if self.restart.swap(false, Ordering::Acquire) && q.events.len() > 3 * q.params.len() {
             q.compact();
+            self.settle(&mut q);
         }
         Some(q)
     }
@@ -211,17 +213,16 @@ impl Edits {
             }
             // Replace an accepted gesture's pending End, even
             // when its Begin was the last event the host accepted.
-            events.retain(|&(i, _)| !params[i].seen);
+            events.retain(|&(i, e)| !params[i].seen || (params[i].drag && matches!(e, Event::Begin | Event::End)));
+            for p in params { p.seen &= !p.drag; }
             for i in 0..q.params.len() {
                 if std::mem::take(&mut q.params[i].seen) {
-                    q.params[i].drag = false;
                     q.params[i].moved = None;
                     if q.params[i].host_open {
                         q.events.push_front((i, Event::End));
                     }
                 }
             }
-            q.trim();
             self.settle(q);
         }
     }
@@ -240,14 +241,12 @@ impl Edits {
         if !q.params[i].drag { q.open(i); }
         q.params[i].drag = true;
         self.settle(&mut q);
-        q.trim();
     }
 
     pub fn end(&self, i: usize) {
         let mut q = self.writer();
         q.end(i);
         self.settle(&mut q);
-        q.trim();
     }
 
     /// Ends the live drags and nothing more: a host may close the old
@@ -259,7 +258,6 @@ impl Edits {
         let n = q.params.len();
         for i in 0..n { q.end(i); }
         self.settle(&mut q);
-        q.trim();
     }
 
     /// Companion controls without a host ID (e.g. formant bandwidth)
@@ -282,7 +280,7 @@ impl Edits {
             None => { q.forget(i); self.settle(&mut q); }
         }
         params[i].store(v, Ordering::Relaxed);
-        q.trim();
+        if q.events.len() >= q.limit() { self.settle(&mut q); }
     }
 
     /// A discrete edit always supersedes a drag, including a cancelled one, and what the host has
@@ -301,7 +299,7 @@ impl Edits {
             self.settle(&mut q);
         }
         slot.store(v, Ordering::Relaxed);
-        q.trim();
+        if q.events.len() >= q.limit() { self.settle(&mut q); }
     }
 
     /// Automatic changes never begin a latch gesture. A library rescan
@@ -316,7 +314,6 @@ impl Edits {
         q.end(i);
         if let Some(v) = q.params[i].host_value(v) { q.events.push_back((i, Event::Follow(v))); }
         self.settle(&mut q);
-        q.trim();
     }
 
     /// Keep the stores and cancellation indivisible to other producers.
@@ -480,6 +477,17 @@ mod tests {
         let mut host = EventBuffer::new();
         host.push(&ParamValueEvent::new(0, ClapId::new(i), Pckn::match_all(), v, Cookie::empty()));
         apply_host_values(q, p, &host.as_input());
+    }
+
+    #[test]
+    fn compaction_releases_the_lane_before_drain() {
+        let (q, p) = live();
+        q.set(&p, 0, 0.25);
+        q.follow(&p, 0, 0.5, None);
+        let remaining = { let h = q.writer(); h.limit() - h.events.len() };
+        for _ in 0..remaining { q.follow(&p, 1, 3., None); }
+        from_host(&q, &p, 0, 1.);
+        assert_eq!(p[0].load(Ordering::Relaxed), 1.);
     }
 
     const LEAD: Duration = TIMING.lead;
@@ -768,6 +776,24 @@ mod tests {
         q.restart();
         assert_eq!(drain(&q, 10), ["begin 1","1 = 3","end 1","0 = 1"]);
         assert_eq!(p[0].load(Ordering::Relaxed), 1.);
+    }
+
+    #[test]
+    fn audio_flush_keeps_the_drag_alive() {
+        for busy in [false, true] {
+            let (q, p) = setup();
+            q.begin(0);
+            q.drag_to(&p, 0, 0.25);
+            let mut host = EventBuffer::new();
+            for i in 0..2 { host.push(&ParamValueEvent::new(0, ClapId::new(i), Pckn::match_all(), 0.5, Cookie::empty())); }
+            let held = busy.then(|| q.writer());
+            q.flush_audio(&host.as_input(), || crate::clap_helpers::apply_param_events(&p, &host.as_input()));
+            drop(held);
+            q.drag_to(&p, 0, 0.75);
+            assert_eq!([&p[0], &p[1]].map(|v| v.load(Ordering::Relaxed)), [0.75, 0.5]);
+            q.end(0);
+            assert_eq!(drain(&q, 9), ["begin 0", "0 = 0.75", "end 0"]);
+        }
     }
 
     #[test]

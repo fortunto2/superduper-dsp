@@ -11,6 +11,8 @@ plugin stack (pure Rust, builds for wasm), so video tools run the same algorithm
 |---|---|
 | Runs on | CLAP and VST3 on macOS arm64, Windows x64 and Linux x64 · AU on macOS · [Free download](https://github.com/fortunto2/superduper-dsp/releases/latest) |
 
+[Is that an S, steady hiss or a ringing note?](../../docs/s-hiss-or-ring.md)
+
 For mouth clicks and plosives, use [Vocal](../superduper-vocal/README.md).
 
 ## Modes

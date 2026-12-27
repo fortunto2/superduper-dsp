@@ -14,6 +14,8 @@ mid peaking band, high shelf and HP/LP filters, followed by output trim.
 | Sidechain | no |
 | Latency | 0 samples |
 
+[Is that an S, steady hiss or a ringing note?](../../docs/s-hiss-or-ring.md)
+
 ## Bands
 
 | Band | Type | Range |

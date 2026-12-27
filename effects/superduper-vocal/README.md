@@ -13,6 +13,8 @@ The full vocal cleanup chain adds a plosive killer, hum remover, de-clicker and 
 | Sidechain | yes (Ext Key input on port 1) |
 | Latency | 0 samples |
 
+[Is that an S, steady hiss or a ringing note?](../../docs/s-hiss-or-ring.md)
+
 For constant hiss between phrases, try Spectral mode in [Denoise](../superduper-denoise/README.md).
 
 ## What it does

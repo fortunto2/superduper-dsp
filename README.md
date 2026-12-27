@@ -65,7 +65,7 @@ render plugin chains headlessly, turn audio into MIDI, and more. They install as
 /plugin install superduper-dsp@superduper-dsp
 ```
 
-[Try your first mix with an agent](docs/first-mix-with-an-agent.md) using your own WAV or two stems. The [skills](agent-skills/README.md) supply instructions and scripts. The [installer](INSTALL.md) supplies the audio tools.
+[Try your first mix with an agent](docs/first-mix-with-an-agent.md) using your own WAV or two stems. [Is that an S, steady hiss or a ringing note?](docs/s-hiss-or-ring.md) The [skills](agent-skills/README.md) supply instructions and scripts. The [installer](INSTALL.md) supplies the audio tools.
 Write-ups: [project page](https://rustman.org/projects/project-superduper-dsp/), [making music with an AI assistant](https://rustman.org/wiki/creative-music-with-claude/).
 Other agents: `npx skills add fortunto2/superduper-dsp --all` (not re-tested since the move to `agent-skills/`).
 

@@ -204,9 +204,11 @@ impl WindVoice {
         // Soft-clip the additive sum — worst case (full in-phase alignment
         // of all 6 partials) is 6.0, realistically well under 2.0.
         let tone = (tone * 0.5).tanh() * tone_gain;
-        let (tone_l, tone_r) = self
+        // Only the additive tone is mono. Share its filtered sample and
+        // keep both independent channels of breath and howl.
+        let tone = self
             .tone_formant
-            .process(tone, tone, sr, p.formant_f, p.formant_bw, p.formant_gain, 1.0);
+            .process_mono(tone, sr, p.formant_f, p.formant_bw, p.formant_gain);
 
         // ---- Stochastic wind bed: gentle breath ↔ procedural howl -----
         let shimmer = self.shimmer_gen.next(sr, 4.5) * p.shimmer;
@@ -240,7 +242,7 @@ impl WindVoice {
             (0.0, 0.0)
         };
 
-        (tone_l + bed_l + chiff_l, tone_r + bed_r + chiff_r)
+        (tone + bed_l + chiff_l, tone + bed_r + chiff_r)
     }
 
     /// Public render entry point — wraps `process_inner` with the on-note

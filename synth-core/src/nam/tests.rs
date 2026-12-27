@@ -299,3 +299,16 @@ fn lstm_restores_its_settled_state_on_reset() {
         net.reset();
     }
 }
+
+#[test]
+fn factory_dot_widths_keep_the_general_reduction_order() {
+    let x: Vec<_> = (0..33).map(|i| (i as f32).cos()).collect();
+    let w: Vec<_> = (0..33).map(|i| (i as f32 * 2.3).sin()).collect();
+    for n in [1, 3, 4, 7, 8, 9, 16, 32] {
+        // SAFETY: both vectors have at least n elements.
+        unsafe {
+            let expected = dot_inner(w.as_ptr(), x.as_ptr(), n);
+            assert_eq!(dot_simd(w.as_ptr(), x.as_ptr(), n).to_bits(), expected.to_bits());
+        }
+    }
+}

@@ -65,6 +65,17 @@ use wide::f32x4;
 /// `in_ch` `f32` elements.
 #[inline(always)]
 unsafe fn dot_simd(w_ptr: *const f32, x_ptr: *const f32, in_ch: usize) -> f32 {
+    // The factory preamp uses 1-wide conditioning and 8-wide layers.
+    // Specialize their loop bounds without changing lane or reduction order.
+    match in_ch {
+        1 => dot_inner(w_ptr, x_ptr, 1),
+        8 => dot_inner(w_ptr, x_ptr, 8),
+        n => dot_inner(w_ptr, x_ptr, n),
+    }
+}
+
+#[inline(always)]
+unsafe fn dot_inner(w_ptr: *const f32, x_ptr: *const f32, in_ch: usize) -> f32 {
     let mut acc = f32x4::ZERO;
     let chunks = in_ch / 4;
     for i in 0..chunks {

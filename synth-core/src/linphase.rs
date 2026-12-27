@@ -1,4 +1,4 @@
-//! Linear-phase FIR design + overlap-add convolution.
+//! Linear-phase FIR design and direct convolution.
 //!
 //! Used by the LinPhase EQ for mastering — where phase coherence
 //! across the spectrum matters more than the millisecond of latency
@@ -14,12 +14,8 @@
 //!    delay = `N/2` samples (constant across the spectrum — that's
 //!    the whole point).
 //!
-//! Process pipeline:
-//! - `OverlapAddConvolver` holds the FIR + a circular history buffer.
-//!   Per sample: shift in input, dot-product with FIR, return output.
-//! - For long FIRs (4096+) this should be FFT-based overlap-add; we
-//!   ship the direct form because (a) mastering FIRs are typically
-//!   1024-2048 taps and (b) it's RT-safe with no allocation.
+//! DirectFirConvolver accumulates across successive output samples so
+//! each lane sees the same tap order as single-sample convolution.
 
 use realfft::num_complex::Complex;
 use realfft::RealFftPlanner;
@@ -71,19 +67,10 @@ pub fn design_linear_phase_fir(target_mag: &[f32], fir_len: usize) -> Vec<f32> {
     impulse
 }
 
-/// Direct-form FIR convolver with a circular history buffer. RT-safe
-/// — no allocation per sample, just a multiply-accumulate over the
-/// stored coefficients.
-///
-/// For FIRs above ~4k taps, an FFT-based overlap-add convolver is
-/// asymptotically cheaper (~log N per sample vs N). For 1k-2k taps
-/// (typical mastering EQ range) direct is fine — modern CPUs eat
-/// 2000 multiplies per sample at 48 kHz comfortably (≤ 5% of one
-/// core at 96 kHz × 2 channels).
+/// Direct FIR with space for the previous taps and one input tile.
 pub struct DirectFirConvolver {
     fir: Vec<f32>,
     history: Vec<f32>,
-    write_pos: usize,
 }
 
 impl DirectFirConvolver {
@@ -91,8 +78,7 @@ impl DirectFirConvolver {
         let n = fir.len();
         Self {
             fir,
-            history: vec![0.0; n],
-            write_pos: 0,
+            history: vec![0.0; n + 64],
         }
     }
 
@@ -115,7 +101,6 @@ impl DirectFirConvolver {
         for s in self.history.iter_mut() {
             *s = 0.0;
         }
-        self.write_pos = 0;
     }
 
     pub fn fir_len(&self) -> usize {
@@ -127,28 +112,63 @@ impl DirectFirConvolver {
         (self.fir.len() / 2) as u32
     }
 
-    /// Process one sample. Convolves the new input with the FIR
-    /// against the stored history.
-    #[inline]
     pub fn process(&mut self, x: f32) -> f32 {
-        let n = self.fir.len();
-        self.history[self.write_pos] = x;
-        // Walk the FIR backwards from write_pos so coefficient 0 lines
-        // up with the newest sample (standard convolution-sum form).
-        let mut acc = 0.0f32;
-        let mut idx = self.write_pos;
-        for &h in self.fir.iter() {
-            acc += h * self.history[idx];
-            idx = if idx == 0 { n - 1 } else { idx - 1 };
-        }
-        self.write_pos = (self.write_pos + 1) % n;
-        acc
+        let mut y = [0.];
+        self.process_block(&[x], &mut y);
+        y[0]
     }
+
+    /// Tile across time, never across taps. The inner loop vectorizes
+    /// without reassociating the sum or changing the reported latency.
+    pub fn process_block(&mut self, input: &[f32], output: &mut [f32]) {
+        let n = self.fir.len();
+        for (x, y) in input.chunks(64).zip(output.chunks_mut(64)) {
+            let m = x.len().min(y.len());
+            self.history[n..n + m].copy_from_slice(&x[..m]);
+            // For short remainders a scalar dot avoids a one-lane inner loop.
+            if m < 4 {
+                for (j, out) in y[..m].iter_mut().enumerate() {
+                    let history = &self.history[j + 1..j + 1 + n];
+                    *out = self.fir.iter().zip(history.iter().rev()).fold(0., |sum, (h, v)| sum + h * v);
+                }
+            } else {
+                y[..m].fill(0.);
+                for (k, &h) in self.fir.iter().enumerate() {
+                    let window = &self.history[n - k..n - k + m];
+                    for (out, &v) in y.iter_mut().zip(window) { *out += h * v; }
+                }
+            }
+            self.history.copy_within(m..m + n, 0);
+        }
+    }
+
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tiles_match_scalar_before_and_after_a_curve_change() {
+        let mut taps: Vec<f32> = (0..2051).map(|i| (i as f32).sin()).collect();
+        let mut c = DirectFirConvolver::new(taps.clone());
+        let mut history = vec![0.; taps.len()];
+        for size in [1, 2, 3, 7, 64, 129, 4096, 17] {
+            taps.reverse();
+            assert!(c.replace_fir(&taps));
+            let x: Vec<f32> = (0..size).map(|i| (i as f32).cos()).collect();
+            let mut y = vec![0.; size];
+            c.process_block(&x, &mut y);
+            for (v, got) in x.into_iter().zip(y) {
+                history.rotate_right(1);
+                history[0] = v;
+                let want = taps.iter().zip(&history).fold(0f32, |a,(h,x)| a + h * x);
+                assert_eq!(got.to_bits(), want.to_bits());
+            }
+        }
+        c.clear();
+        assert_eq!(c.process(0.), 0.);
+    }
 
     #[test]
     fn fir_design_round_trip_flat_passes_through() {

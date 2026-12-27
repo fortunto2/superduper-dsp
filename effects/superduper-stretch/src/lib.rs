@@ -288,7 +288,10 @@ impl<'a> clack_plugin::plugin::PluginAudioProcessor<'a, PluginShared, PluginMain
 
     fn reset(&mut self) {
         self.shared.scope.reset_fade();
-        if self.stretch.holds_loop(&self.shared.stretch_params()) { return; }
+        if self.stretch.holds_loop(&self.shared.stretch_params()) {
+            self.stretch.discard_frame();
+            return;
+        }
         self.stretch.reset();
         self.shared.read_phase.store(0., Ordering::Relaxed);
         self.shared.write_phase.store(0., Ordering::Relaxed);

@@ -193,24 +193,27 @@ pub fn read(data: &[u8]) -> anyhow::Result<(u16, Vec<MTrack>)> {
     let div = u16::from_be_bytes(data[12..14].try_into()?);
     let mut pos = 8 + hlen;
     let mut out = vec![];
-    for _ in 0..ntrk {
+    for n in 0..ntrk {
         if data.len() < pos + 8 {
-            break;
+            anyhow::bail!("the file declares {ntrk} tracks and ends after {n}");
         }
         let ln = u32::from_be_bytes(data[pos + 4..pos + 8].try_into()?) as usize;
-        let end = (pos + 8 + ln).min(data.len());
+        let end = pos + 8 + ln;
+        // Everything below reads this one track; a file cut short ends in an error, not a panic.
+        let truncated = || anyhow::anyhow!("truncated");
+        let data = data.get(..end).ok_or_else(truncated)?;
         let mut p = pos + 8;
         let (mut tick, mut status) = (0u64, 0u8);
         let mut tr = MTrack::default();
         let mut on: BTreeMap<(u8, u8), Vec<(u64, u8)>> = BTreeMap::new();
         while p < end {
-            tick += rvlq(data, &mut p).ok_or_else(|| anyhow::anyhow!("truncated"))? as u64;
-            let b = data[p];
+            tick += rvlq(data, &mut p).ok_or_else(truncated)? as u64;
+            let b = *data.get(p).ok_or_else(truncated)?;
             if b == 0xff {
-                let typ = data[p + 1];
+                let typ = *data.get(p + 1).ok_or_else(truncated)?;
                 p += 2;
-                let l = rvlq(data, &mut p).ok_or_else(|| anyhow::anyhow!("truncated"))? as usize;
-                let body = &data[p..(p + l).min(end)];
+                let l = rvlq(data, &mut p).ok_or_else(truncated)? as usize;
+                let body = data.get(p..p + l).ok_or_else(truncated)?;
                 match typ {
                     0x03 => tr.name = String::from_utf8_lossy(body).into(),
                     0x51 if l == 3 => tr.tempi.push((
@@ -224,7 +227,7 @@ pub fn read(data: &[u8]) -> anyhow::Result<(u16, Vec<MTrack>)> {
             }
             if b == 0xf0 || b == 0xf7 {
                 p += 1;
-                let l = rvlq(data, &mut p).ok_or_else(|| anyhow::anyhow!("truncated"))? as usize;
+                let l = rvlq(data, &mut p).ok_or_else(truncated)? as usize;
                 p += l;
                 continue;
             }
@@ -234,8 +237,8 @@ pub fn read(data: &[u8]) -> anyhow::Result<(u16, Vec<MTrack>)> {
             }
             let hi = status & 0xf0;
             let one = hi == 0xc0 || hi == 0xd0;
-            let a = data[p];
-            let c = if one { 0 } else { data[p + 1] };
+            let a = *data.get(p).ok_or_else(truncated)?;
+            let c = if one { 0 } else { *data.get(p + 1).ok_or_else(truncated)? };
             p += if one { 1 } else { 2 };
             let chn = status & 0x0f;
             if hi == 0x90 && c > 0 {
@@ -389,4 +392,35 @@ pub fn import(data: &[u8], key: &Key, title: &str) -> anyhow::Result<Arrangement
     arr.sections.push(s);
     arr.refresh_labels();
     Ok(arr)
+}
+
+#[cfg(test)]
+mod broken_files {
+    #[test]
+    fn a_cut_or_lying_file_is_an_error_and_never_a_panic() {
+        let track: &[u8] = &[
+            0, 0xff, 3, 2, b'h', b'i', // name
+            0, 0xff, 0x51, 3, 7, 0xa1, 0x20, // tempo
+            0, 0xf0, 2, 1, 0xf7, // sysex
+            0, 0xc0, 5, 0, 0x90, 60, 100, 96, 60, 0, // program, note on, running status off
+            0, 0xff, 0x2f, 0,
+        ];
+        let file = |body: &[u8]| {
+            let mut f = b"MThd\0\0\0\x06\0\x01\0\x01\0\x60MTrk".to_vec();
+            f.extend((body.len() as u32).to_be_bytes());
+            f.extend(body);
+            f
+        };
+        let whole = file(track);
+        assert_eq!(super::read(&whole).unwrap().1[0].notes, vec![(0, 96, 60, 100)]);
+        // The file cut anywhere, and the track cut anywhere with its length made to agree.
+        for n in 0..whole.len() { let _ = super::read(&whole[..n]); }
+        for n in 0..track.len() { let _ = super::read(&file(&track[..n])); }
+        assert!(super::read(&whole[..whole.len() - 1]).is_err());
+        let mut two_declared = whole.clone();
+        two_declared[11] = 2;
+        assert!(super::read(&two_declared).is_err());
+        assert!(super::read(&file(&[0])).is_err());
+        assert!(super::read(&file(&[0, 0xff, 0x51, 3, 7])).is_err());
+    }
 }

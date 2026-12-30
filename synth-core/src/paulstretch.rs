@@ -249,6 +249,14 @@ impl PaulStretch {
             .min(self.cap)
     }
 
+    /// The loop a frozen take plays: `Length`, or all that was recorded.
+    fn loop_len(&self, p: &StretchParams) -> usize {
+        ((p.length_s.clamp(0.05, BUFFER_SECONDS) * self.sr) as usize)
+            .min(self.primed_samples)
+            .min(self.cap)
+            .max(1)
+    }
+
     /// Freeze is on and its whole region has been recorded. This one rule decides
     /// what loops, and what a seek or a bypass must keep.
     pub fn holds_loop(&self, p: &StretchParams) -> bool {
@@ -349,9 +357,18 @@ impl PaulStretch {
     fn analyse(&mut self, wi: usize) {
         let n = WINDOW_SIZES[wi];
         let base = self.read.floor() as isize;
+        // A frozen take is a circle: a frame that starts near its end goes on from
+        // its start. Read past the end and it finds zeros or the ring's oldest audio.
+        let (start, len) = if self.frozen {
+            let len = self.loop_len(&self.params) as isize;
+            (self.anchor as isize - len, len)
+        } else {
+            (base, isize::MAX)
+        };
         let win = &self.windows[wi];
         for k in 0..n {
-            let idx = (base + k as isize).rem_euclid(self.cap as isize) as usize;
+            let at = start + (base - start + k as isize).rem_euclid(len);
+            let idx = at.rem_euclid(self.cap as isize) as usize;
             if idx < self.primed_samples {
                 self.time_l[k] = self.buf_l[idx] * win[k];
                 self.time_r[k] = self.buf_r[idx] * win[k];
@@ -503,8 +520,7 @@ impl PaulStretch {
             // Circle the frozen region: [anchor − length, anchor). Clamped to
             // what the ring holds — a longer Length than the take would wrap the
             // read head into never-written samples.
-            let available = self.primed_samples.min(self.cap) as f64;
-            let len = ((p.length_s.clamp(0.05, BUFFER_SECONDS) * self.sr) as f64).min(available);
+            let len = self.loop_len(p) as f64;
             let end = self.anchor as f64;
             let start = end - len;
             if self.read >= end || self.read < start - 1.0 {
@@ -711,6 +727,38 @@ mod tests {
                 assert_eq!(fx.work - start, 3 * SLOTS);
             }
         }
+    }
+
+    /// Record a tone, freeze it, and send silence: the loop holds nothing but the tone.
+    fn frozen_tone(before: f32, length_s: f32) -> Vec<f32> {
+        let sr = 48_000.0;
+        let mut fx = PaulStretch::new(sr);
+        let tone = |i: usize| (i as f32 * core::f32::consts::TAU * 440.0 / sr).sin() * 0.5;
+        let live = StretchParams { window: 0, stretch: 1.0, mix: 1.0, length_s, ..Default::default() };
+        let x: Vec<f32> = (0..(before * sr) as usize).map(tone).collect();
+        let mut y = vec![0.0; x.len()];
+        fx.process(&x, &[], &mut y, &mut [], &live);
+        let quiet = vec![0.0; 4800];
+        let mut out = vec![];
+        for block in 0..80 {
+            let p = StretchParams { freeze: true, ..live };
+            let mut y = vec![0.0; quiet.len()];
+            fx.process(&quiet, &[], &mut y, &mut [], &p);
+            if block >= 12 { out.extend(y); }
+        }
+        out
+    }
+
+    fn quietest_window(y: &[f32]) -> f32 {
+        y.chunks(4096).map(|c| (c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).sqrt()).fold(f32::MAX, f32::min)
+    }
+
+    #[test]
+    fn a_frozen_loop_never_reads_past_its_end() {
+        // Length shorter than the window: half of every frame used to be zeros.
+        let level = quietest_window(&frozen_tone(2.0, 0.5));
+        let short = quietest_window(&frozen_tone(2.0, 0.05));
+        assert!(short > level * 0.5, "short loop {short}, long loop {level}");
     }
 
     #[test]

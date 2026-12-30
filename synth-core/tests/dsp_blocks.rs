@@ -3,7 +3,7 @@
 //! SuperDuper effect that depends on synth-core, so we want them caught
 //! at this layer before the per-plugin DSP tests even run.
 
-use superduper_synth_core::dsp_blocks::{DcBlocker, Ducker, SmoothedParam, Tilt};
+use superduper_synth_core::dsp_blocks::{DcBlocker, DelayLine, Ducker, SmoothedParam, Tilt};
 
 const SR: f32 = 48_000.0;
 
@@ -15,7 +15,7 @@ fn dc_blocker_removes_dc_offset() {
     // Feed a sustained 1.0 (pure DC). After settling, output should be ≈0.
     let mut last = 1.0;
     for _ in 0..(SR as usize) {
-        last = dc.process(1.0);
+        last = dc.process(1.0, SR);
     }
     assert!(last.abs() < 0.01, "DC not removed after 1 s (residual = {last})");
 }
@@ -26,7 +26,7 @@ fn dc_blocker_passes_audio() {
     let mut max_diff = 0.0_f32;
     for i in 0..1024 {
         let x = (i as f32 * 2.0 * core::f32::consts::PI * 1000.0 / SR).sin() * 0.5;
-        let y = dc.process(x);
+        let y = dc.process(x, SR);
         // After transient, sine is preserved with virtually no attenuation.
         if i > 200 {
             max_diff = max_diff.max((x - y).abs());
@@ -38,6 +38,39 @@ fn dc_blocker_passes_audio() {
         max_diff < 0.05,
         "DC blocker is attenuating a 1 kHz sine too much ({max_diff})"
     );
+}
+
+#[test]
+fn dc_blocker_cuts_the_same_bass_at_every_rate() {
+    let gain = |sr: f32| {
+        let mut dc = DcBlocker::default();
+        let (mut num, mut den) = (0.0_f64, 0.0_f64);
+        for i in 0..sr as usize {
+            let x = (i as f32 * core::f32::consts::TAU * 60.0 / sr).sin();
+            let y = dc.process(x, sr);
+            if i > sr as usize / 2 { num += (y * y) as f64; den += (x * x) as f64; }
+        }
+        10.0 * (num / den).log10()
+    };
+    let at_48k = gain(48_000.0);
+    for sr in [44_100.0, 96_000.0, 192_000.0] {
+        assert!((gain(sr) - at_48k).abs() < 0.1, "60 Hz at {sr}: {} dB, at 48 k {at_48k} dB", gain(sr));
+    }
+}
+
+// ---------- DelayLine ----------
+
+/// A straight line through the buffer reads back exactly at any fraction, so the
+/// value says which way the fraction runs.
+#[test]
+fn a_longer_fractional_delay_reads_an_older_sample() {
+    let mut line = DelayLine::new(1024);
+    for i in 0..5000 { line.write(i as f32); }
+    for d in [1.0_f32, 1.25, 1.9, 2.0, 2.5, 100.0, 100.3, 100.75, 1021.5, 1022.0] {
+        let want = 5000.0 - d;
+        let got = line.read_lagrange3(d);
+        assert!((got - want).abs() < 0.01, "delay {d}: read {got}, want {want}");
+    }
 }
 
 // ---------- SmoothedParam ----------

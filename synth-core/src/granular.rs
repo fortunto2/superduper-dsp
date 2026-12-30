@@ -299,8 +299,8 @@ impl GranularCloud {
 
             // ---- Capture (unless frozen) --------------------------------
             if !freeze {
-                self.buf_l[self.write] = dry_l + self.dc_l.process(self.fb_l) * feedback;
-                self.buf_r[self.write] = dry_r + self.dc_r.process(self.fb_r) * feedback;
+                self.buf_l[self.write] = dry_l + self.dc_l.process(self.fb_l, self.sr) * feedback;
+                self.buf_r[self.write] = dry_r + self.dc_r.process(self.fb_r, self.sr) * feedback;
                 self.write += 1;
                 if self.write >= self.cap {
                     self.write = 0;

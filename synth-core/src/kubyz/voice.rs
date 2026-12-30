@@ -158,6 +158,7 @@ impl KubyzVoice {
     /// ramp and the DC blocker so callers don't have to know about either.
     #[inline]
     pub fn process(&mut self, p: KubyzParams<'_>) -> (f32, f32) {
+        let sr = p.sr;
         let (mut l, mut r) = self.process_inner(p);
         if self.note_fade_remaining > 0 {
             let fade = 1.0
@@ -168,6 +169,6 @@ impl KubyzVoice {
         }
         // Strip DC residue (formant BPF + tanh chain occasionally bias
         // the output a few millivolts, which adds a quiet rumble).
-        (self.dc_block_l.process(l), self.dc_block_r.process(r))
+        (self.dc_block_l.process(l, sr), self.dc_block_r.process(r, sr))
     }
 }

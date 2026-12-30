@@ -487,7 +487,7 @@ fn stereo_process(
                 * key::duck_gain(p.key.tick(), p.key_duck);
 
             let time_l = p.slew_time_l.step(if slap_mode { 0.025 * sr } else { target_l }, sr, 30.0);
-            let cleaned = p.dc_l.process(dry);
+            let cleaned = p.dc_l.process(dry, sr);
             let tap_l = p.delay_l.read_lagrange3(time_l);
             let filtered = p.tone_l.process(tap_l, sr, tone);
             let saturated = tape_clip(filtered, drive_lin);
@@ -539,8 +539,8 @@ fn stereo_process(
         let time_r = p.slew_time_r.step(r_target, sr, 30.0);
 
         // DC-block dry input before it enters the feedback loop.
-        let in_l = p.dc_l.process(dry_l);
-        let in_r = p.dc_r.process(dry_r);
+        let in_l = p.dc_l.process(dry_l, sr);
+        let in_r = p.dc_r.process(dry_r, sr);
 
         // Read taps first.
         let tap_l = p.delay_l.read_lagrange3(time_l);

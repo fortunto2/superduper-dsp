@@ -331,7 +331,7 @@ fn stereo_process(
             let duck_gain = ducker.process(key, key, sr, duck_amount, duck_attack, duck_release);
             // DC block first, then drive — order matters because tanh on a
             // DC offset adds harmonics around DC that ALSO accumulate in the FDN.
-            let cleaned = dc_l.process(dry);
+            let cleaned = dc_l.process(dry, sr);
             let driven = drive_sample(cleaned, drive);
             in_buf[0] = driven; in_buf[1] = driven;
             net.tick(&in_buf, &mut out_buf);
@@ -370,8 +370,8 @@ fn stereo_process(
         let duck_gain = ducker.process(key_l, key_r, sr, duck_amount, duck_attack, duck_release);
 
         // DC block per channel, then drive.
-        let cl = dc_l.process(dl);
-        let cr = dc_r.process(dr);
+        let cl = dc_l.process(dl, sr);
+        let cr = dc_r.process(dr, sr);
         in_buf[0] = drive_sample(cl, drive);
         in_buf[1] = drive_sample(cr, drive);
         net.tick(&in_buf, &mut out_buf);

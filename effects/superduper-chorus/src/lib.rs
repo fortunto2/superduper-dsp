@@ -339,8 +339,8 @@ fn stereo_process(
 
         // DC-block the feedback path so accumulating offset never
         // wanders the tail away from zero.
-        wet_l = p.dc_l.process(wet_l);
-        wet_r = p.dc_r.process(wet_r);
+        wet_l = p.dc_l.process(wet_l, sr);
+        wet_r = p.dc_r.process(wet_r, sr);
         p.fb_l = wet_l;
         p.fb_r = wet_r;
 
@@ -379,7 +379,7 @@ fn mono_process(
 
         let dry = finite(l_read[i]);
         p.delay_l.write(dry + p.fb_l * fb);
-        let wet = p.dc_l.process(p.delay_l.read_lagrange3(tap_l_samples));
+        let wet = p.dc_l.process(p.delay_l.read_lagrange3(tap_l_samples), sr);
         p.fb_l = wet;
         let out = dry * (1.0 - mix) + wet * mix;
         l_write[i] = out;

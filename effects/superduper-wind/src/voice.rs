@@ -257,7 +257,7 @@ impl WindVoice {
             r *= fade;
             self.note_fade_remaining -= 1;
         }
-        (self.dc_l.process(l), self.dc_r.process(r))
+        (self.dc_l.process(l, p.sr), self.dc_r.process(r, p.sr))
     }
 
     /// Last Strouhal-derived Aeolian whistle frequency (Hz) — telemetry for

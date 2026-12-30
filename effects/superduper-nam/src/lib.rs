@@ -620,8 +620,8 @@ fn process_stereo_mono_net(
 
         // Mono inference path — sum L+R, DC-block, drive into network.
         let dry_mid = (dry_l + dry_r) * 0.5;
-        let cleaned = dc_l.process(dry_mid);
-        let _ = dc_r.process(dry_mid); // keep state in sync (zero-input idle)
+        let cleaned = dc_l.process(dry_mid, sr);
+        let _ = dc_r.process(dry_mid, sr); // keep state in sync (zero-input idle)
         let x_in = cleaned * in_lin * drv_lin;
         let mut y_net = net.process_wet(x_in);
         if !y_net.is_finite() {

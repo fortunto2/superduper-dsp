@@ -79,19 +79,7 @@ const MOD_EXCURSION: f32 = 8.0;
 #[inline]
 fn lagrange3_read(buf: &[f32], write_idx: usize, cap: usize, d: f32) -> f32 {
     debug_assert!(d <= (cap - 3) as f32, "tap {d} past buffer {cap}: a length would be truncated");
-    let d = d.max(1.0).min((cap - 3) as f32);
-    let d_int = d as usize;
-    let frac = d - d_int as f32;
-    let base = (write_idx + cap - d_int - 1) % cap;
-    let y_m1 = buf[base];
-    let y_0 = buf[(base + 1) % cap];
-    let y_1 = buf[(base + 2) % cap];
-    let y_2 = buf[(base + 3) % cap];
-    let c0 = -frac * (frac - 1.0) * (frac - 2.0) / 6.0;
-    let c1 = (frac + 1.0) * (frac - 1.0) * (frac - 2.0) / 2.0;
-    let c2 = -(frac + 1.0) * frac * (frac - 2.0) / 2.0;
-    let c3 = (frac + 1.0) * frac * (frac - 1.0) / 6.0;
-    c0 * y_m1 + c1 * y_0 + c2 * y_1 + c3 * y_2
+    superduper_synth_core::dsp_blocks::lagrange3(&buf[..cap], write_idx, d.min((cap - 3) as f32))
 }
 
 struct Allpass {
@@ -323,7 +311,7 @@ impl PlateState {
         // ---- DC removal ----
         // Critical for ambient reverbs: DC bleeds through allpasses unchanged
         // and accumulates in the feedback loop. Block it before the tank.
-        x = self.dc.process(x);
+        x = self.dc.process(x, p.sr);
 
         // ---- Input bandwidth LPF (one-pole) ----
         let bw_coef = 1.0 - p.bandwidth.clamp(0.0, 1.0);

@@ -39,7 +39,7 @@ struct Cli {
     input: Option<PathBuf>,
 
     /// Override CPAL block size in frames (default = CPAL's choice).
-    #[arg(long)]
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     block: Option<u32>,
 
     /// Loop the input WAV until Ctrl-C (default: play once and exit).

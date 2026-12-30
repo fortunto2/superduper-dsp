@@ -83,6 +83,12 @@ pub fn load_wav(path: &Path) -> Result<WavContent> {
     Ok(WavContent { samples_l, samples_r, channels, sample_rate })
 }
 
+/// An empty file would divide by zero in the callback when looped.
+fn playable(wav: &WavContent) -> Result<()> {
+    anyhow::ensure!(wav.frames() > 0, "the WAV holds no audio");
+    Ok(())
+}
+
 /// Run the audio engine. Returns when the WAV finishes playing (or never,
 /// if `looped`).
 pub fn run(
@@ -91,7 +97,7 @@ pub fn run(
     block_override: Option<u32>,
     looped: bool,
 ) -> Result<()> {
-    // ── Set up cpal ──
+    playable(&wav)?;
     let cpal_host = cpal::default_host();
     let device = cpal_host
         .default_output_device()
@@ -121,7 +127,7 @@ pub fn run(
 
     let cfg = PluginAudioConfiguration {
         sample_rate: sr as f64,
-        min_frames_count: block,
+        min_frames_count: 1, // the last chunk of a callback is as short as the device makes it
         max_frames_count: block,
     };
     let stopped = instance
@@ -257,4 +263,15 @@ fn wait(instance: &mut PluginInstance<Host>, done: &AtomicBool, looped: bool) {
     }
     // Drain one more second so the plugin's tail doesn't cut off.
     std::thread::sleep(std::time::Duration::from_secs(1));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_wav_is_refused_before_the_stream_opens() {
+        assert!(playable(&WavContent::silence(48_000, 2, 0)).is_err());
+        assert!(playable(&WavContent::silence(48_000, 2, 1)).is_ok());
+    }
 }

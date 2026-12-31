@@ -24,17 +24,22 @@ pub fn emit_build_meta() {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let short = secs % 100_000;
-    let (y, m, d) = days_to_ymd((secs / 86_400) as i64);
+    let (num, date) = stamp(secs);
 
-    println!("cargo:rustc-env=SDSP_BUILD_NUM={short}");
-    println!("cargo:rustc-env=SDSP_BUILD_DATE={y:04}-{m:02}-{d:02}");
+    println!("cargo:rustc-env=SDSP_BUILD_NUM={num}");
+    println!("cargo:rustc-env=SDSP_BUILD_DATE={date}");
     println!("cargo:rustc-env=SDSP_BUILD_UNIX={secs}");
 
     // Force re-run on every build of the parent crate (otherwise Cargo would
     // cache the env vars). We touch a generated marker so cargo treats it as
     // perpetually outdated.
     println!("cargo:rerun-if-changed=NULL");
+}
+
+/// The build number and date of a build at `secs` (unix time).
+pub fn stamp(secs: u64) -> (u64, String) {
+    let (y, m, d) = days_to_ymd((secs / 86_400) as i64);
+    (secs % 100_000, format!("{y:04}-{m:02}-{d:02}"))
 }
 
 // Howard Hinnant's civil_from_days, public-domain, integer-only.

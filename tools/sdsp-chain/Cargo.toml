@@ -67,3 +67,6 @@ toml = "0.8"
 
 [build-dependencies]
 superduper-dsp-sdk-build = { path = "../../sdk-build" }
+
+[dev-dependencies]
+superduper-dsp-sdk-build = { path = "../../sdk-build" }

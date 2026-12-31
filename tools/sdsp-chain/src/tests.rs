@@ -1,6 +1,11 @@
 //! Denoise in the headless chain: it renders, it cleans, and its 2048-sample
 //! look-ahead is compensated so the output lines up with the input.
 
+// Here and not in the crate's tests/ folder: an integration test makes cargo build the program too, with panic = abort
+// beside the tests' unwind, and the two builds of a plugin (cdylib + rlib, no hash in the name) overwrite each other: E0460.
+mod clash;
+mod version;
+
 use super::*;
 
 const SR: f64 = 48_000.0;
@@ -199,14 +204,30 @@ fn scratch(name: &str) -> PathBuf {
 
 /// The built sdsp-chain, for tests that need a process of its own; missing, it fails the test instead of skipping it.
 /// Cargo keeps test executables in `deps/`, deeper (newer versions), or away from the finished binaries (`build-dir`),
-/// so it is looked for upwards from this one and then in the target folder.
+/// so it is looked for upwards from this one and then in the target folder. Cargo does not rebuild it for a test run:
+/// one older than the sources would answer for code that is gone, so it is refused.
 pub(crate) fn chain_bin() -> PathBuf {
     let (exe, name) = (std::env::current_exe().unwrap(), format!("sdsp-chain{}", std::env::consts::EXE_SUFFIX));
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"), PathBuf::from);
     let finished = target.join(if cfg!(debug_assertions) { "debug" } else { "release" });
     let bin = exe.ancestors().skip(1).chain([finished.as_path()]).map(|dir| dir.join(&name)).find(|bin| bin.is_file());
-    bin.expect("build the binary first, in the same profile: cargo build -p sdsp-chain")
+    let build = "build the binary first, in the same profile: cargo build -p sdsp-chain";
+    let bin = bin.expect(build);
+    static CHECKED: std::sync::Once = std::sync::Once::new();
+    CHECKED.call_once(|| {
+        // Cargo's own list of the sources it was built from; another worktree's program names other files.
+        // `NULL` is no source: sdk-build names that missing file so that cargo always runs build.rs again.
+        let list = std::fs::read_to_string(bin.with_extension("d")).expect(build).replace("\\ ", "\0");
+        let sources: Vec<PathBuf> = list.split_once(": ").unwrap().1.split_whitespace()
+            .filter(|s| !s.ends_with("/NULL")).map(|s| s.replace('\0', " ").into()).collect();
+        let main = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs");
+        assert!(sources.contains(&main), "{} was built from another folder; {build}", bin.display());
+        let changed = |file: &Path| file.metadata().and_then(|m| m.modified()).unwrap();
+        let newer = sources.iter().find(|file| changed(file) > changed(&bin));
+        assert!(newer.is_none(), "{newer:?} changed after {}; {build}", bin.display());
+    });
+    bin
 }
 
 /// The binary on `toml`, for what a test process cannot share: the environment.

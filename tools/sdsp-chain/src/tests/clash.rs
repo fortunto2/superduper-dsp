@@ -1,3 +1,4 @@
+use super::chain_bin;
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -32,7 +33,7 @@ impl Set {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_sdsp-chain"))
+        Command::new(chain_bin())
             .args(args)
             .current_dir(&self.0)
             .output()

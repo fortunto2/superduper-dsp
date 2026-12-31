@@ -95,7 +95,7 @@ impl SmoothedParam {
 }
 
 // ---------------------------------------------------------------------------
-// DcBlocker — first-order high-pass at 38 Hz, at every sample rate.
+// DcBlocker — first-order high-pass at 38 Hz (lower below a 48 kHz rate).
 //
 // Critical inside any reverb feedback loop: DC offset (from analog input
 // drift, or numerical accumulation through long delays) gets multiplied
@@ -111,11 +111,11 @@ pub struct DcBlocker {
 }
 
 impl DcBlocker {
-    /// Standard formula: y[n] = x[n] - x[n-1] + R * y[n-1], cutting at sr * (1 - R) / 2π:
-    /// R follows the rate, 0.995 at 48 kHz. A fixed 0.995 cut at 153 Hz in a 192 kHz session.
+    /// Standard formula: y[n] = x[n] - x[n-1] + R * y[n-1], cutting at sr * (1 - R) / 2π.
+    /// R is 0.995 up to 48 kHz and follows the rate above: fixed, it cut at 153 Hz in a 192 kHz session.
     #[inline]
     pub fn process(&mut self, x: f32, sr: f32) -> f32 {
-        let r = 1.0 - 240.0 / sr.max(1000.0);
+        let r = (1.0 - 240.0 / sr).max(0.995);
         let y = x - self.x_prev + r * self.y_prev;
         self.x_prev = x;
         self.y_prev = y;
@@ -612,7 +612,7 @@ fn smooth_gain_db(input_db: f32, threshold_db: f32, ratio: f32, knee_db: f32) ->
 // Why Lagrange-3 and not linear: linear interpolation high-shelfs the
 // fractional-sample reads (~6 dB cut at Nyquist for 0.5-sample offset),
 // audible as dullness on repeats. Lagrange-3 is "maximally flat at DC"
-// (Smith / Välimäki) — costs 3 multiplies + 3 adds per read, gives a
+// (J.O. Smith, PASP, "Lagrange Interpolation") — costs 3 multiplies + 3 adds per read, gives a
 // nearly-flat response out to ~0.4 * Nyquist with low distortion.
 // Allpass interpolation has lower CPU but adds frequency-dependent group
 // delay that interacts badly with modulated time changes, so we keep
@@ -628,17 +628,19 @@ pub struct DelayLine {
 /// The one fractional read of a ring, `d` samples behind `write_idx` (`1 <= d <= len - 2`).
 #[inline]
 pub fn lagrange3(buf: &[f32], write_idx: usize, d: f32) -> f32 {
-    // Four taps, y_{-1} the newest: a larger delay is an OLDER sample, so the fraction
-    // runs from y_0 towards the past. Below 2 the stencil stays on delays 1..4 (delay 0
-    // is not written yet) and `frac` is in [-1, 0).
+    // A larger delay is an OLDER sample: y_{-1} is the newest, the fraction runs from y_0 to the past.
     let d = d.max(1.0);
-    let d_int = (d as usize).max(2);
+    let d_int = d as usize;
     let frac = d - d_int as f32;
     let n = buf.len();
+    if d_int == 1 {
+        // Delay 0 is not written yet, and a cubic without it overshoots: a straight line.
+        let (new, old) = (buf[(write_idx + n - 1) % n], buf[(write_idx + n - 2) % n]);
+        return new + (old - new) * frac;
+    }
     let base = (write_idx + n - d_int - 2) % n;
     let (y_2, y_1) = (buf[base], buf[(base + 1) % n]);
     let (y_0, y_m1) = (buf[(base + 2) % n], buf[(base + 3) % n]);
-    // Exact at every node, so valid for `frac ∈ [-1, 2]` (J.O. Smith, "Lagrange Interpolation").
     let c0 = -frac * (frac - 1.0) * (frac - 2.0) / 6.0;
     let c1 = (frac + 1.0) * (frac - 1.0) * (frac - 2.0) / 2.0;
     let c2 = -(frac + 1.0) * frac * (frac - 2.0) / 2.0;
@@ -673,10 +675,7 @@ impl DelayLine {
         self.write_idx = (self.write_idx + 1) % self.capacity;
     }
 
-    /// Read at fractional delay `d` samples. Uses 3rd-order Lagrange
-    /// interpolation between four neighbouring samples.
-    ///
-    /// `d` must satisfy `1.0 <= d <= capacity-2`. Caller clamps.
+    /// Read at fractional delay `d` samples, `1.0 <= d <= capacity-2`. Caller clamps.
     #[inline]
     pub fn read_lagrange3(&self, d: f32) -> f32 {
         lagrange3(&self.buf, self.write_idx, d.min((self.capacity - 2) as f32))

@@ -366,9 +366,10 @@ impl PaulStretch {
             (base, isize::MAX)
         };
         let win = &self.windows[wi];
+        let mut at = (base - start).rem_euclid(len);
         for k in 0..n {
-            let at = start + (base - start + k as isize).rem_euclid(len);
-            let idx = at.rem_euclid(self.cap as isize) as usize;
+            let idx = (start + at).rem_euclid(self.cap as isize) as usize;
+            at = if at + 1 == len { 0 } else { at + 1 };
             if idx < self.primed_samples {
                 self.time_l[k] = self.buf_l[idx] * win[k];
                 self.time_r[k] = self.buf_r[idx] * win[k];

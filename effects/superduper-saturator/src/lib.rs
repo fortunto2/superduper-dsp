@@ -205,8 +205,8 @@ fn saturate(curve_idx: u32, x: f32, drive: f32, inflate_curve: f32) -> f32 {
 }
 
 /// One-pole DC blocker with its corner in Hz, not a fixed pole: the shared
-/// `DcBlocker` (R = 0.995) sits at 38 Hz at 48 k and 153 Hz at 192 k, which
-/// thinned the wet low end against the unfiltered dry path. 5 Hz at any rate.
+/// `DcBlocker` sits at 38 Hz, which thinned the wet low end against the
+/// unfiltered dry path. 5 Hz at any rate.
 /// Runs AFTER the curve, because tube_clip is asymmetric and makes the DC.
 #[derive(Clone, Copy, Default)]
 struct WetDcBlocker { r: f32, x1: f32, y1: f32 }

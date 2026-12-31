@@ -41,7 +41,7 @@ fn dc_blocker_passes_audio() {
 }
 
 #[test]
-fn dc_blocker_cuts_the_same_bass_at_every_rate() {
+fn dc_blocker_never_cuts_more_bass_than_at_48k() {
     let gain = |sr: f32| {
         let mut dc = DcBlocker::default();
         let (mut num, mut den) = (0.0_f64, 0.0_f64);
@@ -53,7 +53,11 @@ fn dc_blocker_cuts_the_same_bass_at_every_rate() {
         10.0 * (num / den).log10()
     };
     let at_48k = gain(48_000.0);
-    for sr in [44_100.0, 96_000.0, 192_000.0] {
+    // Below 48 kHz the cut may only fall: a low rate must not lose bass it used to keep.
+    for sr in [16_000.0, 32_000.0] {
+        assert!(gain(sr) > at_48k, "60 Hz at {sr}: {} dB, at 48 k {at_48k} dB", gain(sr));
+    }
+    for sr in [96_000.0, 192_000.0] {
         assert!((gain(sr) - at_48k).abs() < 0.1, "60 Hz at {sr}: {} dB, at 48 k {at_48k} dB", gain(sr));
     }
 }
@@ -70,6 +74,19 @@ fn a_longer_fractional_delay_reads_an_older_sample() {
         let want = 5000.0 - d;
         let got = line.read_lagrange3(d);
         assert!((got - want).abs() < 0.01, "delay {d}: read {got}, want {want}");
+    }
+}
+
+/// The Compressor's shortest lookahead reads between delays 1 and 2, where the newest neighbour is
+/// not written yet: a 12 kHz tone must not come out louder than it went in.
+#[test]
+fn the_shortest_fractional_delay_does_not_overshoot() {
+    let mut line = DelayLine::new(1024);
+    for i in 0..4096 {
+        line.write([0.7, 0.7, -0.7, -0.7][i % 4]);
+        for d in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+            assert!(line.read_lagrange3(d).abs() <= 0.7001, "delay {d} at {i}: {}", line.read_lagrange3(d));
+        }
     }
 }
 

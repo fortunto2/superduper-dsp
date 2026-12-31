@@ -249,6 +249,44 @@ def test_bus_setup_defers_to_installer(mock, tmp_path, sdsp_bus):
     well_formed(json.loads(out.read_text()), "mcp_registered")
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores folder permissions")
+def test_pkg_agent_postinstall_hands_over_the_client_count(tmp_path, sdsp_bus):
+    """The marker folder belongs to root, setup runs as the user: 0.23.0 lost every macOS count there.
+
+    The real script, its fixed paths moved into tmp_path. The stub sudo closes the marker
+    folder only while a command runs as "the user", which is what root's 0755 folder does to
+    one, and opens it again for the lines root runs itself (the mv). Run as root, chmod stops
+    nobody and the test proves nothing, so it is skipped there.
+    """
+    text = (ROOT / "installer/macos/build_pkg.sh").read_text()
+    post = re.search(r"<<'EOF2'\n(.*?)^EOF2$", text, re.S | re.M)
+    assert post, "agent postinstall moved in build_pkg.sh"
+    app, marks, stubs = tmp_path / "app", tmp_path / "superduper-dsp-install", tmp_path / "stubs"
+    script = post.group(1)
+    for old, new in {"/Library/Application Support/SuperDuperDSP": app, "/usr/local/bin": tmp_path / "bin",
+                     "/tmp/superduper-": f"{tmp_path}/superduper-"}.items():
+        assert old in script, old
+        script = script.replace(old, str(new))
+    (app / "bin").mkdir(parents=True)
+    shutil.copy2(sdsp_bus, app / "bin" / "sdsp-bus")
+    stubs.mkdir()
+    for name, body in {"stat": "echo someone", "xattr": "exit 0",
+                       "sudo": f'[ "$1" = -u ] && shift 2; [ "$1" = -H ] && shift\n'
+                               f'chmod 555 "{marks}"; "$@"; code=$?; chmod 755 "{marks}"; exit $code'}.items():
+        (stubs / name).write_text(f"#!/bin/bash\n{body}\n")
+        (stubs / name).chmod(0o755)
+    home = tmp_path / "home"
+    (home / ".cursor").mkdir(parents=True)
+    e = {k: v for k, v in os.environ.items() if k not in ("SDSP_NO_STATS", "SDSP_STATS_OUT")}
+    e.update(HOME=str(home), PATH=f"{stubs}:{e['PATH']}", SDSP_STATS_URL="http://127.0.0.1:9/e")
+    subprocess.run(["bash", "-c", script], env=e, check=True)
+    assert "superduper-bus" in (home / ".cursor/mcp.json").read_text()
+    ev = json.loads((marks / "mcp.json").read_text())
+    well_formed(ev, "mcp_registered")
+    assert ev["props"] == {"clients": "cursor"}
+    assert not list(tmp_path.glob("superduper-mcp.*")), "no stray file is left behind"
+
+
 # --- what cannot run here ------------------------------------------------------------
 
 

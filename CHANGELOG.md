@@ -3,6 +3,12 @@
 Newest first. A line marked **changes the sound of existing mixes** means that the same TOML renders
 differently than before.
 
+## Unreleased
+
+- The macOS installer's anonymous count now says which agent apps got the
+  MCP server, as the Windows and Linux ones do. The server itself was
+  registered before too; only the count was lost.
+
 ## 0.23.0 (2026-12-28)
 
 - `sdsp-chain opt` and `check --ref` compare a mono file and a stereo file

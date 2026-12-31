@@ -95,9 +95,12 @@ mkdir -p /tmp/superduper-dsp-install && touch /tmp/superduper-dsp-install/agent
 U="$(stat -f%Su /dev/console)"
 if [[ -n "$U" && "$U" != root && "$U" != loginwindow ]]; then
     # mcp_registered goes to a file; the stats package sends it only if its box is ticked.
+    # The marker folder is root's, setup runs as the user: it writes its own file, root moves it in.
     rm -f /tmp/superduper-dsp-install/mcp.json
-    sudo -u "$U" -H /usr/bin/env SDSP_STATS_OUT=/tmp/superduper-dsp-install/mcp.json \
+    M="$(sudo -u "$U" mktemp /tmp/superduper-mcp.XXXXXX)"
+    sudo -u "$U" -H /usr/bin/env SDSP_STATS_OUT="$M" \
         "$A/bin/sdsp-bus" setup > "/tmp/superduper-agent-setup.log" 2>&1 || true
+    mv -f "$M" /tmp/superduper-dsp-install/mcp.json || true
 fi
 exit 0
 EOF2

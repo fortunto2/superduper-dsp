@@ -81,12 +81,13 @@ pub fn time_stretch_stereo(l: &[f32], r: &[f32], ratio: f64, sr: u32) -> (Vec<f3
     let mut out_l = vec![0.0f32; out_len + w];
     let mut out_r = vec![0.0f32; out_len + w];
 
-    // Overlap-add one windowed input frame starting at input index `ia`.
+    // Overlap-add one windowed input frame starting at input index `ia`. Nothing
+    // overlaps the head of the first one, so it keeps its full level.
     let ola = |out_l: &mut [f32], out_r: &mut [f32], op: usize, ia: i64| {
         for k in 0..w {
             let idx = ia + k as i64;
             if idx >= 0 && (idx as usize) < n {
-                let g = hann[k];
+                let g = if op == 0 && k < hs { 1.0 } else { hann[k] };
                 out_l[op + k] += l[idx as usize] * g;
                 out_r[op + k] += r[idx as usize] * g;
             }
@@ -113,9 +114,11 @@ pub fn time_stretch_stereo(l: &[f32], r: &[f32], ratio: f64, sr: u32) -> (Vec<f3
         // Nominal analysis position anchors the average stretch to `ratio`.
         let nominal = ((op as f64) / ratio).round() as i64;
 
-        // Search for the offset whose head best matches the continuation.
+        // Search for the offset whose head best matches the continuation. The
+        // nominal one wins a tie: after digital silence every score is 0.
         let mut best_delta = 0i64;
-        let mut best_score = f32::NEG_INFINITY;
+        read_mono(l, r, nominal, &mut cand);
+        let mut best_score = xcorr(&cand, &target);
         let mut delta = -search;
         while delta <= search {
             read_mono(l, r, nominal + delta, &mut cand);
@@ -209,5 +212,27 @@ mod tests {
             (measured - ratio).abs() < 0.03,
             "click spacing ratio {measured} should be ~{ratio} (q0={q0}, q1={q1})"
         );
+    }
+
+    #[test]
+    fn a_hit_on_the_first_sample_keeps_its_level() {
+        let x: Vec<f32> = (0..SR as usize).map(|i| (-(i as f32) / 200.0).exp()).collect();
+        let (out, _) = time_stretch_stereo(&x, &x, 1.05, SR);
+        for i in 0..400 {
+            assert!((out[i] - x[i]).abs() < 1e-3, "sample {i}: {} instead of {}", out[i], x[i]);
+        }
+    }
+
+    #[test]
+    fn a_hit_after_digital_silence_lands_on_time() {
+        for start in (12_000..14_000).step_by(97) {
+            let mut x = vec![0.0f32; SR as usize];
+            for k in 0..64 {
+                x[start + k] = 1.0 - k as f32 / 64.0;
+            }
+            let (out, _) = time_stretch_stereo(&x, &x, 1.05, SR);
+            let late = (peak_index(&out) as f64 - start as f64 * 1.05) / SR as f64 * 1000.0;
+            assert!(late.abs() < 4.0, "hit at {start} lands {late:.1} ms off");
+        }
     }
 }

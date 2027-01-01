@@ -257,10 +257,11 @@ impl PaulStretch {
             .max(1)
     }
 
-    /// Freeze is on and its whole region has been recorded. This one rule decides
-    /// what loops, and what a seek or a bypass must keep.
+    /// Freeze is on and its whole region has been recorded. A loop that plays ends only
+    /// with Freeze: Length or Window raised past the take loop what there is. This one
+    /// rule decides what loops, and what a seek or a bypass must keep.
     pub fn holds_loop(&self, p: &StretchParams) -> bool {
-        p.freeze && self.primed_samples >= self.freeze_region(p)
+        p.freeze && (self.was_frozen || self.primed_samples >= self.freeze_region(p))
     }
 
     /// A seek keeps a completed frozen take but never an unfinished FFT.
@@ -425,8 +426,21 @@ impl PaulStretch {
         // Hann² at half overlap averages 0.75, inverse FFT gain is n.
         let mut scale = 1.0 / (n as f32 * 0.75);
         scale *= 1.0 + (INCOHERENT_MAKEUP - 1.0) * (1.0 - tonal.clamp(0., 1.));
+        // Window moved: the playing tail fades over the shorter of the two halves, and the
+        // new frame takes up exactly what it leaves, so nothing drops out.
+        let old = WINDOW_SIZES.iter().position(|&s| s == self.cur_window && s != n).map(|i| &self.windows[i]);
         for (time, prev) in [(&mut self.time_l, &self.accum_l), (&mut self.time_r, &self.accum_r)] {
             let time = &mut time[..n];
+            if let Some(old) = old {
+                let half = self.cur_window / 2;
+                for k in 0..hop {
+                    let (tail, left) = if k < half { (prev[half + k], win[hop + k]) } else { (0., 0.) };
+                    let held = if k < half { old[half + k] * left } else { 0. };
+                    time[k] = tail * left + time[k] * (1. - held) * scale;
+                }
+                for (x, w) in time[hop..].iter_mut().zip(&win[hop..]) { *x = *x * w * scale; }
+                continue;
+            }
             for (x, w) in time.iter_mut().zip(win.iter()) {
                 *x = *x * w * scale;
             }
@@ -434,12 +448,6 @@ impl PaulStretch {
                 for (x, v) in time[..hop].iter_mut().zip(&prev[hop..n]) { *x += v; }
                 // Preserve the original zero-initialised tail, including signed zero.
                 for x in &mut time[hop..] { *x += 0.; }
-            } else if self.cur_window != usize::MAX {
-                // The new Hann starts at zero. Fade the playing tail into it,
-                // even if the edit came just one sample before the boundary.
-                for k in 0..48 {
-                    time[k] += prev[self.cur_window / 2 + k] * (1. - k as f32 / 48.);
-                }
             }
         }
     }
@@ -492,10 +500,27 @@ impl PaulStretch {
         self.slot += 1;
     }
 
+    /// The size of the frame that is due. Up goes one size per frame, once its whole input
+    /// is there: a Tonal frame is quiet at its head, and the old tail covers only the head
+    /// of the next size.
+    fn next_window(&self, target: usize) -> usize {
+        match WINDOW_SIZES.iter().position(|&n| n == self.cur_window) {
+            Some(i) if target > i => if self.primed_samples >= WINDOW_SIZES[i + 1] { i + 1 } else { i },
+            _ => target,
+        }
+    }
+
     fn render_frame(&mut self, p: &StretchParams) {
         let n = WINDOW_SIZES[p.window.min(WINDOW_SIZES.len() - 1)];
         if n > self.cur_window && !self.frozen {
             self.read = self.write as f64 - n as f64;
+        }
+        if self.cur_window != usize::MAX && n < self.cur_window && !self.frozen {
+            // A large first window reads from before the first sample: a smaller one
+            // would play that silence, so it starts at what was recorded.
+            let w = self.write as f64;
+            let gap = (w - self.read).rem_euclid(self.cap as f64);
+            self.read = w - gap.min(self.primed_samples as f64);
         }
         // A cold window needs the newest input. A late edit may also
         // have cancelled work. Never advance the read head speculatively.
@@ -586,15 +611,13 @@ impl PaulStretch {
     ) {
         let n_frames = read_l.len().min(write_l.len());
         // Start a new live take on bypass, or when a loop ends during or on leaving it (Freeze
-        // released, Length or Window raised past the take). Never replay pre-bypass
-        // overlap or stop recording while dry. Frozen material stays put.
+        // released). Never replay pre-bypass overlap or stop recording while dry. Frozen material stays put.
         if !self.holds_loop(p) && ((p.bypassed && !self.bypassed) || (self.bypassed && self.was_frozen)) {
             self.reset();
         }
         self.bypassed = p.bypassed;
 
         let mix = p.mix.clamp(0.0, 1.0);
-        let n_window = WINDOW_SIZES[p.window.min(WINDOW_SIZES.len() - 1)];
 
         // Freeze can only loop material that exists. A fresh instance recalling
         // the "Freeze Pad" preset has an empty ring, and gating the capture also
@@ -604,6 +627,11 @@ impl PaulStretch {
         // the ring.
         let freeze = self.holds_loop(p);
         self.frozen = freeze;
+        // A frozen take gets no longer: play it with the largest window it fills.
+        let mut window = p.window.min(WINDOW_SIZES.len() - 1);
+        while freeze && window > 0 && self.primed_samples < WINDOW_SIZES[window] { window -= 1; }
+        let p = &StretchParams { window, ..*p };
+        let n_window = WINDOW_SIZES[window];
 
         // Freeze edge: remember where the recording stopped and start the loop
         // one region-length behind it.
@@ -614,8 +642,9 @@ impl PaulStretch {
         }
         if !freeze && self.was_frozen {
             // Back to live: re-seat the read head behind the write head — again,
-            // bounded by what the ring actually holds.
-            self.read = self.write as f64 - (self.cap as f64 * 0.5).min(self.max_back(n_window));
+            // bounded by what the ring actually holds. A larger Window may still wait for
+            // its input: the one that plays on counts.
+            self.read = self.write as f64 - (self.cap as f64 * 0.5).min(self.max_back(n_window.min(self.cur_window)));
         }
         self.update_frame(p);
         self.was_frozen = freeze;
@@ -665,13 +694,8 @@ impl PaulStretch {
             }
             // out_pos == 0 means the last hop is spent, so a frame is due.
             if self.out_pos == 0 {
-                // Keep draining the old size until the new frame has enough input.
-                if self.primed_samples < n_window / 2 {
-                    let window = WINDOW_SIZES.iter().position(|&n| n == self.cur_window).unwrap_or(0);
-                    self.render_frame(&StretchParams { window, ..*p });
-                } else {
-                    self.render_frame(p);
-                }
+                let window = self.next_window(window);
+                self.render_frame(&StretchParams { window, ..*p });
             }
 
             let hop = self.cur_window / 2;

@@ -409,25 +409,93 @@ fn bypass_drops_an_unfinished_freeze_and_keeps_a_finished_one() {
     }
 }
 
-/// A loop that ends while bypassed takes its recording with it, whichever knob ended it.
+/// Only Freeze ends a loop: a Length or Window beyond the take goes on with what was
+/// recorded, and nothing new is written over it, playing or bypassed.
+#[test]
+fn raising_length_or_window_keeps_the_frozen_take() {
+    let on = StretchParams { window: 0, mix: 1., freeze: true, length_s: 0.5, ..Default::default() };
+    let z = vec![0.; SR as usize * 7];
+    for (name, more) in [
+        ("Length", StretchParams { length_s: 6., ..on }),
+        ("Window", StretchParams { window: 4, ..on }),
+    ] {
+        for bypassed in [false, true] {
+            let mut fx = PaulStretch::new(SR);
+            run(&mut fx, &sine(330., SR as usize * 2, 0.25), &StretchParams { freeze: false, ..on });
+            run(&mut fx, &z[..512], &on);
+            run(&mut fx, &z, &StretchParams { bypassed, ..more });
+            assert!(fx.holds_loop(&more), "{name}, bypassed {bypassed}");
+            let (y, _) = run(&mut fx, &z, &more);
+            let tail = &y[SR as usize * 5..];
+            assert!(rms(tail) > 0.01 && (peak_hz(tail) - 330.).abs() < 20., "{name}, bypassed {bypassed}: {}", rms(tail));
+        }
+    }
+}
+
+/// A take shorter than half the new window plays with the largest one that fits.
+#[test]
+fn a_short_frozen_take_still_sounds_with_the_largest_window() {
+    let live = StretchParams { window: 0, mix: 1., length_s: 0.25, ..Default::default() };
+    let on = StretchParams { freeze: true, ..live };
+    let z = vec![0.; SR as usize * 4];
+    for bypassed in [false, true] {
+        let mut fx = PaulStretch::new(SR);
+        run(&mut fx, &sine(330., 16384, 0.25), &StretchParams { bypassed, ..live });
+        run(&mut fx, &z[..512], &StretchParams { bypassed, ..on });
+        let (y, _) = run(&mut fx, &z, &StretchParams { window: 4, ..on });
+        let tail = &y[SR as usize * 2..];
+        assert!(rms(tail) > 0.01, "recorded bypassed {bypassed}: {}", rms(tail));
+        // Released, it goes on live without a hole, though the large window still waits for input.
+        let (y, _) = run(&mut fx, &sine(330., SR as usize * 4, 0.25), &StretchParams { window: 4, ..live });
+        let quiet = y.chunks(1024).map(rms).fold(f32::MAX, f32::min);
+        assert!(quiet > 0.01, "released, recorded bypassed {bypassed}: {quiet}");
+    }
+}
+
+/// The old window hands over to the new one: the level neither drops out nor jumps.
+#[test]
+fn changing_window_leaves_no_gap() {
+    for (from, to, tonal) in [(0, 4, 0.), (4, 0, 0.), (1, 3, 0.), (3, 2, 0.), (0, 4, 1.), (4, 0, 1.)] {
+        let a = StretchParams { window: from, mix: 1., stretch: 2., tonal, ..Default::default() };
+        let mut fx = PaulStretch::new(SR);
+        let noise: Vec<f32> = {
+            let mut s = 1u32;
+            (0..SR as usize * 4).map(|_| { s = s.wrapping_mul(1664525).wrapping_add(1013904223); (s as i32 as f32) / (1u64 << 32) as f32 }).collect()
+        };
+        // Long after the start, while the ring is still shorter than the new window, and
+        // during the first frame of the largest window.
+        for lead in [noise.len(), 16384, 61440] {
+            // The first window has to be sounding already: random phase fades in from half a
+            // window, a Tonal frame is silent up to the first sample in its middle.
+            if lead <= if tonal > 0. { 4096 } else { 2048 } << from { continue; }
+            fx.reset();
+            run(&mut fx, &noise[..lead], &a);
+            let (after, _) = run(&mut fx, &noise, &StretchParams { window: to, ..a });
+            let level = rms(&after[SR as usize * 2..]);
+            let quiet = after.chunks(1024).map(rms).fold(f32::MAX, f32::min) / level;
+            let loud = after.chunks(1024).map(rms).fold(0., f32::max) / level;
+            println!("window {from} to {to}, tonal {tonal}, after {lead}: quietest {quiet:.2}, loudest {loud:.2}");
+            // Tonal frames keep the shape of the analysis window: 0.48 between two equal ones.
+            let floor = if tonal > 0. { 0.2 } else { 0.35 };
+            assert!(quiet > floor && loud < 2.0, "window {from} to {to}, tonal {tonal}, after {lead}: quietest {quiet:.2}, loudest {loud:.2}");
+        }
+    }
+}
+
+/// A loop that Freeze ends while bypassed takes its recording with it.
 #[test]
 fn a_loop_that_ends_during_bypass_leaves_nothing_behind() {
     let on = StretchParams { window: 0, mix: 1., freeze: true, length_s: 0.5, ..Default::default() };
+    let end = StretchParams { freeze: false, ..on };
     let z = vec![0.; SR as usize * 7];
-    for (name, end) in [
-        ("Length", StretchParams { length_s: 6., ..on }),
-        ("Window", StretchParams { window: 4, ..on }),
-        ("Freeze off", StretchParams { freeze: false, ..on }),
-    ] {
-        let mut fx = PaulStretch::new(SR);
-        run(&mut fx, &sine(330., SR as usize * 2, 0.25), &StretchParams { freeze: false, ..on });
-        run(&mut fx, &z[..512], &on);
-        run(&mut fx, &z[..512], &StretchParams { bypassed: true, ..on });
-        assert!(fx.holds_loop(&on) && !fx.holds_loop(&end), "{name}");
-        run(&mut fx, &z, &StretchParams { bypassed: true, ..end });
-        let (back, _) = run(&mut fx, &z, &StretchParams { freeze: true, length_s: 9., ..end });
-        assert_eq!(rms(&back), 0., "{name}");
-    }
+    let mut fx = PaulStretch::new(SR);
+    run(&mut fx, &sine(330., SR as usize * 2, 0.25), &end);
+    run(&mut fx, &z[..512], &on);
+    run(&mut fx, &z[..512], &StretchParams { bypassed: true, ..on });
+    assert!(fx.holds_loop(&on) && !fx.holds_loop(&end));
+    run(&mut fx, &z, &StretchParams { bypassed: true, ..end });
+    let (back, _) = run(&mut fx, &z, &StretchParams { length_s: 9., ..on });
+    assert_eq!(rms(&back), 0.);
 }
 
 /// The plugin's reset asks this with the current knobs, so Freeze switched on while

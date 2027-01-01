@@ -34,13 +34,17 @@ Both honest answers are here:
   smear of the recent past with an occasional jump. On a fresh start,
   only the dry share plays for half a window (171 ms at the default
   size and 48 kHz). The first wet frame includes the opening hit.
-  A larger window waits for enough input, then starts a new overlap.
-  This can leave an audible gap. A seek clears live audio. Bypass records
+  When `Window` changes, the old one fades out as the new one takes over;
+  a larger one is reached one size per frame, and its frames go over the last
+  moments again.
+  A seek clears live audio. Bypass records
   a new take while passing dry audio. Both keep a frozen loop only
   after the full `Length`, and at least two windows, has been recorded.
 - **Freeze** — capture stops and the read head circles the last `Length` seconds
   forever. Sing one note, hit Freeze (or a sustain pedal, CC 64), and it becomes
-  an infinite pad.
+  an infinite pad. Only Freeze ends the loop: raise `Length` past the
+  recording and it loops all there is; a `Window` larger than the recording plays
+  as the largest one that fits.
 
 ## Parameters
 

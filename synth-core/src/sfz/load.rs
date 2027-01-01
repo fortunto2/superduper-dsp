@@ -55,6 +55,20 @@ pub fn resolve_case_insensitive(base: &Path, rel: &str) -> Option<PathBuf> {
     Some(cur)
 }
 
+/// Samples to reserve for a file that says it has `frames` frames. The count comes from the file, and a corrupt one can
+/// ask for hundreds of gigabytes, which aborts the host: past the cap the buffer grows with what is really decoded.
+fn first_reserve(frames: u64) -> usize { frames.saturating_mul(2).min(1 << 24) as usize }
+
+/// Old .sfz files carry Latin-1 in comments and sample names: a byte that is not UTF-8 is read as Latin-1.
+fn read_text(path: &Path) -> std::io::Result<String> {
+    let mut text = String::new();
+    for c in std::fs::read(path)?.utf8_chunks() {
+        text.push_str(c.valid());
+        text.extend(c.invalid().iter().map(|&b| b as char));
+    }
+    Ok(text)
+}
+
 /// Decode an audio file to interleaved i16 at its native rate. More than two
 /// channels keeps the first two.
 pub fn decode_file(path: &Path) -> Result<SampleBuf, String> {
@@ -82,7 +96,7 @@ pub fn decode_file(path: &Path) -> Result<SampleBuf, String> {
         .map_err(|e| e.to_string())?;
     let mut channels = 0usize;
     let mut out: Vec<i16> = Vec::new();
-    if let Some(n) = track.codec_params.n_frames { out.reserve(n as usize * 2); }
+    if let Some(n) = track.codec_params.n_frames { out.reserve(first_reserve(n)); }
     let mut buf: Option<SampleBuffer<i16>> = None;
     loop {
         let packet = match format.next_packet() {
@@ -134,10 +148,10 @@ type Decoded = Result<Arc<SampleBuf>, String>;
 /// Parse + decode. `threads` workers decode in parallel; `progress` (if
 /// given) counts finished samples.
 pub fn load_instrument(sfz: &Path, threads: usize, progress: Option<&LoadProgress>) -> Result<Instrument, LoadError> {
-    let text = std::fs::read_to_string(sfz).map_err(|e| LoadError::Read(sfz.to_path_buf(), e))?;
+    let text = read_text(sfz).map_err(|e| LoadError::Read(sfz.to_path_buf(), e))?;
     let dir = sfz.parent().unwrap_or(Path::new(".")).to_path_buf();
     let mut read = |p: &str| {
-        resolve_case_insensitive(&dir, &p.replace('\\', "/")).and_then(|f| std::fs::read_to_string(f).ok())
+        resolve_case_insensitive(&dir, &p.replace('\\', "/")).and_then(|f| read_text(&f).ok())
     };
     let def = compile(&parse_sfz(&text, &mut read)?);
     if def.regions.is_empty() { return Err(LoadError::Empty(sfz.to_path_buf())); }
@@ -250,6 +264,24 @@ mod tests {
         assert_eq!(inst.samples[0].frames, 1000);
         assert_eq!(inst.samples[0].sample_rate, 44_100.0);
         assert_eq!(inst.samples[0].data[10], 1234);
+    }
+
+    #[test]
+    fn latin1_bytes_in_the_sfz_and_its_include_do_not_stop_the_load() {
+        let d = tmpdir("latin1");
+        write_wav(&d.join("caf\u{e9}.wav"), 100, 7);
+        std::fs::write(d.join("r.txt"), b"// caf\xe9\n<region> sample=caf\xe9.wav key=60").expect("write");
+        std::fs::write(d.join("T.sfz"), b"// \xa9 2009\n#include \"r.txt\"").expect("write");
+        let inst = load_instrument(&d.join("T.sfz"), 1, None).expect("load");
+        assert!(inst.missing.is_empty(), "{:?}", inst.missing);
+        assert_eq!(inst.samples[0].frames, 100);
+    }
+
+    #[test]
+    fn a_corrupt_frame_count_does_not_size_the_buffer() {
+        assert_eq!(first_reserve(1000), 2000);
+        assert!(first_reserve(1 << 36) <= 1 << 24);
+        assert!(first_reserve(u64::MAX) <= 1 << 24);
     }
 
     #[test]

@@ -102,7 +102,11 @@ pub fn parse_wav_bytes(b: &[u8]) -> Result<WavData, WavError> {
         let size = u32::from_le_bytes([b[i + 4], b[i + 5], b[i + 6], b[i + 7]]) as usize;
         i += 8;
         let end = i + size;
-        if end > b.len() { return Err(WavError::TruncatedChunk); }
+        if end > b.len() {
+            // Bytes after the audio that are no chunk, such as an ID3v1 tag.
+            if fmt_seen && data_seen && id != b"data" { break; }
+            return Err(WavError::TruncatedChunk);
+        }
         let chunk = &b[i..end];
         match id {
             b"fmt " => {
@@ -384,6 +388,20 @@ mod tests {
             out.extend_from_slice(&q.to_le_bytes());
         }
         out
+    }
+
+    #[test]
+    fn junk_after_the_audio_does_not_reject_the_file() {
+        let good = build_wav_16(&[0.0, 0.5, -0.5, 0.25], 48_000);
+        let mut tagged = good.clone();
+        tagged.extend_from_slice(b"TAGA song title with no chunk header");
+        let a = parse_wav_bytes(&good).expect("good");
+        assert_eq!(parse_wav_bytes(&tagged).expect("tagged").samples, a.samples);
+        // A second stretch of audio, or the only one, cut short is still an error.
+        let mut second = good.clone();
+        second.extend_from_slice(b"data\x64\0\0\0abcd");
+        assert!(matches!(parse_wav_bytes(&second), Err(WavError::TruncatedChunk)));
+        assert!(matches!(parse_wav_bytes(&good[..good.len() - 2]), Err(WavError::TruncatedChunk)));
     }
 
     #[test]

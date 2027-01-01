@@ -233,8 +233,14 @@ impl EqDsp {
 
         if bypassed || (dyn_gain >= 0.0 && self.dynamic.is_idle()) {
             // The static EQ, exactly as it was before the dynamic band.
+            // Output moves the same way on both sides, one step per sample: the right starts
+            // where the left did.
+            let output = self.smooth_output;
             self.process_static(shared, l, &b, bypassed, 0);
-            if let Some(r) = r { self.process_static(shared, r, &b, bypassed, 1); }
+            if let Some(r) = r {
+                self.smooth_output = output;
+                self.process_static(shared, r, &b, bypassed, 1);
+            }
             if bypassed { self.dynamic.offset_db = 0.0; }
         } else {
             let level = if p(P_DYN_SOURCE) >= 0.5 {

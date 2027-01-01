@@ -47,3 +47,16 @@ fn one_nan_sample_does_not_kill_the_eq() {
     assert!(tail.iter().all(|v| v.is_finite()), "NaN kept coming out after one bad sample");
     assert!(probes::rms(tail) > 0.05, "EQ went silent");
 }
+
+#[test]
+fn a_moving_output_gain_is_the_same_left_and_right() {
+    let x = probes::tone(SR as f32, 1000.0, 0.3, 1 << 14);
+    let (l, r) = render_with::<Target>(SR, 512, &x, &x, |pos, buf| {
+        if pos == 4096 {
+            buf.push(&ParamValueEvent::new(0, ClapId::new(superduper_eq::P_OUTPUT as u32), Pckn::match_all(), -12.0, Cookie::empty()));
+        }
+    });
+    let apart = l.iter().zip(&r).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    assert!(apart == 0.0, "left and right differ by {apart}");
+    assert!(probes::rms(&l[12288..]) < 0.5 * probes::rms(&l[..4096]), "Output did not move");
+}

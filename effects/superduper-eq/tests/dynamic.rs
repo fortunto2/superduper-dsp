@@ -1,8 +1,9 @@
 //! Bus-keyed dynamic Mid band.
 //!
-//! The first test pins that the plugin with Dyn Gain at 0 renders bit for bit
-//! what it rendered before the dynamic band existed (hash recorded from the
-//! pre-change build), with every static band doing something.
+//! The first test pins what the plugin with Dyn Gain at 0 renders, with every static
+//! band doing something. Up to 0.23.0 that was, bit for bit, the render from before the
+//! dynamic band existed. 0.24.0 recorded it again: Output moves at the start here, and
+//! in stereo it used to take two steps per sample. Past the move nothing changed.
 
 use clack_common::events::event_types::ParamValueEvent;
 use clack_common::events::Pckn;
@@ -35,7 +36,7 @@ fn dyn_off_is_bit_identical_to_the_static_eq() {
         }
     });
     let h = fnv(&l) ^ fnv(&r).rotate_left(1);
-    eprintln!("hash {h:#018x}");
+    eprintln!("hash {h:#018x}, left {:#018x}, settled {:#018x}", fnv(&l), fnv(&l[1 << 14..]));
     // The events must have landed, or this pins a flat EQ.
     let (fl, _) = render_with::<Target>(SR, 512, &noise, &noise, |_, _| {});
     assert_ne!(fnv(&fl), fnv(&l), "param events were ignored");
@@ -48,7 +49,7 @@ fn dyn_off_is_bit_identical_to_the_static_eq() {
 }
 
 #[cfg_attr(not(all(target_os = "macos", target_arch = "aarch64")), allow(dead_code))]
-const BASELINE: u64 = 0x71e68b74c2b0ba41;
+const BASELINE: u64 = 0x994e5fe20d7ff78a;
 
 // ---------------------------------------------------------------------------
 // Behaviour, driven straight through EqDsp with a hand-set bus key.

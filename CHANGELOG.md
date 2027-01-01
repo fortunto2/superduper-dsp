@@ -5,6 +5,39 @@ differently than before.
 
 ## Unreleased
 
+- Chorus hisses less. A delay between two samples was read on the wrong side
+  of the sample: the noise above 15.5 kHz goes from −66 to −117 dB on our
+  test tone (the source has −113). Delay, Harmonic, Reverb and Compressor's
+  lookahead read the same way. **Changes the sound of existing mixes**
+- The filter that removes a constant offset cuts at 38 Hz at every rate above
+  48 kHz. At 192 kHz it cut at 153 Hz and took 8.7 dB from a 60 Hz bass, now
+  1.5 dB. Chorus, Delay, Granular, Kubyz, NAM, Reverb, Supermass and Wind.
+  In Granular it sits in the feedback only.
+  Nothing moves at 48 kHz and below.
+  **Changes the sound of existing mixes** above 48 kHz.
+- Stretch: only Freeze ends a frozen loop. Raising Length or Window past the
+  recording used to drop the take and record over it. Now Length loops all
+  there is, and Window plays as the largest size that fits. The loop no longer
+  reads past its own end.
+  **Changes the sound of existing mixes** that do this.
+- Stretch: changing Window hands over from the old size to the new one
+  without a gap. A larger one is reached one size per frame and can repeat
+  the last hit on the way. At full Tonal the level still dips for a moment.
+  **Changes the sound of existing mixes** that automate Window.
+- EQ: a moving Output is the same left and right. In stereo the right channel
+  used to start where the left had ended, and the knob arrived twice as fast,
+  with a small jump at every block. **Changes the sound of existing mixes** that
+  automate Output.
+- `sdsp-mash`: a stretched stem no longer fades in twice. The stretch added a
+  23 ms fade under the 22 ms one that every stem gets against clicks. And
+  its search no longer moves a hit that follows digital silence 12 ms late.
+  **Changes the sound of existing mixes** when you render again.
+- SFZ packs written in Latin-1 load. One é or © in that encoding, in a
+  comment or a sample name, stopped the whole pack.
+- A WAV with a tag after the audio loads. A damaged sample file that claims
+  billions of frames no longer takes the DAW down with it.
+- `sdsp-runner` refuses `--block 0` and an empty WAV. `soundtrack` reports a
+  MIDI file that is cut short; it crashed before.
 - The macOS installer's anonymous count now says which agent apps got the
   MCP server, as the Windows and Linux ones do. The server itself was
   registered before too; only the count was lost.

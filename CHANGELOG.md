@@ -3,7 +3,7 @@
 Newest first. A line marked **changes the sound of existing mixes** means that the same TOML renders
 differently than before.
 
-## Unreleased
+## 0.24.0 (2027-01-01)
 
 - Chorus hisses less. A delay between two samples was read on the wrong side
   of the sample: the noise above 15.5 kHz goes from −66 to −117 dB on our
